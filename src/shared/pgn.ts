@@ -1,0 +1,646 @@
+import { Chess } from 'chessops/chess';
+import { INITIAL_FEN, makeFen, parseFen } from 'chessops/fen';
+import { parsePgn, startingPosition, type ChildNode, type PgnNodeData } from 'chessops/pgn';
+import { parseSan } from 'chessops/san';
+import { makeUci } from 'chessops/util';
+import { detectChapterColor, detectCourseColor } from './colorDetect';
+import { makeNodeId, stableHash } from './hash';
+import type {
+  ArrowColor,
+  BoardArrow,
+  BoardHighlight,
+  ChapterData,
+  ChapterMeta,
+  CourseIndex,
+  CourseNode,
+} from './types';
+
+export const MAX_PGN_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export type PgnEncoding = 'utf-8' | 'utf-8-bom' | 'windows-1252';
+
+export function decodePgnBytes(bytes: Uint8Array): { text: string; encoding: PgnEncoding } {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    const text = new TextDecoder('utf-8').decode(bytes.subarray(3));
+    return { text, encoding: 'utf-8-bom' };
+  }
+
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return { text, encoding: 'utf-8' };
+  } catch {
+    const text = new TextDecoder('windows-1252').decode(bytes);
+    return { text, encoding: 'windows-1252' };
+  }
+}
+
+const COLOR_MAP: Record<string, ArrowColor> = {
+  G: 'green',
+  R: 'red',
+  Y: 'yellow',
+  B: 'blue',
+};
+
+const COLOR_PREFIX: Record<ArrowColor, string> = {
+  green: 'G',
+  red: 'R',
+  yellow: 'Y',
+  blue: 'B',
+};
+
+export interface ExtractedComment {
+  cleanText: string;
+  arrows: BoardArrow[];
+  highlights: BoardHighlight[];
+  tquTags: string[];
+}
+
+export function extractCommentAnnotations(rawComment: string): ExtractedComment {
+  const arrows: BoardArrow[] = [];
+  const highlights: BoardHighlight[] = [];
+  const tquTags: string[] = [];
+
+  let clean = rawComment.replace(/\[%cal\s+([^\]]+)\]/gi, (_match, body: string) => {
+    for (const token of body.split(',')) {
+      const t = token.trim();
+      if (t.length === 5) {
+        const brush = COLOR_MAP[t[0]!.toUpperCase()] ?? 'green';
+        const orig = t.slice(1, 3).toLowerCase();
+        const dest = t.slice(3, 5).toLowerCase();
+        if (/^[a-h][1-8]$/.test(orig) && /^[a-h][1-8]$/.test(dest)) {
+          arrows.push({ orig, dest, brush });
+        }
+      }
+    }
+    return '';
+  });
+
+  clean = clean.replace(/\[%csl\s+([^\]]+)\]/gi, (_match, body: string) => {
+    for (const token of body.split(',')) {
+      const t = token.trim();
+      if (t.length === 3) {
+        const brush = COLOR_MAP[t[0]!.toUpperCase()] ?? 'green';
+        const square = t.slice(1, 3).toLowerCase();
+        if (/^[a-h][1-8]$/.test(square)) {
+          highlights.push({ square, brush });
+        }
+      }
+    }
+    return '';
+  });
+
+  clean = clean.replace(/\[%tqu\s*([^\]]*)\]/gi, (_match, body: string) => {
+    tquTags.push(body.trim());
+    return '';
+  });
+
+  return {
+    cleanText: clean.replace(/\s+/g, ' ').trim(),
+    arrows,
+    highlights,
+    tquTags,
+  };
+}
+
+function isIgnorableHeader(val: string | undefined): boolean {
+  if (!val) return true;
+  const t = val.trim();
+  return t === '' || t === '?' || t === '-' || t.toLowerCase() === 'unknown';
+}
+
+export function pickChapterTitle(headers: Record<string, string>, idx: number): string {
+  const chapterName = headers.ChapterName;
+  if (!isIgnorableHeader(chapterName)) return chapterName!.trim();
+
+  const event = headers.Event;
+  if (!isIgnorableHeader(event)) {
+    const round = headers.Round;
+    if (!isIgnorableHeader(round)) {
+      return `${event!.trim()} (${round!.trim()})`;
+    }
+    return event!.trim();
+  }
+
+  const white = headers.White;
+  const black = headers.Black;
+  if (!isIgnorableHeader(white) || !isIgnorableHeader(black)) {
+    const w = isIgnorableHeader(white) ? '?' : white!.trim();
+    const b = isIgnorableHeader(black) ? '?' : black!.trim();
+    return `${w} vs ${b}`;
+  }
+
+  const annotator = headers.Annotator;
+  if (!isIgnorableHeader(annotator)) return annotator!.trim();
+
+  return `Chapter ${idx + 1}`;
+}
+
+function checkIsExercise(
+  headers: Record<string, string>,
+  title: string,
+  startFen: string,
+  root: CourseNode,
+): boolean {
+  if (headers.SetUp === '1' || startFen.split(' ').slice(0, 4).join(' ') !== INITIAL_FEN.split(' ').slice(0, 4).join(' ')) {
+    return true;
+  }
+
+  const keywordRegex = /\b(exercise|puzzle|test|quiz|tactic)\b/i;
+  const textToCheck = [
+    title,
+    headers.Event,
+    headers.Annotator,
+    ...root.comments,
+    ...root.preComments,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (keywordRegex.test(textToCheck)) {
+    return true;
+  }
+
+  const stack: CourseNode[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur.tquTags.length > 0) return true;
+    for (const c of cur.children) {
+      if (keywordRegex.test(c.comments.join(' '))) return true;
+      stack.push(c);
+    }
+  }
+  return false;
+}
+
+function countLinesAndMoves(node: CourseNode): { lines: number; moves: number } {
+  if (node.children.length === 0) {
+    return { lines: node.ply > 0 ? 1 : 0, moves: node.ply > 0 ? 1 : 0 };
+  }
+  let lines = 0;
+  let moves = node.ply > 0 ? 1 : 0;
+  for (const child of node.children) {
+    const sub = countLinesAndMoves(child);
+    lines += sub.lines;
+    moves += sub.moves;
+  }
+  return { lines, moves };
+}
+
+function applyNullMove(pos: Chess): Chess | null {
+  const setup = pos.toSetup();
+  const nextTurn = setup.turn === 'white' ? 'black' : 'white';
+  const nextSetup = {
+    ...setup,
+    turn: nextTurn as 'white' | 'black',
+    epSquare: undefined,
+    halfmoves: setup.halfmoves + 1,
+    fullmoves: nextTurn === 'white' ? setup.fullmoves + 1 : setup.fullmoves,
+  };
+  const res = Chess.fromSetup(nextSetup);
+  return res.isOk ? res.value : null;
+}
+
+function splitRawGames(text: string): string[] {
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = normalized.split('\n');
+  const games: string[] = [];
+  let current: string[] = [];
+  let seenMoves = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[') && seenMoves) {
+      if (current.join('\n').trim().length > 0) {
+        games.push(current.join('\n'));
+      }
+      current = [line];
+      seenMoves = false;
+    } else {
+      if (trimmed.length > 0 && !trimmed.startsWith('[')) {
+        seenMoves = true;
+      }
+      current.push(line);
+    }
+  }
+  if (current.join('\n').trim().length > 0) {
+    games.push(current.join('\n'));
+  }
+  return games;
+}
+
+export interface ParsePgnOptions {
+  courseId?: string;
+  courseName?: string;
+  onProgress?: (current: number, total: number) => void;
+}
+
+export interface ParsePgnResult {
+  courseIndex: CourseIndex;
+  chapters: ChapterData[];
+  warnings: string[];
+  skippedGames: number;
+}
+
+export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): ParsePgnResult {
+  const courseId = options.courseId ?? stableHash(`course:${Date.now()}:${Math.random()}`);
+  const warnings: string[] = [];
+  let skippedGames = 0;
+
+  let parsedGames = [] as ReturnType<typeof parsePgn>;
+  try {
+    parsedGames = parsePgn(rawText);
+  } catch {
+    // Fallback: split game-by-game so a single broken game doesn't abort the entire file
+    const chunks = splitRawGames(rawText);
+    for (let i = 0; i < chunks.length; i++) {
+      try {
+        const sub = parsePgn(chunks[i]!);
+        parsedGames.push(...sub);
+      } catch (err) {
+        skippedGames++;
+        const msg = err instanceof Error ? err.message : 'Syntax error';
+        warnings.push(`Game ${i + 1} skipped (parse error): ${msg}`);
+      }
+    }
+  }
+
+  const chapters: ChapterData[] = [];
+  const chapterMetas: ChapterMeta[] = [];
+  const total = parsedGames.length;
+
+  for (let gameIdx = 0; gameIdx < total; gameIdx++) {
+    if (options.onProgress && (gameIdx % 5 === 0 || gameIdx === total - 1)) {
+      options.onProgress(gameIdx + 1, total);
+    }
+
+    const game = parsedGames[gameIdx]!;
+    const headers: Record<string, string> = {};
+    for (const [k, v] of game.headers.entries()) {
+      headers[k] = v;
+    }
+
+    // Validate starting position
+    const setupRes = startingPosition(game.headers);
+    if (setupRes.isErr) {
+      skippedGames++;
+      warnings.push(`Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}") skipped: invalid starting FEN/SetUp.`);
+      continue;
+    }
+
+    const startPos = setupRes.value;
+    const startFen = makeFen(startPos.toSetup());
+    const chapterIdx = chapters.length;
+    const chapterId = stableHash(`${courseId}:ch:${chapterIdx}`);
+    const title = pickChapterTitle(headers, chapterIdx);
+
+    const rootComments: string[] = [];
+    const rootPreComments: string[] = [];
+    const rootArrows: BoardArrow[] = [];
+    const rootHighlights: BoardHighlight[] = [];
+    const rootTquTags: string[] = [];
+
+    for (const c of game.comments ?? []) {
+      const ext = extractCommentAnnotations(c);
+      if (ext.cleanText) rootComments.push(ext.cleanText);
+      rootArrows.push(...ext.arrows);
+      rootHighlights.push(...ext.highlights);
+      rootTquTags.push(...ext.tquTags);
+    }
+
+    const root: CourseNode = {
+      id: makeNodeId(chapterId, []),
+      san: '',
+      uci: '',
+      fen: startFen,
+      ply: 0,
+      turn: startPos.turn === 'white' ? 'w' : 'b',
+      nags: [],
+      preComments: rootPreComments,
+      comments: rootComments,
+      arrows: rootArrows,
+      highlights: rootHighlights,
+      tquTags: rootTquTags,
+      isNullMove: false,
+      children: [],
+    };
+
+    let brokenGameError: string | null = null;
+
+    const walkChildren = (
+      pgnNode: { children: ChildNode<PgnNodeData>[] },
+      parentCourseNode: CourseNode,
+      pos: Chess,
+      uciPath: string[],
+      ply: number,
+    ) => {
+      for (const child of pgnNode.children) {
+        const data = child.data;
+        const isNull = data.san === '--' || data.san === 'Z0';
+
+        let nextPos: Chess | null = null;
+        let uci = '';
+        let san = data.san;
+
+        if (isNull) {
+          nextPos = applyNullMove(pos);
+          uci = '--';
+          san = '--';
+        } else {
+          const move = parseSan(pos, data.san);
+          if (!move) {
+            const msg = `Game ${gameIdx + 1} ("${title}"): illegal move "${data.san}" at ply ${ply + 1}`;
+            warnings.push(msg);
+            if (ply === 0 && parentCourseNode.children.length === 0) {
+              brokenGameError = msg;
+            }
+            continue;
+          }
+          nextPos = pos.clone();
+          nextPos.play(move);
+          uci = makeUci(move);
+        }
+
+        if (!nextPos) {
+          warnings.push(`Game ${gameIdx + 1} ("${title}"): invalid position after "${data.san}"`);
+          continue;
+        }
+
+        const nextPath = [...uciPath, uci];
+        const nextFen = makeFen(nextPos.toSetup());
+
+        const preComments: string[] = [];
+        const comments: string[] = [];
+        const arrows: BoardArrow[] = [];
+        const highlights: BoardHighlight[] = [];
+        const tquTags: string[] = [];
+
+        if (data.startingComments) {
+          for (const sc of data.startingComments) {
+            const ext = extractCommentAnnotations(sc);
+            if (ext.cleanText) preComments.push(ext.cleanText);
+            arrows.push(...ext.arrows);
+            highlights.push(...ext.highlights);
+            tquTags.push(...ext.tquTags);
+          }
+        }
+        if (data.comments) {
+          for (const c of data.comments) {
+            const ext = extractCommentAnnotations(c);
+            if (ext.cleanText) comments.push(ext.cleanText);
+            arrows.push(...ext.arrows);
+            highlights.push(...ext.highlights);
+            tquTags.push(...ext.tquTags);
+          }
+        }
+
+        const courseNode: CourseNode = {
+          id: makeNodeId(chapterId, nextPath),
+          san,
+          uci,
+          fen: nextFen,
+          ply: ply + 1,
+          turn: nextPos.turn === 'white' ? 'w' : 'b',
+          nags: data.nags ? [...data.nags] : [],
+          preComments,
+          comments,
+          arrows,
+          highlights,
+          tquTags,
+          isNullMove: isNull,
+          children: [],
+        };
+
+        // Merge duplicate move if same UCI already exists as sibling
+        const existing = parentCourseNode.children.find((c) => c.uci === uci);
+        if (existing) {
+          walkChildren(child, existing, nextPos, nextPath, ply + 1);
+        } else {
+          parentCourseNode.children.push(courseNode);
+          walkChildren(child, courseNode, nextPos, nextPath, ply + 1);
+        }
+      }
+    };
+
+    walkChildren(game.moves, root, startPos, [], 0);
+
+    if (brokenGameError && root.children.length === 0) {
+      skippedGames++;
+      continue;
+    }
+
+    const counts = countLinesAndMoves(root);
+    const detectedColor = detectChapterColor(headers, root);
+    const isExercise = checkIsExercise(headers, title, startFen, root);
+
+    const chapterData: ChapterData = {
+      idx: chapterIdx,
+      id: chapterId,
+      title,
+      headers,
+      detectedColor,
+      lineCount: counts.lines,
+      isExercise,
+      startFen,
+      root,
+    };
+
+    const meta: ChapterMeta = {
+      idx: chapterIdx,
+      id: chapterId,
+      title,
+      headers,
+      detectedColor,
+      colorOverride: null,
+      lineCount: counts.lines,
+      isExercise,
+      startFen,
+      moveCount: counts.moves,
+    };
+
+    chapters.push(chapterData);
+    chapterMetas.push(meta);
+  }
+
+  const now = Date.now();
+  const courseName =
+    options.courseName?.trim() ||
+    (chapters.length === 1 ? chapters[0]!.title : `Imported Course (${chapters.length} chapters)`);
+
+  const courseIndex: CourseIndex = {
+    id: courseId,
+    name: courseName,
+    color: detectCourseColor(chapterMetas),
+    createdAt: now,
+    updatedAt: now,
+    chapters: chapterMetas,
+  };
+
+  return { courseIndex, chapters, warnings, skippedGames };
+}
+
+function buildCommentBlock(
+  comments: string[],
+  arrows: BoardArrow[],
+  highlights: BoardHighlight[],
+  tquTags: string[],
+): string {
+  const parts: string[] = [];
+  if (comments.length > 0) {
+    const joined = comments.join(' ').trim();
+    if (joined) parts.push(joined);
+  }
+  if (arrows.length > 0) {
+    const cal = arrows.map((a) => `${COLOR_PREFIX[a.brush]}${a.orig}${a.dest}`).join(',');
+    parts.push(`[%cal ${cal}]`);
+  }
+  if (highlights.length > 0) {
+    const csl = highlights.map((h) => `${COLOR_PREFIX[h.brush]}${h.square}`).join(',');
+    parts.push(`[%csl ${csl}]`);
+  }
+  for (const tqu of tquTags) {
+    parts.push(tqu ? `[%tqu ${tqu}]` : `[%tqu]`);
+  }
+  const text = parts.join(' ').trim();
+  return text ? `{ ${text.replace(/[{}]/g, '')} }` : '';
+}
+
+function formatMoveTree(
+  node: CourseNode,
+  nodeEdits: Record<string, string>,
+  forceMoveNumber: boolean,
+): string {
+  if (node.children.length === 0) return '';
+
+  const tokens: string[] = [];
+  const main = node.children[0]!;
+  const variations = node.children.slice(1);
+
+  const emitNodePrefix = (n: CourseNode, showNumber: boolean) => {
+    for (const pc of n.preComments) {
+      if (pc.trim()) tokens.push(`{ ${pc.replace(/[{}]/g, '')} }`);
+    }
+    // Ply 1 = White move 1; Ply 2 = Black move 1
+    const moveNumber = Math.ceil(n.ply / 2);
+    const isWhiteMove = n.ply % 2 === 1;
+    if (isWhiteMove) {
+      tokens.push(`${moveNumber}. ${n.san}`);
+    } else if (showNumber) {
+      tokens.push(`${moveNumber}... ${n.san}`);
+    } else {
+      tokens.push(n.san);
+    }
+    for (const nag of n.nags) {
+      tokens.push(`$${nag}`);
+    }
+    const edited = nodeEdits[n.id];
+    const commentList = edited !== undefined ? (edited.trim() ? [edited.trim()] : []) : n.comments;
+    const commentBlock = buildCommentBlock(commentList, n.arrows, n.highlights, n.tquTags);
+    if (commentBlock) {
+      tokens.push(commentBlock);
+    }
+  };
+
+  emitNodePrefix(main, forceMoveNumber);
+
+  for (const variation of variations) {
+    const varTokens: string[] = [];
+    const varPre = variation.preComments
+      .filter((c) => c.trim())
+      .map((c) => `{ ${c.replace(/[{}]/g, '')} }`);
+    varTokens.push(...varPre);
+
+    const moveNumber = Math.ceil(variation.ply / 2);
+    const isWhiteMove = variation.ply % 2 === 1;
+    varTokens.push(isWhiteMove ? `${moveNumber}. ${variation.san}` : `${moveNumber}... ${variation.san}`);
+    for (const nag of variation.nags) {
+      varTokens.push(`$${nag}`);
+    }
+    const editedVar = nodeEdits[variation.id];
+    const varCommentList =
+      editedVar !== undefined
+        ? editedVar.trim()
+          ? [editedVar.trim()]
+          : []
+        : variation.comments;
+    const varCommentBlock = buildCommentBlock(
+      varCommentList,
+      variation.arrows,
+      variation.highlights,
+      variation.tquTags,
+    );
+    if (varCommentBlock) varTokens.push(varCommentBlock);
+
+    const sub = formatMoveTree(variation, nodeEdits, false);
+    if (sub) varTokens.push(sub);
+    tokens.push(`(${varTokens.join(' ')})`);
+  }
+
+  const mainHasCommentOrVar =
+    variations.length > 0 ||
+    main.comments.length > 0 ||
+    nodeEdits[main.id] !== undefined ||
+    main.arrows.length > 0 ||
+    main.highlights.length > 0;
+
+  const rest = formatMoveTree(main, nodeEdits, mainHasCommentOrVar);
+  if (rest) tokens.push(rest);
+
+  return tokens.join(' ');
+}
+
+export function exportChapterToPgn(
+  chapter: ChapterData,
+  nodeEdits: Record<string, string> = {},
+  titleOverride?: string,
+): string {
+  const headers: Record<string, string> = { ...chapter.headers };
+  if (titleOverride) {
+    headers.Event = titleOverride;
+  } else if (!headers.Event) {
+    headers.Event = chapter.title;
+  }
+
+  const startFenKey = chapter.startFen.split(' ').slice(0, 4).join(' ');
+  const initFenKey = INITIAL_FEN.split(' ').slice(0, 4).join(' ');
+  if (startFenKey !== initFenKey) {
+    headers.SetUp = '1';
+    headers.FEN = chapter.startFen;
+  }
+
+  if (!headers.Result) headers.Result = '*';
+
+  const headerLines = Object.entries(headers).map(([k, v]) => `[${k} "${v.replace(/"/g, '\\"')}"]`);
+
+  const rootEdit = nodeEdits[chapter.root.id];
+  const rootComments =
+    rootEdit !== undefined
+      ? rootEdit.trim()
+        ? [rootEdit.trim()]
+        : []
+      : chapter.root.comments;
+  const rootBlock = buildCommentBlock(
+    rootComments,
+    chapter.root.arrows,
+    chapter.root.highlights,
+    chapter.root.tquTags,
+  );
+
+  const movesText = formatMoveTree(chapter.root, nodeEdits, true);
+  const bodyParts = [rootBlock, movesText, headers.Result].filter(Boolean);
+
+  return `${headerLines.join('\n')}\n\n${bodyParts.join(' ')}\n`;
+}
+
+export function exportCourseToPgn(
+  chapters: ChapterData[],
+  nodeEdits: Record<string, string> = {},
+  chapterTitles?: Record<number, string>,
+): string {
+  return chapters
+    .map((ch) => exportChapterToPgn(ch, nodeEdits, chapterTitles?.[ch.idx]))
+    .join('\n');
+}
+
+export function validateFenString(fen: string): boolean {
+  const parsed = parseFen(fen);
+  return parsed.isOk;
+}

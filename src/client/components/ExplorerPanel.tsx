@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react';
+import { Globe, Loader2 } from 'lucide-react';
+import type { ExplorerResponse } from '@shared/types';
+import { api } from '../api/client';
+
+interface ExplorerPanelProps {
+  fen: string;
+  repertoireChildUcis: Set<string>;
+  onSelectUci?: (uci: string) => void;
+}
+
+export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: ExplorerPanelProps) {
+  const [db, setDb] = useState<'masters' | 'lichess'>('masters');
+  const [data, setData] = useState<ExplorerResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    api
+      .getExplorer(db, fen)
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Explorer unavailable');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [db, fen]);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setDb('masters')}
+            className={`rounded-md px-2.5 py-1 font-medium transition ${
+              db === 'masters' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Masters
+          </button>
+          <button
+            type="button"
+            onClick={() => setDb('lichess')}
+            className={`rounded-md px-2.5 py-1 font-medium transition ${
+              db === 'lichess' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Lichess
+          </button>
+        </div>
+
+        {loading && <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />}
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-300 flex items-center gap-2">
+          <Globe className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {data && data.moves.length === 0 && !loading && !error && (
+        <p className="text-xs text-slate-400">No games found in {db} database for this position.</p>
+      )}
+
+      {data && data.moves.length > 0 && (
+        <div className="space-y-1.5">
+          {data.moves.map((m) => {
+            const total = m.white + m.draws + m.black;
+            const wPct = total > 0 ? Math.round((m.white / total) * 100) : 0;
+            const dPct = total > 0 ? Math.round((m.draws / total) * 100) : 0;
+            const bPct = Math.max(0, 100 - wPct - dPct);
+            const inRep = repertoireChildUcis.has(m.uci);
+
+            return (
+              <button
+                key={m.uci}
+                type="button"
+                disabled={!inRep}
+                onClick={() => inRep && onSelectUci?.(m.uci)}
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                  inRep
+                    ? 'border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/15 cursor-pointer'
+                    : 'border-slate-800 bg-slate-900/50 opacity-75 cursor-default'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-semibold text-slate-100">
+                    {m.san}{' '}
+                    {inRep && (
+                      <span className="ml-1 rounded bg-emerald-500/20 px-1 py-0.5 text-[10px] text-emerald-400">
+                        In course
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-slate-400">{total.toLocaleString()} games</span>
+                </div>
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="bg-slate-100" style={{ width: `${wPct}%` }} title={`White: ${wPct}%`} />
+                  <div className="bg-slate-400" style={{ width: `${dPct}%` }} title={`Draws: ${dPct}%`} />
+                  <div className="bg-slate-700" style={{ width: `${bPct}%` }} title={`Black: ${bPct}%`} />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

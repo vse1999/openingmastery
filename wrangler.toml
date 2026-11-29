@@ -1,0 +1,24 @@
+name = "opening-mastery"
+main = "src/worker/index.ts"
+compatibility_date = "2025-02-14"
+
+[assets]
+directory = "./dist/client"
+not_found_handling = "single-page-application"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "opening-mastery-db"
+database_id = "c938f795-48f1-4f62-80bf-0a61f9251a0a"
+migrations_dir = "drizzle/migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "opening-mastery-bucket"
+
+[vars]
+DEV_AUTH_BYPASS = "false"
+ACCESS_TEAM_DOMAIN = ""
+ACCESS_AUD = ""

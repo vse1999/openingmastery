@@ -1,0 +1,49 @@
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { AuthGate } from './components/AuthGate';
+import { Layout } from './components/Layout';
+import { SettingsProvider } from './hooks/useSettings';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const ViewerPage = lazy(() =>
+  import('./pages/ViewerPage').then((m) => ({ default: m.ViewerPage })),
+);
+const LearnPage = lazy(() =>
+  import('./pages/LearnPage').then((m) => ({ default: m.LearnPage })),
+);
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
+);
+const PuzzlesPage = lazy(() =>
+  import('./pages/PuzzlesPage').then((m) => ({ default: m.PuzzlesPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+
+export function App() {
+  return (
+    <AuthGate>
+      <SettingsProvider>
+        <BrowserRouter>
+          <Layout>
+            <Suspense
+              fallback={<div className="py-16 text-center text-sm text-slate-400">Loading...</div>}
+            >
+              <Routes>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/viewer/:courseId" element={<ViewerPage />} />
+                <Route path="/learn" element={<LearnPage />} />
+                <Route path="/review" element={<ReviewPage />} />
+                <Route path="/puzzles" element={<PuzzlesPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+              </Routes>
+            </Suspense>
+          </Layout>
+        </BrowserRouter>
+      </SettingsProvider>
+    </AuthGate>
+  );
+}

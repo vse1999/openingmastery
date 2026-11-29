@@ -1,0 +1,42 @@
+interface PromotionModalProps {
+  color: 'white' | 'black';
+  onSelect: (role: 'q' | 'r' | 'b' | 'n') => void;
+  onCancel: () => void;
+}
+
+const PROMO_PIECES: Array<{ role: 'q' | 'r' | 'b' | 'n'; label: string; wGlyph: string; bGlyph: string }> = [
+  { role: 'q', label: 'Queen', wGlyph: '♕', bGlyph: '♛' },
+  { role: 'r', label: 'Rook', wGlyph: '♖', bGlyph: '♜' },
+  { role: 'b', label: 'Bishop', wGlyph: '♗', bGlyph: '♝' },
+  { role: 'n', label: 'Knight', wGlyph: '♘', bGlyph: '♞' },
+];
+
+export function PromotionModal({ color, onSelect, onCancel }: PromotionModalProps) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+      onClick={onCancel}
+    >
+      <div
+        className="rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="mb-3 text-center text-sm font-medium text-slate-300">Promote pawn to</p>
+        <div className="grid grid-cols-4 gap-2">
+          {PROMO_PIECES.map((p) => (
+            <button
+              key={p.role}
+              type="button"
+              onClick={() => onSelect(p.role)}
+              aria-label={`Promote to ${p.label}`}
+              className="flex h-16 w-16 flex-col items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-3xl text-slate-100 transition hover:border-emerald-500 hover:bg-slate-700 active:scale-95"
+            >
+              <span>{color === 'white' ? p.wGlyph : p.bGlyph}</span>
+              <span className="text-[10px] font-medium text-slate-400">{p.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,707 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, CheckCircle2, Eye, GraduationCap, Repeat, RotateCcw } from 'lucide-react';
+import { resolveChapterColor } from '@shared/colorDetect';
+import { rateCardAttempt, scheduleCardReview } from '@shared/fsrs';
+import { makeCardId, normalizeFenKey } from '@shared/hash';
+import { formatNags } from '@shared/nags';
+import {
+  applyNodeEditsToChapters,
+  buildPositionRepertoireMap,
+  checkUserMove,
+  enumerateChapterLines,
+  isUserTurn,
+  type EnumeratedLine,
+} from '@shared/training';
+import type {
+  BoardArrow,
+  CardRecord,
+  ChapterData,
+  CourseColor,
+  CourseIndex,
+  CourseSummary,
+} from '@shared/types';
+import { api } from '../api/client';
+import { ChessBoard } from '../components/ChessBoard';
+import { useSettings } from '../hooks/useSettings';
+import { useSound } from '../hooks/useSound';
+
+interface QueuedLearnLine {
+  line: EnumeratedLine;
+  effectiveColor: CourseColor;
+}
+
+export function LearnPage() {
+  const [searchParams] = useSearchParams();
+  const { settings } = useSettings();
+  const { play } = useSound();
+
+  const [courses, setCourses] = useState<CourseSummary[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(
+    searchParams.get('courseId') ?? '',
+  );
+  const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>(
+    searchParams.get('chapterIdx') ?? 'all',
+  );
+  const [selectedLineId, setSelectedLineId] = useState<string>('auto');
+  const [practiceLearned, setPracticeLearned] = useState(false);
+  const [courseBundleVersion, setCourseBundleVersion] = useState(0);
+  const [boardFlipped, setBoardFlipped] = useState(false);
+  const [courseIndex, setCourseIndex] = useState<CourseIndex | null>(null);
+  const [chapters, setChapters] = useState<ChapterData[]>([]);
+  const [learnedLineIds, setLearnedLineIds] = useState<Set<string>>(new Set());
+  const [cardsMap, setCardsMap] = useState<Map<string, CardRecord>>(new Map());
+
+  const [queue, setQueue] = useState<QueuedLearnLine[]>([]);
+  const [queueIdx, setQueueIdx] = useState(0);
+  const [phase, setPhase] = useState<'show' | 'recall' | 'done'>('show');
+  const [stepIdx, setStepIdx] = useState(0); // 0 = start position, k = after nodes[k-1]
+  const [wrongFlashKey, setWrongFlashKey] = useState(0);
+  const [expectedArrow, setExpectedArrow] = useState<BoardArrow | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: 'info' | 'warn' | 'error'; text: string } | null>(
+    null,
+  );
+  const [mistakesByNodeId, setMistakesByNodeId] = useState<Record<string, number>>({});
+  const [elapsedByNodeId, setElapsedByNodeId] = useState<Record<string, number>>({});
+  const [moveStartTime, setMoveStartTime] = useState<number>(Date.now());
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const committingRef = useRef(false);
+
+  useEffect(() => {
+    api.getCourses().then((res) => {
+      setCourses(res.courses);
+      if (!selectedCourseId && res.courses.length > 0) {
+        setSelectedCourseId(res.courses[0]!.id);
+      }
+      if (res.courses.length === 0) setLoading(false);
+    });
+  }, [selectedCourseId]);
+
+  const loadCourseData = useCallback(async () => {
+    if (!selectedCourseId) return;
+    setLoading(true);
+    try {
+      const [idx, learnState, editsRes] = await Promise.all([
+        api.getCourseIndex(selectedCourseId),
+        api.getLearnState(selectedCourseId),
+        api.getNodeEdits(selectedCourseId),
+      ]);
+      setCourseIndex(idx);
+      const learned = new Set(learnState.learnedLineIds);
+      setLearnedLineIds(learned);
+      setCardsMap(new Map(learnState.cards.map((c) => [c.id, c])));
+
+      const rawChapters = await api.loadAllCourseChapters(idx);
+      const loadedChapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
+      setChapters(loadedChapters);
+      setCourseBundleVersion((v) => v + 1);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedCourseId]);
+
+  useEffect(() => {
+    void loadCourseData();
+  }, [loadCourseData]);
+
+  const chapterProgressMap = useMemo(() => {
+    const map = new Map<
+      number,
+      { total: number; learned: number; lines: EnumeratedLine[] }
+    >();
+    for (const ch of chapters) {
+      const lines = enumerateChapterLines(ch);
+      let learnedCount = 0;
+      for (const l of lines) {
+        if (learnedLineIds.has(l.lineId)) learnedCount++;
+      }
+      map.set(ch.idx, { total: lines.length, learned: learnedCount, lines });
+    }
+    return map;
+  }, [chapters, learnedLineIds]);
+
+  const selectedChapterLines = useMemo(() => {
+    if (selectedChapterIdx === 'all') return [];
+    return chapterProgressMap.get(Number(selectedChapterIdx))?.lines ?? [];
+  }, [chapterProgressMap, selectedChapterIdx]);
+
+  // Build Learn queue whenever course bundle or filter selection changes
+  useEffect(() => {
+    if (!courseIndex || courseBundleVersion === 0) return;
+    const targetNodeId = searchParams.get('nodeId');
+    const candidates: QueuedLearnLine[] = [];
+
+    for (const ch of chapters) {
+      if (selectedChapterIdx !== 'all' && Number(selectedChapterIdx) !== ch.idx) continue;
+      const meta = courseIndex.chapters[ch.idx];
+      const effColor = resolveChapterColor(courseIndex.color, meta?.colorOverride);
+      const lines = enumerateChapterLines(ch);
+
+      if (selectedChapterIdx !== 'all' && selectedLineId !== 'auto') {
+        const picked = lines.find((l) => l.lineId === selectedLineId);
+        if (picked) {
+          candidates.push({ line: picked, effectiveColor: effColor });
+        }
+        continue;
+      }
+
+      for (const line of lines) {
+        if (targetNodeId && line.nodes.some((n) => n.id === targetNodeId)) {
+          candidates.unshift({ line, effectiveColor: effColor });
+        } else if (practiceLearned || !learnedLineIds.has(line.lineId)) {
+          candidates.push({ line, effectiveColor: effColor });
+        }
+      }
+    }
+
+    const finalQueue =
+      selectedChapterIdx !== 'all' && selectedLineId !== 'auto'
+        ? candidates.slice(0, 1)
+        : candidates.slice(0, Math.max(1, settings.newLinesPerDay));
+
+    setQueue(finalQueue);
+    setQueueIdx(0);
+    setPhase(finalQueue.length > 0 ? 'show' : 'done');
+    setStepIdx(0);
+    setMistakesByNodeId({});
+    setFeedback(null);
+    setExpectedArrow(null);
+    // Intentionally exclude learnedLineIds/chapters from rebuilding mid-session when finishing a line
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    courseBundleVersion,
+    selectedChapterIdx,
+    selectedLineId,
+    practiceLearned,
+    settings.newLinesPerDay,
+    searchParams,
+  ]);
+
+  const repertoireMap = useMemo(() => buildPositionRepertoireMap(chapters), [chapters]);
+  const currentItem = queue[queueIdx] ?? null;
+  const currentLine = currentItem?.line ?? null;
+
+  const currentNode = useMemo(() => {
+    if (!currentLine) return null;
+    if (stepIdx === 0) return currentLine.rootNode;
+    return currentLine.nodes[stepIdx - 1] ?? null;
+  }, [currentLine, stepIdx]);
+
+  const nextNode = currentLine ? currentLine.nodes[stepIdx] ?? null : null;
+
+  const isUserNextInRecall = useMemo(() => {
+    if (!currentItem || !currentNode || !nextNode || phase !== 'recall') return false;
+    if (nextNode.isNullMove) return false;
+    return isUserTurn(currentNode.turn, currentItem.effectiveColor);
+  }, [currentItem, currentNode, nextNode, phase]);
+
+  // Known prefix: a move whose card already exists in cardsMap
+  const isNextMoveKnownPrefix = useMemo(() => {
+    if (!selectedCourseId || !currentNode || !nextNode) return false;
+    if (!settings.autoPlayKnownPrefix) return false;
+    const cid = makeCardId(selectedCourseId, normalizeFenKey(currentNode.fen), nextNode.uci);
+    return cardsMap.has(cid);
+  }, [selectedCourseId, currentNode, nextNode, cardsMap, settings.autoPlayKnownPrefix]);
+
+  // Auto-play opponent moves or known prefix in Recall phase
+  useEffect(() => {
+    if (phase !== 'recall' || !currentItem || !currentLine || !currentNode) return;
+
+    if (stepIdx >= currentLine.nodes.length) {
+      if (committingRef.current) return;
+      committingRef.current = true;
+      // Finished line in Recall!
+      const commitLine = async () => {
+        setSaving(true);
+        try {
+          const now = new Date();
+          const updatedCards: Array<CardRecord & { rating: number }> = [];
+          const seen = new Set<string>();
+
+          for (let i = 0; i < currentLine.nodes.length; i++) {
+            const n = currentLine.nodes[i]!;
+            if (n.isNullMove) continue;
+            const p = i === 0 ? currentLine.rootNode : currentLine.nodes[i - 1]!;
+            if (!isUserTurn(p.turn, currentItem.effectiveColor)) continue;
+
+            const fenKey = normalizeFenKey(p.fen);
+            const cardId = makeCardId(selectedCourseId, fenKey, n.uci);
+            if (seen.has(cardId)) continue;
+            seen.add(cardId);
+
+            const mistakes = mistakesByNodeId[n.id] ?? 0;
+            const grade = rateCardAttempt({
+              mistakes,
+              usedHint: false,
+              elapsedMs: elapsedByNodeId[n.id] ?? 4000,
+              fastEasyEnabled: settings.fastEasyEnabled,
+            });
+            const { updatedCard, rating } = scheduleCardReview(
+              cardsMap.get(cardId),
+              { id: cardId, courseId: selectedCourseId, fen: fenKey, uci: n.uci, san: n.san },
+              grade,
+              now,
+            );
+            updatedCards.push({ ...updatedCard, rating });
+          }
+
+          await api.completeLine({
+            courseId: selectedCourseId,
+            chapterIdx: currentLine.chapterIdx,
+            lineId: currentLine.lineId,
+            cards: updatedCards,
+          });
+
+          play('complete');
+          setLearnedLineIds((prev) => new Set(prev).add(currentLine.lineId));
+          setCardsMap((prev) => {
+            const next = new Map(prev);
+            for (const c of updatedCards) next.set(c.id, c);
+            return next;
+          });
+
+          if (queueIdx + 1 < queue.length) {
+            setQueueIdx((q) => q + 1);
+            setPhase('show');
+            setStepIdx(0);
+            setMistakesByNodeId({});
+            setFeedback(null);
+            setExpectedArrow(null);
+          } else {
+            setPhase('done');
+          }
+        } finally {
+          committingRef.current = false;
+          setSaving(false);
+        }
+      };
+      void commitLine();
+      return;
+    }
+
+    if (!nextNode) return;
+
+    const shouldAutoPlay =
+      nextNode.isNullMove || !isUserNextInRecall || isNextMoveKnownPrefix;
+
+    if (shouldAutoPlay) {
+      const delay = isNextMoveKnownPrefix ? 160 : settings.autoPlayDelayMs;
+      const timer = setTimeout(() => {
+        if (!nextNode.isNullMove) play('move');
+        setStepIdx((s) => s + 1);
+        setExpectedArrow(null);
+        setFeedback(null);
+        setMoveStartTime(Date.now());
+      }, delay);
+      return () => clearTimeout(timer);
+    } else {
+      setMoveStartTime(Date.now());
+    }
+  }, [
+    phase,
+    currentItem,
+    currentLine,
+    currentNode,
+    nextNode,
+    stepIdx,
+    isUserNextInRecall,
+    isNextMoveKnownPrefix,
+    settings.autoPlayDelayMs,
+    settings.fastEasyEnabled,
+    selectedCourseId,
+    mistakesByNodeId,
+    elapsedByNodeId,
+    cardsMap,
+    queueIdx,
+    queue.length,
+    play,
+  ]);
+
+  const handleShowPrev = useCallback(() => {
+    setStepIdx((s) => Math.max(0, s - 1));
+  }, []);
+
+  const handleShowNext = useCallback(() => {
+    if (!currentLine) return;
+    if (stepIdx < currentLine.nodes.length) {
+      const n = currentLine.nodes[stepIdx]!;
+      if (!n.isNullMove) play('move');
+      setStepIdx((s) => s + 1);
+    } else {
+      // Transition to Recall phase
+      setPhase('recall');
+      setStepIdx(0);
+      setMistakesByNodeId({});
+      setFeedback({ kind: 'info', text: 'Recall phase: play your side from memory!' });
+      setExpectedArrow(null);
+      setMoveStartTime(Date.now());
+    }
+  }, [currentLine, stepIdx, play]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'f' || e.key === 'F') {
+        setBoardFlipped((v) => !v);
+      } else if (phase === 'show') {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleShowPrev();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleShowNext();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [phase, handleShowPrev, handleShowNext]);
+
+  const handleRecallMove = (uci: string) => {
+    if (phase !== 'recall' || !currentNode || !nextNode || !isUserNextInRecall) return;
+
+    const result = checkUserMove(repertoireMap, currentNode.fen, nextNode.uci, uci);
+    if (result === 'correct') {
+      const elapsed = Date.now() - moveStartTime;
+      setElapsedByNodeId((prev) => ({ ...prev, [nextNode.id]: elapsed }));
+      if (nextNode.san.includes('+') || nextNode.san.includes('#')) play('check');
+      else if (nextNode.san.includes('x')) play('capture');
+      else play('move');
+      setStepIdx((s) => s + 1);
+      setExpectedArrow(null);
+      setFeedback(null);
+      setMoveStartTime(Date.now());
+    } else if (result === 'alternative') {
+      setFeedback({
+        kind: 'warn',
+        text: `Playable in another branch, but this line expects ${nextNode.san}.`,
+      });
+    } else {
+      play('wrong');
+      setWrongFlashKey((k) => k + 1);
+      setMistakesByNodeId((prev) => ({
+        ...prev,
+        [nextNode.id]: (prev[nextNode.id] ?? 0) + 1,
+      }));
+      if (nextNode.uci.length >= 4) {
+        setExpectedArrow({
+          orig: nextNode.uci.slice(0, 2),
+          dest: nextNode.uci.slice(2, 4),
+          brush: 'green',
+        });
+      }
+      const comment = nextNode.comments.join(' ');
+      setFeedback({
+        kind: 'error',
+        text: `Expected ${nextNode.san}${comment ? ` — ${comment}` : ''}`,
+      });
+    }
+  };
+
+  const lastMove: [string, string] | null =
+    currentNode && currentNode.uci.length >= 4 && !currentNode.isNullMove
+      ? [currentNode.uci.slice(0, 2), currentNode.uci.slice(2, 4)]
+      : null;
+
+  const arrows = useMemo(() => {
+    const out: BoardArrow[] = [];
+    if (phase === 'show' && currentNode) {
+      out.push(...currentNode.arrows);
+    }
+    if (expectedArrow) out.push(expectedArrow);
+    return out;
+  }, [phase, currentNode, expectedArrow]);
+
+  if (loading) {
+    return <div className="py-16 text-center text-sm text-slate-400">Loading Learn mode...</div>;
+  }
+
+  if (courses.length === 0) {
+    return (
+      <div className="py-16 text-center space-y-3">
+        <GraduationCap className="mx-auto h-10 w-10 text-emerald-400" />
+        <h1 className="text-xl font-bold">No courses imported yet</h1>
+        <Link to="/" className="inline-block text-sm text-emerald-400 hover:underline">
+          ← Go to Library to import a PGN
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">Learn New Lines</h1>
+          <p className="text-xs text-slate-400">
+            Phase 1: Show with annotations • Phase 2: Recall from memory
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Select course"
+            value={selectedCourseId}
+            onChange={(e) => {
+              setSelectedCourseId(e.target.value);
+              setSelectedChapterIdx('all');
+              setSelectedLineId('auto');
+              setPracticeLearned(false);
+            }}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          {courseIndex && (
+            <select
+              aria-label="Select chapter"
+              value={selectedChapterIdx}
+              onChange={(e) => {
+                setSelectedChapterIdx(e.target.value);
+                setSelectedLineId('auto');
+                setPracticeLearned(false);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[220px]"
+            >
+              <option value="all">All chapters</option>
+              {courseIndex.chapters.map((ch) => {
+                const prog = chapterProgressMap.get(ch.idx);
+                const countsLabel = prog ? ` (${prog.learned}/${prog.total})` : '';
+                return (
+                  <option key={ch.id} value={String(ch.idx)}>
+                    {ch.idx + 1}. {ch.title}
+                    {countsLabel}
+                  </option>
+                );
+              })}
+            </select>
+          )}
+
+          {selectedChapterIdx !== 'all' && selectedChapterLines.length > 0 && (
+            <select
+              aria-label="Select line"
+              value={selectedLineId}
+              onChange={(e) => {
+                setSelectedLineId(e.target.value);
+                setPracticeLearned(false);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[220px]"
+            >
+              <option value="auto">Auto (next unlearned)</option>
+              {selectedChapterLines.map((line, i) => {
+                const preview = line.nodes
+                  .slice(0, 4)
+                  .map((n) => n.san)
+                  .join(' ');
+                const doneMark = learnedLineIds.has(line.lineId) ? ' ✓' : '';
+                return (
+                  <option key={line.lineId} value={line.lineId}>
+                    Line {i + 1}: {preview}
+                    {line.nodes.length > 4 ? '…' : ''}
+                    {doneMark}
+                  </option>
+                );
+              })}
+            </select>
+          )}
+        </div>
+      </div>
+
+      {phase === 'done' || !currentLine || !currentNode ? (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
+          <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-400" />
+          <h2 className="text-lg font-bold">
+            {queue.length === 0 ? 'All lines in this selection are learned! 🎉' : 'Learn session complete! 🎉'}
+          </h2>
+          <p className="text-sm text-slate-400">
+            Learned {learnedLineIds.size} lines in this course.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2 pt-2">
+            {queue.length === 0 && !practiceLearned && (
+              <button
+                type="button"
+                onClick={() => setPracticeLearned(true)}
+                className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-sm font-semibold text-emerald-400 hover:bg-emerald-500/25"
+              >
+                Practice Learned Lines
+              </button>
+            )}
+            <Link
+              to="/"
+              className="rounded-xl bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
+            >
+              Back to Library
+            </Link>
+            <Link
+              to={`/review?courseId=${selectedCourseId}`}
+              className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              Go to Review
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-7 space-y-3">
+            <ChessBoard
+              fen={currentNode.fen}
+              orientation={
+                boardFlipped
+                  ? currentItem?.effectiveColor === 'black'
+                    ? 'white'
+                    : 'black'
+                  : currentItem?.effectiveColor === 'black'
+                    ? 'black'
+                    : 'white'
+              }
+              interactive={phase === 'recall' && isUserNextInRecall && !saving}
+              lastMove={lastMove}
+              arrows={arrows}
+              highlights={phase === 'show' ? currentNode.highlights : []}
+              wrongFlashKey={wrongFlashKey}
+              onMove={handleRecallMove}
+              onTapBoard={phase === 'show' ? handleShowNext : undefined}
+            />
+
+            {phase === 'show' ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={stepIdx === 0}
+                  onClick={handleShowPrev}
+                  aria-label="Previous move"
+                  className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40 active:scale-95"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShowNext}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 active:scale-95"
+                >
+                  <span>
+                    {stepIdx < currentLine.nodes.length ? 'Next Move' : 'Start Recall Phase'}
+                  </span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhase('recall');
+                    setStepIdx(0);
+                    setMistakesByNodeId({});
+                    setFeedback({ kind: 'info', text: 'Recall phase: play your side!' });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Skip to Recall</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBoardFlipped((v) => !v)}
+                  aria-label="Flip board"
+                  className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  <Repeat className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBoardFlipped((v) => !v)}
+                  aria-label="Flip board"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  <Repeat className="h-4 w-4" />
+                  <span>Flip Board</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  phase === 'show'
+                    ? 'bg-sky-500/15 text-sky-400'
+                    : 'bg-emerald-500/15 text-emerald-400'
+                }`}
+              >
+                {phase === 'show' ? <Eye className="h-3.5 w-3.5" /> : <GraduationCap className="h-3.5 w-3.5" />}
+                <span>{phase === 'show' ? 'Phase 1: Show' : 'Phase 2: Recall'}</span>
+              </span>
+              <span className="text-xs text-slate-400">
+                Line {queueIdx + 1} / {queue.length} • Move {stepIdx} / {currentLine.nodes.length}
+              </span>
+            </div>
+
+            <div>
+              <h2 className="text-sm font-semibold">{currentLine.chapterTitle}</h2>
+              <p className="mt-1 text-xs text-slate-400 font-mono">
+                {currentLine.nodes
+                  .slice(0, phase === 'show' ? stepIdx : Math.max(stepIdx, 0))
+                  .map((n, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${n.san}` : n.san))
+                  .join(' ') || 'Starting position'}
+              </p>
+            </div>
+
+            {phase === 'show' && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-sm space-y-1 min-h-[4rem]">
+                {currentNode.ply > 0 && (
+                  <div className="font-semibold text-emerald-400">
+                    {currentNode.san} {formatNags(currentNode.nags)}
+                  </div>
+                )}
+                <p className="text-xs text-slate-300">
+                  {currentNode.comments.join(' ') || 'Tap the board or press Next Move to continue.'}
+                </p>
+              </div>
+            )}
+
+            {feedback && (
+              <div
+                className={`rounded-xl border p-3 text-xs font-medium ${
+                  feedback.kind === 'error'
+                    ? 'border-red-500/40 bg-red-500/10 text-red-300'
+                    : feedback.kind === 'warn'
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                      : 'border-sky-500/40 bg-sky-500/10 text-sky-300'
+                }`}
+              >
+                {feedback.text}
+              </div>
+            )}
+
+            {phase === 'recall' && isUserNextInRecall && !feedback && (
+              <p className="text-xs text-slate-400">
+                Your turn ({currentItem?.effectiveColor === 'black' ? 'Black' : 'White'}) — play
+                the repertoire move on the board.
+              </p>
+            )}
+
+            <div className="pt-2 border-t border-slate-800 flex justify-between items-center text-xs">
+              <Link
+                to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
+                className="text-slate-400 hover:text-emerald-400"
+              >
+                Open in Viewer →
+              </Link>
+              {saving && <span className="text-emerald-400">Saving progress...</span>}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

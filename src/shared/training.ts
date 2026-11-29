@@ -1,0 +1,375 @@
+import { makeCardId, makeLineId, normalizeFenKey } from './hash';
+import type { CardRecord, ChapterData, CourseColor, CourseNode } from './types';
+
+export function getNodeComment(
+  node: CourseNode,
+  nodeEdits?: Record<string, string>,
+): string {
+  const edited = nodeEdits?.[node.id];
+  if (edited !== undefined) return edited.trim();
+  return node.comments.join(' ').trim();
+}
+
+function cloneNodeWithEdits(
+  node: CourseNode,
+  nodeEdits: Record<string, string>,
+): CourseNode {
+  const edited = nodeEdits[node.id];
+  const comments =
+    edited !== undefined ? (edited.trim() ? [edited.trim()] : []) : node.comments;
+  return {
+    ...node,
+    comments,
+    children: node.children.map((child) => cloneNodeWithEdits(child, nodeEdits)),
+  };
+}
+
+export function applyNodeEditsToChapters(
+  chapters: ChapterData[],
+  nodeEdits: Record<string, string>,
+): ChapterData[] {
+  if (Object.keys(nodeEdits).length === 0) return chapters;
+  return chapters.map((ch) => ({
+    ...ch,
+    root: cloneNodeWithEdits(ch.root, nodeEdits),
+  }));
+}
+
+export interface EnumeratedLine {
+  lineId: string;
+  chapterIdx: number;
+  chapterTitle: string;
+  startFen: string;
+  nodes: CourseNode[]; // path from root's first move to leaf (excludes root node)
+  rootNode: CourseNode;
+}
+
+export interface UserMoveStep {
+  node: CourseNode;
+  parentFen: string;
+  fenKey: string;
+  cardId: string;
+  uci: string;
+  san: string;
+}
+
+export interface DueLineItem {
+  line: EnumeratedLine;
+  effectiveColor: CourseColor;
+  dueCardIds: string[];
+  mostOverdueAt: number;
+  startIndex: number;
+}
+
+export function enumerateChapterLines(chapter: ChapterData): EnumeratedLine[] {
+  const lines: EnumeratedLine[] = [];
+  if (chapter.root.children.length === 0) return lines;
+
+  const dfs = (node: CourseNode, path: CourseNode[]) => {
+    if (node.children.length === 0) {
+      if (path.length > 0) {
+        lines.push({
+          lineId: makeLineId(
+            chapter.idx,
+            path.map((n) => n.id),
+          ),
+          chapterIdx: chapter.idx,
+          chapterTitle: chapter.title,
+          startFen: chapter.startFen,
+          nodes: [...path],
+          rootNode: chapter.root,
+        });
+      }
+      return;
+    }
+
+    for (const child of node.children) {
+      path.push(child);
+      dfs(child, path);
+      path.pop();
+    }
+  };
+
+  dfs(chapter.root, []);
+  return lines;
+}
+
+export function isUserTurn(turn: 'w' | 'b', effectiveColor: CourseColor): boolean {
+  if (effectiveColor === 'both') return true;
+  return (effectiveColor === 'white' && turn === 'w') || (effectiveColor === 'black' && turn === 'b');
+}
+
+export function extractUserMovesForLine(
+  courseId: string,
+  line: EnumeratedLine,
+  effectiveColor: CourseColor,
+): UserMoveStep[] {
+  const steps: UserMoveStep[] = [];
+  for (let i = 0; i < line.nodes.length; i++) {
+    const node = line.nodes[i]!;
+    if (node.isNullMove) continue;
+    const parentNode = i === 0 ? line.rootNode : line.nodes[i - 1]!;
+    if (isUserTurn(parentNode.turn, effectiveColor)) {
+      const fenKey = normalizeFenKey(parentNode.fen);
+      steps.push({
+        node,
+        parentFen: parentNode.fen,
+        fenKey,
+        cardId: makeCardId(courseId, fenKey, node.uci),
+        uci: node.uci,
+        san: node.san,
+      });
+    }
+  }
+  return steps;
+}
+
+export function buildPositionRepertoireMap(
+  chapters: ChapterData[],
+): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+
+  const walk = (parent: CourseNode) => {
+    const fenKey = normalizeFenKey(parent.fen);
+    for (const child of parent.children) {
+      if (!child.isNullMove) {
+        let set = map.get(fenKey);
+        if (!set) {
+          set = new Set<string>();
+          map.set(fenKey, set);
+        }
+        set.add(child.uci);
+      }
+      walk(child);
+    }
+  };
+
+  for (const ch of chapters) {
+    walk(ch.root);
+  }
+  return map;
+}
+
+export type MoveCheckResult = 'correct' | 'alternative' | 'wrong';
+
+export function checkUserMove(
+  repertoireMap: Map<string, Set<string>>,
+  positionFen: string,
+  expectedUci: string,
+  playedUci: string,
+): MoveCheckResult {
+  if (playedUci === expectedUci) return 'correct';
+  const fenKey = normalizeFenKey(positionFen);
+  const allowed = repertoireMap.get(fenKey);
+  if (allowed && allowed.has(playedUci)) {
+    return 'alternative';
+  }
+  return 'wrong';
+}
+
+function collectSubtreeDueCards(
+  courseId: string,
+  parent: CourseNode,
+  effectiveColor: CourseColor,
+  dueCardIds: Set<string>,
+  found: Set<string>,
+) {
+  const parentFenKey = normalizeFenKey(parent.fen);
+  for (const child of parent.children) {
+    if (!child.isNullMove && isUserTurn(parent.turn, effectiveColor)) {
+      const cid = makeCardId(courseId, parentFenKey, child.uci);
+      if (dueCardIds.has(cid)) {
+        found.add(cid);
+      }
+    }
+    collectSubtreeDueCards(courseId, child, effectiveColor, dueCardIds, found);
+  }
+}
+
+/**
+ * When multiple opponent replies exist at `parentNode`, selects the child branch
+ * whose subtree contains the most due cards.
+ */
+export function pickBestOpponentBranch(
+  courseId: string,
+  parentNode: CourseNode,
+  effectiveColor: CourseColor,
+  dueCardIds: Set<string>,
+): CourseNode | null {
+  if (parentNode.children.length === 0) return null;
+  if (parentNode.children.length === 1) return parentNode.children[0]!;
+
+  let bestChild = parentNode.children[0]!;
+  let bestCount = -1;
+
+  for (const child of parentNode.children) {
+    const found = new Set<string>();
+    const parentFenKey = normalizeFenKey(parentNode.fen);
+    if (!child.isNullMove && isUserTurn(parentNode.turn, effectiveColor)) {
+      const cid = makeCardId(courseId, parentFenKey, child.uci);
+      if (dueCardIds.has(cid)) found.add(cid);
+    }
+    collectSubtreeDueCards(courseId, child, effectiveColor, dueCardIds, found);
+    if (found.size > bestCount) {
+      bestCount = found.size;
+      bestChild = child;
+    }
+  }
+
+  return bestChild;
+}
+
+export function computeReviewStartIndex(
+  courseId: string,
+  line: EnumeratedLine,
+  effectiveColor: CourseColor,
+  dueCardIds: Set<string>,
+  startMode: 'start' | 'near-due',
+): number {
+  if (startMode === 'start') return 0;
+
+  for (let i = 0; i < line.nodes.length; i++) {
+    const node = line.nodes[i]!;
+    if (node.isNullMove) continue;
+    const parent = i === 0 ? line.rootNode : line.nodes[i - 1]!;
+    if (isUserTurn(parent.turn, effectiveColor)) {
+      const cid = makeCardId(courseId, normalizeFenKey(parent.fen), node.uci);
+      if (dueCardIds.has(cid)) {
+        // ~3 full moves (6 plies) before the first due card
+        return Math.max(0, i - 6);
+      }
+    }
+  }
+  return 0;
+}
+
+export function selectDueLines(
+  courseId: string,
+  chapters: ChapterData[],
+  chapterColors: Record<number, CourseColor>,
+  cardsById: Map<string, CardRecord>,
+  dailyLimit: number,
+  nowMs: number = Date.now(),
+  startMode: 'start' | 'near-due' = 'start',
+): DueLineItem[] {
+  const dueCardIds = new Set<string>();
+  for (const [id, card] of cardsById.entries()) {
+    if (card.due <= nowMs) {
+      dueCardIds.add(id);
+    }
+  }
+  if (dueCardIds.size === 0 || dailyLimit <= 0) return [];
+
+  interface CandidateLine {
+    line: EnumeratedLine;
+    effectiveColor: CourseColor;
+    allDueIds: string[];
+  }
+
+  const candidates: CandidateLine[] = [];
+
+  for (const ch of chapters) {
+    const color = chapterColors[ch.idx] ?? ch.detectedColor;
+    const lines = enumerateChapterLines(ch);
+
+    for (const line of lines) {
+      const userSteps = extractUserMovesForLine(courseId, line, color);
+      const lineDueIds: string[] = [];
+
+      for (const step of userSteps) {
+        if (dueCardIds.has(step.cardId)) {
+          lineDueIds.push(step.cardId);
+        }
+      }
+
+      if (lineDueIds.length > 0) {
+        candidates.push({
+          line,
+          effectiveColor: color,
+          allDueIds: lineDueIds,
+        });
+      }
+    }
+  }
+
+  const selected: DueLineItem[] = [];
+  const coveredDueIds = new Set<string>();
+  const remainingDueIds = new Set<string>(dueCardIds);
+
+  while (selected.length < dailyLimit && candidates.length > 0) {
+    let bestIdx = -1;
+    let bestUncovered: string[] = [];
+    let bestMinDue = Infinity;
+    let bestBranchScore = -1;
+
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const cand = candidates[idx]!;
+      const uncovered = cand.allDueIds.filter((id) => !coveredDueIds.has(id));
+      if (uncovered.length === 0) continue;
+
+      let uncoveredMinDue = Infinity;
+      for (const id of uncovered) {
+        const card = cardsById.get(id);
+        if (card && card.due < uncoveredMinDue) {
+          uncoveredMinDue = card.due;
+        }
+      }
+
+      let branchScore = 0;
+      let parent: CourseNode = cand.line.rootNode;
+      for (const node of cand.line.nodes) {
+        if (parent.children.length > 1 && !isUserTurn(parent.turn, cand.effectiveColor)) {
+          const chosen = pickBestOpponentBranch(
+            courseId,
+            parent,
+            cand.effectiveColor,
+            remainingDueIds,
+          );
+          if (chosen && chosen.id === node.id) {
+            branchScore++;
+          }
+        }
+        parent = node;
+      }
+
+      const isBetter =
+        bestIdx === -1 ||
+        uncoveredMinDue < bestMinDue ||
+        (uncoveredMinDue === bestMinDue && uncovered.length > bestUncovered.length) ||
+        (uncoveredMinDue === bestMinDue &&
+          uncovered.length === bestUncovered.length &&
+          branchScore > bestBranchScore);
+
+      if (isBetter) {
+        bestIdx = idx;
+        bestUncovered = uncovered;
+        bestMinDue = uncoveredMinDue;
+        bestBranchScore = branchScore;
+      }
+    }
+
+    if (bestIdx === -1) break;
+
+    const chosen = candidates.splice(bestIdx, 1)[0]!;
+    selected.push({
+      line: chosen.line,
+      effectiveColor: chosen.effectiveColor,
+      dueCardIds: bestUncovered,
+      mostOverdueAt: bestMinDue,
+      startIndex: computeReviewStartIndex(
+        courseId,
+        chosen.line,
+        chosen.effectiveColor,
+        new Set(bestUncovered),
+        startMode,
+      ),
+    });
+
+    for (const id of bestUncovered) {
+      coveredDueIds.add(id);
+      remainingDueIds.delete(id);
+    }
+  }
+
+  return selected;
+}

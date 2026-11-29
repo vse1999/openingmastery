@@ -1,0 +1,4 @@
+DEV_AUTH_BYPASS=true
+ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+ACCESS_AUD=your-cloudflare-access-aud-tag
+LICHESS_TOKEN=

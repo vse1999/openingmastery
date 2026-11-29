@@ -1,4 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import {
+  findNearestCourseNodeId,
+  isScratchNodeId,
+  playAnalysisMove,
+} from '../src/shared/analysis';
 import { makeCardId, normalizeFenKey } from '../src/shared/hash';
 import { parsePgnCourse } from '../src/shared/pgn';
 import { Rating, rateCardAttempt, scheduleCardReview } from '../src/shared/fsrs';
@@ -232,5 +237,43 @@ describe('Training & FSRS logic', () => {
     const queue = selectDueLines('c1', [ch], { 0: 'white' }, cardsById, 10, now, 'start');
     expect(queue.length).toBe(1);
     expect(queue[0]!.dueCardIds).toEqual([e4Step.cardId]);
+  });
+
+  it('supports exploratory scratch sub-variations without mutating the course tree', () => {
+    const pgn = `
+[Event "Analysis"]
+1. e4 e5 2. Nf3 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c1' });
+    const origRoot = res.chapters[0]!.root;
+    const e4Node = origRoot.children[0]!;
+    const e5Node = e4Node.children[0]!;
+
+    // Playing existing repertoire move reuses existing node without cloning
+    const existing = playAnalysisMove(origRoot, origRoot.id, 'e2e4');
+    expect(existing).not.toBeNull();
+    expect(existing!.created).toBe(false);
+    expect(existing!.nextNodeId).toBe(e4Node.id);
+    expect(existing!.root).toBe(origRoot);
+
+    // Playing novel legal move after 1. e4 e5 creates a scratch variation
+    const branch1 = playAnalysisMove(origRoot, e5Node.id, 'f1c4');
+    expect(branch1).not.toBeNull();
+    expect(branch1!.created).toBe(true);
+    expect(branch1!.san).toBe('Bc4');
+    expect(isScratchNodeId(branch1!.nextNodeId)).toBe(true);
+    expect(origRoot.children[0]!.children[0]!.children.length).toBe(1); // original untouched
+
+    // Playing a second nested scratch move
+    const branch2 = playAnalysisMove(branch1!.root, branch1!.nextNodeId, 'g8f6');
+    expect(branch2).not.toBeNull();
+    expect(branch2!.created).toBe(true);
+    expect(branch2!.san).toBe('Nf6');
+
+    // Nearest course node from deep scratch variation is 1... e5
+    expect(findNearestCourseNodeId(branch2!.root, branch2!.nextNodeId)).toBe(e5Node.id);
+
+    // Illegal move returns null
+    expect(playAnalysisMove(branch2!.root, branch2!.nextNodeId, 'e1e8')).toBeNull();
   });
 });

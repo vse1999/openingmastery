@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -11,12 +11,21 @@ import {
   List,
   Pencil,
   Repeat,
+  RotateCcw,
   Save,
   Swords,
   X,
 } from 'lucide-react';
+import { findNearestCourseNodeId, isScratchNodeId, playAnalysisMove } from '@shared/analysis';
 import { exportChapterToPgn, exportCourseToPgn } from '@shared/pgn';
-import type { BoardArrow, ChapterData, CourseColor, CourseIndex, CourseNode } from '@shared/types';
+import type {
+  BoardArrow,
+  BoardHighlight,
+  ChapterData,
+  CourseColor,
+  CourseIndex,
+  CourseNode,
+} from '@shared/types';
 import { api } from '../api/client';
 import { ChessBoard } from '../components/ChessBoard';
 import { EnginePanel } from '../components/EnginePanel';
@@ -44,6 +53,134 @@ function indexTree(root: CourseNode): Map<string, NodeIndexEntry> {
   return map;
 }
 
+const EMPTY_HIGHLIGHTS: BoardHighlight[] = [];
+
+interface ChapterSidebarProps {
+  courseIndex: CourseIndex;
+  activeChapterIdx: number;
+  onSelectChapter: (idx: number) => void;
+  onRenameChapter: (idx: number, title: string) => Promise<void>;
+  onColorOverride: (idx: number, val: string) => Promise<void>;
+  onExportFullCourse: () => Promise<void>;
+}
+
+const ChapterSidebar = memo(function ChapterSidebar({
+  courseIndex,
+  activeChapterIdx,
+  onSelectChapter,
+  onRenameChapter,
+  onColorOverride,
+  onExportFullCourse,
+}: ChapterSidebarProps) {
+  const [editingChapterIdx, setEditingChapterIdx] = useState<number | null>(null);
+  const [chapterTitleDraft, setChapterTitleDraft] = useState('');
+
+  const submitRename = async (idx: number) => {
+    const trimmed = chapterTitleDraft.trim();
+    if (!trimmed) return;
+    await onRenameChapter(idx, trimmed);
+    setEditingChapterIdx(null);
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          Chapters ({courseIndex.chapters.length})
+        </h2>
+        <button
+          type="button"
+          onClick={() => void onExportFullCourse()}
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+          title="Export entire course PGN"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>Course PGN</span>
+        </button>
+      </div>
+
+      <div className="space-y-1 max-h-[68vh] overflow-y-auto pr-1">
+        {courseIndex.chapters.map((ch) => {
+          const active = ch.idx === activeChapterIdx;
+          const isEditingTitle = editingChapterIdx === ch.idx;
+          return (
+            <div
+              key={ch.id}
+              className={`rounded-xl border p-2.5 transition ${
+                active
+                  ? 'border-emerald-500/60 bg-emerald-500/10'
+                  : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
+              }`}
+            >
+              {isEditingTitle ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={chapterTitleDraft}
+                    onChange={(e) => setChapterTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void submitRename(ch.idx);
+                      if (e.key === 'Escape') setEditingChapterIdx(null);
+                    }}
+                    className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-0.5 text-xs text-slate-100"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void submitRename(ch.idx)}
+                    className="rounded bg-emerald-500 px-2 py-0.5 text-xs font-semibold text-slate-950"
+                  >
+                    Save
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-start justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectChapter(ch.idx)}
+                    className="flex-1 text-left text-xs font-medium leading-snug"
+                  >
+                    <span className="text-slate-400 mr-1">{ch.idx + 1}.</span>
+                    <span>{ch.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingChapterIdx(ch.idx);
+                      setChapterTitleDraft(ch.title);
+                    }}
+                    aria-label={`Rename chapter ${ch.idx + 1}`}
+                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  {ch.lineCount} lines {ch.isExercise ? '• Exercise' : ''}
+                </span>
+                <select
+                  aria-label={`Color override for chapter ${ch.idx + 1}`}
+                  value={ch.colorOverride ?? 'inherit'}
+                  onChange={(e) => void onColorOverride(ch.idx, e.target.value)}
+                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
+                >
+                  <option value="inherit">Course ({courseIndex.color})</option>
+                  <option value="white">White</option>
+                  <option value="black">Black</option>
+                  <option value="both">Both</option>
+                </select>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
 export function ViewerPage() {
   const { courseId } = useParams<{ courseId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -56,6 +193,8 @@ export function ViewerPage() {
     return Number.isInteger(q) && q >= 0 ? q : 0;
   });
   const [chapter, setChapter] = useState<ChapterData | null>(null);
+  const [workingRoot, setWorkingRoot] = useState<CourseNode | null>(null);
+  const [hasScratchMoves, setHasScratchMoves] = useState(false);
   const [nodeEdits, setNodeEdits] = useState<Record<string, string>>({});
   const [activeNodeId, setActiveNodeId] = useState<string>('');
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
@@ -66,10 +205,6 @@ export function ViewerPage() {
   const [commentDraft, setCommentDraft] = useState('');
   const [editingComment, setEditingComment] = useState(false);
   const [savingComment, setSavingComment] = useState(false);
-
-  // Chapter rename state
-  const [editingChapterIdx, setEditingChapterIdx] = useState<number | null>(null);
-  const [chapterTitleDraft, setChapterTitleDraft] = useState('');
 
   // Stockfish state
   const [engineEnabled, setEngineEnabled] = useState(false);
@@ -100,6 +235,8 @@ export function ViewerPage() {
       .loadSingleChapter(courseIndex, validIdx)
       .then((res) => {
         setChapter(res.chapter);
+        setWorkingRoot(res.chapter.root);
+        setHasScratchMoves(false);
         setNodeEdits(res.nodeEdits);
 
         const targetNodeId = searchParams.get('nodeId');
@@ -119,16 +256,18 @@ export function ViewerPage() {
       });
   }, [courseId, courseIndex, chapterIdx, searchParams]);
 
+  const effectiveRoot = workingRoot ?? chapter?.root ?? null;
+
   const nodeMap = useMemo(() => {
-    if (!chapter) return new Map<string, NodeIndexEntry>();
-    return indexTree(chapter.root);
-  }, [chapter]);
+    if (!effectiveRoot) return new Map<string, NodeIndexEntry>();
+    return indexTree(effectiveRoot);
+  }, [effectiveRoot]);
 
   const activeEntry = useMemo(
     () =>
       nodeMap.get(activeNodeId) ??
-      (chapter ? { node: chapter.root, parent: null } : null),
-    [nodeMap, activeNodeId, chapter],
+      (effectiveRoot ? { node: effectiveRoot, parent: null } : null),
+    [nodeMap, activeNodeId, effectiveRoot],
   );
   const activeNode = activeEntry?.node ?? null;
   const activeFen = activeNode?.fen ?? chapter?.startFen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -157,8 +296,8 @@ export function ViewerPage() {
   );
 
   const goStart = useCallback(() => {
-    if (chapter) selectNode(chapter.root.id, false);
-  }, [chapter, selectNode]);
+    if (effectiveRoot) selectNode(effectiveRoot.id, false);
+  }, [effectiveRoot, selectNode]);
 
   const goPrev = useCallback(() => {
     if (activeEntry?.parent) {
@@ -233,16 +372,39 @@ export function ViewerPage() {
 
   const swipeHandlers = useBoardSwipe(goNext, goPrev, { ignoreInteractiveBoard: true });
 
-  const handleBoardMove = (uci: string) => {
-    if (!activeNode) return;
-    const match = activeNode.children.find((c) => c.uci === uci);
-    if (match) {
-      selectNode(match.id, true);
-    }
-  };
+  const handleBoardMove = useCallback(
+    (uci: string) => {
+      if (!effectiveRoot || !activeNode) return;
+      const result = playAnalysisMove(effectiveRoot, activeNode.id, uci);
+      if (!result) return;
+      if (result.created) {
+        setWorkingRoot(result.root);
+        setHasScratchMoves(true);
+      }
+      setActiveNodeId(result.nextNodeId);
+      if (result.san.includes('+') || result.san.includes('#')) play('check');
+      else if (result.san.includes('x')) play('capture');
+      else play('move');
+    },
+    [effectiveRoot, activeNode, play],
+  );
+
+  const handleBackToCourse = useCallback(() => {
+    if (!effectiveRoot) return;
+    const targetId = findNearestCourseNodeId(effectiveRoot, activeNodeId);
+    selectNode(targetId, false);
+  }, [effectiveRoot, activeNodeId, selectNode]);
+
+  const handleClearAnalysis = useCallback(() => {
+    if (!chapter || !effectiveRoot) return;
+    const targetId = findNearestCourseNodeId(effectiveRoot, activeNodeId);
+    setWorkingRoot(chapter.root);
+    setHasScratchMoves(false);
+    setActiveNodeId(targetId);
+  }, [chapter, effectiveRoot, activeNodeId]);
 
   const handleSaveComment = async () => {
-    if (!courseId || !activeNode || !chapter) return;
+    if (!courseId || !activeNode || !chapter || isScratchNodeId(activeNode.id)) return;
     setSavingComment(true);
     try {
       await api.saveNodeEdit(courseId, activeNode.id, chapter.idx, commentDraft);
@@ -253,34 +415,47 @@ export function ViewerPage() {
     }
   };
 
-  const handleChapterRename = async (idx: number) => {
-    if (!courseId || !chapterTitleDraft.trim()) return;
-    const title = chapterTitleDraft.trim();
-    await api.updateChapter(courseId, idx, { title });
-    setCourseIndex((prev) =>
-      prev
-        ? {
-            ...prev,
-            chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, title } : c)),
-          }
-        : prev,
-    );
-    setEditingChapterIdx(null);
-  };
+  const handleSelectChapter = useCallback(
+    (idx: number) => {
+      setChapterIdx(idx);
+      setSearchParams({ chapterIdx: String(idx) });
+      setDrawerOpen(false);
+    },
+    [setSearchParams],
+  );
 
-  const handleChapterColorOverride = async (idx: number, val: string) => {
-    if (!courseId) return;
-    const colorOverride = val === 'inherit' ? null : (val as CourseColor);
-    await api.updateChapter(courseId, idx, { colorOverride });
-    setCourseIndex((prev) =>
-      prev
-        ? {
-            ...prev,
-            chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, colorOverride } : c)),
-          }
-        : prev,
-    );
-  };
+  const handleChapterRename = useCallback(
+    async (idx: number, title: string) => {
+      if (!courseId) return;
+      await api.updateChapter(courseId, idx, { title });
+      setCourseIndex((prev) =>
+        prev
+          ? {
+              ...prev,
+              chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, title } : c)),
+            }
+          : prev,
+      );
+    },
+    [courseId],
+  );
+
+  const handleChapterColorOverride = useCallback(
+    async (idx: number, val: string) => {
+      if (!courseId) return;
+      const colorOverride = val === 'inherit' ? null : (val as CourseColor);
+      await api.updateChapter(courseId, idx, { colorOverride });
+      setCourseIndex((prev) =>
+        prev
+          ? {
+              ...prev,
+              chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, colorOverride } : c)),
+            }
+          : prev,
+      );
+    },
+    [courseId],
+  );
 
   const handleExportChapter = () => {
     if (!chapter || !courseIndex) return;
@@ -295,7 +470,7 @@ export function ViewerPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleExportFullCourse = async () => {
+  const handleExportFullCourse = useCallback(async () => {
     if (!courseId || !courseIndex) return;
     const [chapters, editsRes] = await Promise.all([
       api.loadAllCourseChapters(courseIndex),
@@ -313,7 +488,7 @@ export function ViewerPage() {
     a.download = `${courseIndex.name.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`;
     a.click();
     URL.revokeObjectURL(url);
-  };
+  }, [courseId, courseIndex]);
 
   const arrows: BoardArrow[] = useMemo(() => {
     const list: BoardArrow[] = [...(activeNode?.arrows ?? [])];
@@ -328,14 +503,32 @@ export function ViewerPage() {
     return list;
   }, [activeNode, engineEnabled, stockfish.lines]);
 
-  const lastMove: [string, string] | null =
-    activeNode && activeNode.uci.length >= 4 && !activeNode.isNullMove
-      ? [activeNode.uci.slice(0, 2), activeNode.uci.slice(2, 4)]
-      : null;
+  const lastMove = useMemo<[string, string] | null>(
+    () =>
+      activeNode && activeNode.uci.length >= 4 && !activeNode.isNullMove
+        ? [activeNode.uci.slice(0, 2), activeNode.uci.slice(2, 4)]
+        : null,
+    [activeNode],
+  );
+
+  const highlights = useMemo(
+    () => (activeNode?.highlights.length ? activeNode.highlights : EMPTY_HIGHLIGHTS),
+    [activeNode],
+  );
 
   const repertoireChildUcis = useMemo(
-    () => new Set(activeNode?.children.map((c) => c.uci) ?? []),
+    () =>
+      new Set(
+        (activeNode?.children ?? [])
+          .filter((c) => !isScratchNodeId(c.id))
+          .map((c) => c.uci),
+      ),
     [activeNode],
+  );
+
+  const nearestCourseNodeId = useMemo(
+    () => (effectiveRoot ? findNearestCourseNodeId(effectiveRoot, activeNodeId) : activeNodeId),
+    [effectiveRoot, activeNodeId],
   );
 
   if (loading) {
@@ -354,108 +547,6 @@ export function ViewerPage() {
   }
 
   const currentMeta = courseIndex.chapters[chapter.idx];
-
-  const chaptersListContent = (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Chapters ({courseIndex.chapters.length})
-        </h2>
-        <button
-          type="button"
-          onClick={() => void handleExportFullCourse()}
-          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
-          title="Export entire course PGN"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>Course PGN</span>
-        </button>
-      </div>
-
-      <div className="space-y-1 max-h-[68vh] overflow-y-auto pr-1">
-        {courseIndex.chapters.map((ch) => {
-          const active = ch.idx === chapter.idx;
-          const isEditingTitle = editingChapterIdx === ch.idx;
-          return (
-            <div
-              key={ch.id}
-              className={`rounded-xl border p-2.5 transition ${
-                active
-                  ? 'border-emerald-500/60 bg-emerald-500/10'
-                  : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
-              }`}
-            >
-              {isEditingTitle ? (
-                <div className="flex items-center gap-1">
-                  <input
-                    type="text"
-                    value={chapterTitleDraft}
-                    onChange={(e) => setChapterTitleDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleChapterRename(ch.idx);
-                      if (e.key === 'Escape') setEditingChapterIdx(null);
-                    }}
-                    className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-0.5 text-xs text-slate-100"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleChapterRename(ch.idx)}
-                    className="rounded bg-emerald-500 px-2 py-0.5 text-xs font-semibold text-slate-950"
-                  >
-                    Save
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-start justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setChapterIdx(ch.idx);
-                      setSearchParams({ chapterIdx: String(ch.idx) });
-                      setDrawerOpen(false);
-                    }}
-                    className="flex-1 text-left text-xs font-medium leading-snug"
-                  >
-                    <span className="text-slate-400 mr-1">{ch.idx + 1}.</span>
-                    <span>{ch.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingChapterIdx(ch.idx);
-                      setChapterTitleDraft(ch.title);
-                    }}
-                    aria-label={`Rename chapter ${ch.idx + 1}`}
-                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                <span>
-                  {ch.lineCount} lines {ch.isExercise ? '• Exercise' : ''}
-                </span>
-                <select
-                  aria-label={`Color override for chapter ${ch.idx + 1}`}
-                  value={ch.colorOverride ?? 'inherit'}
-                  onChange={(e) => void handleChapterColorOverride(ch.idx, e.target.value)}
-                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
-                >
-                  <option value="inherit">Course ({courseIndex.color})</option>
-                  <option value="white">White</option>
-                  <option value="black">Black</option>
-                  <option value="both">Both</option>
-                </select>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
 
   return (
     <div className="space-y-3">
@@ -495,7 +586,7 @@ export function ViewerPage() {
             type="button"
             onClick={() =>
               navigate(
-                `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(activeNodeId)}`,
+                `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
               )
             }
             className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
@@ -507,7 +598,7 @@ export function ViewerPage() {
             type="button"
             onClick={() =>
               navigate(
-                `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(activeNodeId)}&drill=1`,
+                `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
               )
             }
             className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
@@ -522,7 +613,14 @@ export function ViewerPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left Sidebar (Desktop) */}
         <aside className="hidden lg:block lg:col-span-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-3">
-          {chaptersListContent}
+          <ChapterSidebar
+            courseIndex={courseIndex}
+            activeChapterIdx={chapter.idx}
+            onSelectChapter={handleSelectChapter}
+            onRenameChapter={handleChapterRename}
+            onColorOverride={handleChapterColorOverride}
+            onExportFullCourse={handleExportFullCourse}
+          />
         </aside>
 
         {/* Center Board + EvalBar + Thumb Controls */}
@@ -540,7 +638,7 @@ export function ViewerPage() {
                 interactive={true}
                 lastMove={lastMove}
                 arrows={arrows}
-                highlights={activeNode?.highlights ?? []}
+                highlights={highlights}
                 onMove={handleBoardMove}
               />
             </div>
@@ -631,9 +729,34 @@ export function ViewerPage() {
 
           {rightTab === 'moves' && (
             <div className="space-y-3">
+              {(hasScratchMoves || isScratchNodeId(activeNodeId)) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-xs">
+                  <span className="font-medium text-sky-300">Analysis mode</span>
+                  <div className="flex items-center gap-1.5">
+                    {isScratchNodeId(activeNodeId) && (
+                      <button
+                        type="button"
+                        onClick={handleBackToCourse}
+                        className="rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                      >
+                        Back to course
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleClearAnalysis}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Clear analysis</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="max-h-[42vh] overflow-y-auto pr-1">
                 <MoveTree
-                  root={chapter.root}
+                  root={effectiveRoot ?? chapter.root}
                   activeNodeId={activeNodeId}
                   nodeEdits={nodeEdits}
                   onSelectNode={handleSelectMoveNode}
@@ -647,7 +770,7 @@ export function ViewerPage() {
                     <span className="font-semibold text-slate-300">
                       {activeNode.ply === 0 ? 'Chapter Note' : `Note on ${activeNode.san}`}
                     </span>
-                    {!editingComment && (
+                    {!editingComment && !isScratchNodeId(activeNode.id) && (
                       <button
                         type="button"
                         onClick={() => setEditingComment(true)}
@@ -659,7 +782,11 @@ export function ViewerPage() {
                     )}
                   </div>
 
-                  {editingComment ? (
+                  {isScratchNodeId(activeNode.id) ? (
+                    <p className="text-xs italic text-slate-400">
+                      Exploratory move (not saved to course)
+                    </p>
+                  ) : editingComment ? (
                     <div className="space-y-2">
                       <textarea
                         rows={3}
@@ -742,7 +869,14 @@ export function ViewerPage() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            {chaptersListContent}
+            <ChapterSidebar
+              courseIndex={courseIndex}
+              activeChapterIdx={chapter.idx}
+              onSelectChapter={handleSelectChapter}
+              onRenameChapter={handleChapterRename}
+              onColorOverride={handleChapterColorOverride}
+              onExportFullCourse={handleExportFullCourse}
+            />
           </div>
         </div>
       )}

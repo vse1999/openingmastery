@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
@@ -24,19 +24,25 @@ export interface ChessBoardProps {
   highlights?: BoardHighlight[];
   hintSquare?: string | null;
   wrongFlashKey?: number;
+  snapbackKey?: number;
   onMove?: (uci: string) => void;
   onTapBoard?: () => void;
 }
 
-export function ChessBoard({
+const EMPTY_ARROWS: BoardArrow[] = [];
+const EMPTY_HIGHLIGHTS: BoardHighlight[] = [];
+const EMPTY_DESTS = new Map<Key, Key[]>();
+
+export const ChessBoard = memo(function ChessBoard({
   fen,
   orientation = 'white',
   interactive = true,
   lastMove = null,
-  arrows = [],
-  highlights = [],
+  arrows = EMPTY_ARROWS,
+  highlights = EMPTY_HIGHLIGHTS,
   hintSquare = null,
   wrongFlashKey = 0,
+  snapbackKey = 0,
   onMove,
   onTapBoard,
 }: ChessBoardProps) {
@@ -65,7 +71,7 @@ export function ChessBoard({
     const setupRes = parseFen(fen);
     if (setupRes.isErr) {
       return {
-        dests: new Map<Key, Key[]>(),
+        dests: EMPTY_DESTS,
         turnColor: 'white' as const,
         isCheck: false,
         isPromotionMove: (_orig: string, _dest: string) => false,
@@ -74,14 +80,14 @@ export function ChessBoard({
     const posRes = Chess.fromSetup(setupRes.value);
     if (posRes.isErr) {
       return {
-        dests: new Map<Key, Key[]>(),
+        dests: EMPTY_DESTS,
         turnColor: 'white' as const,
         isCheck: false,
         isPromotionMove: (_orig: string, _dest: string) => false,
       };
     }
     const pos = posRes.value;
-    const legalDests = chessgroundDests(pos);
+    const legalDests = interactive ? chessgroundDests(pos) : EMPTY_DESTS;
     const turn = pos.turn;
 
     const checkPromo = (orig: string, dest: string) => {
@@ -101,21 +107,27 @@ export function ChessBoard({
       isCheck: pos.isCheck(),
       isPromotionMove: checkPromo,
     };
-  }, [fen]);
+  }, [fen, interactive]);
 
-  const shapes: DrawShape[] = useMemo(() => {
+  const { shapes, shapesKey } = useMemo(() => {
     const out: DrawShape[] = [];
+    const keyParts: string[] = [];
     for (const a of arrows) {
       out.push({ orig: a.orig as Key, dest: a.dest as Key, brush: a.brush });
+      keyParts.push(`a:${a.orig}:${a.dest}:${a.brush}`);
     }
     for (const h of highlights) {
       out.push({ orig: h.square as Key, brush: h.brush });
+      keyParts.push(`h:${h.square}:${h.brush}`);
     }
     if (hintSquare) {
       out.push({ orig: hintSquare as Key, brush: 'yellow' });
+      keyParts.push(`hint:${hintSquare}`);
     }
-    return out;
+    return { shapes: out, shapesKey: keyParts.join('|') };
   }, [arrows, highlights, hintSquare]);
+
+  const lastMoveKey = lastMove ? `${lastMove[0]}:${lastMove[1]}` : '';
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -123,9 +135,9 @@ export function ChessBoard({
       fen,
       orientation,
       coordinates: settings.showCoordinates,
-      animation: { enabled: true, duration: 180 },
+      animation: { enabled: true, duration: 120 },
       highlight: { lastMove: true, check: true },
-      draggable: { enabled: interactive, showGhost: true },
+      draggable: { enabled: interactive, showGhost: true, distance: 3, autoDistance: true },
       selectable: { enabled: interactive },
       drawable: { enabled: true, visible: true, autoShapes: shapes },
     });
@@ -146,7 +158,7 @@ export function ChessBoard({
       cg.destroy();
       apiRef.current = null;
     };
-    // Initialize once; subsequent updates go through cg.set()
+    // Initialize once; subsequent updates go through cg.set() and cg.setAutoShapes()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -154,19 +166,23 @@ export function ChessBoard({
     const cg = apiRef.current;
     if (!cg) return;
 
+    const parsedLastMove = lastMoveKey
+      ? (lastMoveKey.split(':') as [Key, Key])
+      : undefined;
+
     const config: Config = {
       fen,
       orientation,
       turnColor,
       check: isCheck,
-      lastMove: lastMove ? [lastMove[0] as Key, lastMove[1] as Key] : undefined,
+      lastMove: parsedLastMove,
       coordinates: settings.showCoordinates,
-      draggable: { enabled: interactive, showGhost: true },
+      draggable: { enabled: interactive, showGhost: true, distance: 3, autoDistance: true },
       selectable: { enabled: interactive },
       movable: {
         free: false,
         color: interactive ? turnColor : undefined,
-        dests: interactive ? dests : new Map(),
+        dests: interactive ? dests : EMPTY_DESTS,
         showDests: true,
         events: {
           after: (orig: Key, dest: Key) => {
@@ -179,11 +195,6 @@ export function ChessBoard({
           },
         },
       },
-      drawable: {
-        enabled: true,
-        visible: true,
-        autoShapes: shapes,
-      },
     };
 
     cg.set(config);
@@ -192,13 +203,22 @@ export function ChessBoard({
     orientation,
     turnColor,
     isCheck,
-    lastMove,
+    lastMoveKey,
     interactive,
     dests,
-    shapes,
     settings.showCoordinates,
     isPromotionMove,
+    wrongFlashKey,
+    snapbackKey,
   ]);
+
+  useEffect(() => {
+    const cg = apiRef.current;
+    if (!cg) return;
+    cg.setAutoShapes(shapes);
+    // Only re-sync drawable autoShapes when serialized shapesKey changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shapesKey]);
 
   const themeClass = `theme-${settings.boardTheme}`;
   const pieceClass = `piece-${settings.pieceTheme}`;
@@ -234,4 +254,4 @@ export function ChessBoard({
       )}
     </div>
   );
-}
+});

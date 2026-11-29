@@ -9,6 +9,8 @@ interface ExplorerPanelProps {
   onSelectUci?: (uci: string) => void;
 }
 
+const explorerResponseCache = new Map<string, ExplorerResponse>();
+
 export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: ExplorerPanelProps) {
   const [db, setDb] = useState<'masters' | 'lichess'>('masters');
   const [data, setData] = useState<ExplorerResponse | null>(null);
@@ -16,24 +18,37 @@ export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: Explore
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const cacheKey = `${db}:${fen}`;
+    const cached = explorerResponseCache.get(cacheKey);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
     let cancelled = false;
     setLoading(true);
     setError(null);
 
-    api
-      .getExplorer(db, fen)
-      .then((res) => {
-        if (!cancelled) setData(res);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Explorer unavailable');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const timer = setTimeout(() => {
+      api
+        .getExplorer(db, fen)
+        .then((res) => {
+          explorerResponseCache.set(cacheKey, res);
+          if (!cancelled) setData(res);
+        })
+        .catch((err) => {
+          if (!cancelled) setError(err instanceof Error ? err.message : 'Explorer unavailable');
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 150);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [db, fen]);
 
@@ -88,12 +103,11 @@ export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: Explore
               <button
                 key={m.uci}
                 type="button"
-                disabled={!inRep}
-                onClick={() => inRep && onSelectUci?.(m.uci)}
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition ${
+                onClick={() => onSelectUci?.(m.uci)}
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
                   inRep
-                    ? 'border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/15 cursor-pointer'
-                    : 'border-slate-800 bg-slate-900/50 opacity-75 cursor-default'
+                    ? 'border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/15'
+                    : 'border-slate-800 bg-slate-900/50 hover:border-slate-700 hover:bg-slate-800/60'
                 }`}
               >
                 <div className="flex items-center justify-between mb-1">

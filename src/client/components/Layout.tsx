@@ -42,10 +42,10 @@ export function Layout({ children }: { children: ReactNode }) {
     >
       {/* Top Header */}
       <header
-        className={`sticky top-0 z-30 border-b backdrop-blur-md ${
+        className={`sticky top-0 z-30 border-b ${
           settings.darkMode
-            ? 'border-slate-800/80 bg-slate-950/90'
-            : 'border-slate-200 bg-white/90'
+            ? 'border-slate-800/80 bg-slate-950/95'
+            : 'border-slate-200 bg-white/95'
         }`}
       >
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-3 sm:px-6">
@@ -118,7 +118,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
       {/* Mobile Bottom Navigation */}
       <nav
-        className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-md pb-[env(safe-area-inset-bottom)] ${
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t pb-[env(safe-area-inset-bottom)] ${
           settings.darkMode
             ? 'border-slate-800 bg-slate-950/95'
             : 'border-slate-200 bg-white/95'

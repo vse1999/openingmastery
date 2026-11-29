@@ -1,11 +1,12 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 import { useSettings } from './useSettings';
 
 export type SoundKind = 'move' | 'capture' | 'check' | 'wrong' | 'complete';
 
+let sharedAudioCtx: AudioContext | null = null;
+
 export function useSound() {
   const { settings } = useSettings();
-  const ctxRef = useRef<AudioContext | null>(null);
 
   const play = useCallback(
     (kind: SoundKind) => {
@@ -15,10 +16,10 @@ export function useSound() {
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
-        if (!ctxRef.current) {
-          ctxRef.current = new AudioCtx();
+        if (!sharedAudioCtx) {
+          sharedAudioCtx = new AudioCtx();
         }
-        const ctx = ctxRef.current;
+        const ctx = sharedAudioCtx;
         if (ctx.state === 'suspended') {
           void ctx.resume();
         }

@@ -51,6 +51,7 @@ export function useStockfish(
   multiPvRef.current = multiPv;
   const pendingRawRef = useRef<Map<number, RawInfo>>(new Map());
   const rafIdRef = useRef<number>(0);
+  const searchingActiveRef = useRef(false);
 
   const [ready, setReady] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -128,6 +129,7 @@ export function useStockfish(
         } else if (msg === 'readyok') {
           setReady(true);
         } else if (msg.startsWith('info ') && msg.includes(' pv ')) {
+          if (!searchingActiveRef.current) return;
           const depthMatch = /\bdepth (\d+)/.exec(msg);
           const multipvMatch = /\bmultipv (\d+)/.exec(msg);
           const cpMatch = /\bscore cp (-?\d+)/.exec(msg);
@@ -183,13 +185,23 @@ export function useStockfish(
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = 0;
     }
+    searchingActiveRef.current = false;
     pendingRawRef.current.clear();
     setLines([]);
     setSearching(true);
     worker.postMessage('stop');
-    worker.postMessage(`setoption name MultiPV value ${multiPv}`);
-    worker.postMessage(`position fen ${fen}`);
-    worker.postMessage(`go depth ${depth}`);
+
+    const timer = setTimeout(() => {
+      searchingActiveRef.current = true;
+      worker.postMessage(`setoption name MultiPV value ${multiPv}`);
+      worker.postMessage(`position fen ${fen}`);
+      worker.postMessage(`go depth ${depth}`);
+    }, 60);
+
+    return () => {
+      clearTimeout(timer);
+      searchingActiveRef.current = false;
+    };
   }, [enabled, ready, fen, depth, multiPv]);
 
   return { ready, searching, lines, error };

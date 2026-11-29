@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { isScratchNodeId } from '@shared/analysis';
 import { formatNags } from '@shared/nags';
 import type { CourseNode } from '@shared/types';
 
@@ -39,6 +40,7 @@ const MoveButton = memo(function MoveButton({
   const isWhite = ply % 2 === 1;
   const numPrefix = isWhite ? `${moveNum}. ` : showNumber ? `${moveNum}... ` : '';
   const nagStr = formatNags(nags);
+  const isScratch = isScratchNodeId(nodeId);
 
   return (
     <button
@@ -47,8 +49,12 @@ const MoveButton = memo(function MoveButton({
       onClick={() => onSelectNode(nodeId)}
       className={`inline-flex items-baseline rounded px-1.5 py-0.5 text-sm font-medium transition ${
         isActive
-          ? 'bg-emerald-500 text-slate-950 font-semibold shadow-xs'
-          : 'hover:bg-slate-700/60 text-inherit'
+          ? isScratch
+            ? 'bg-sky-400 text-slate-950 font-semibold shadow-xs italic'
+            : 'bg-emerald-500 text-slate-950 font-semibold shadow-xs'
+          : isScratch
+            ? 'hover:bg-slate-700/60 text-sky-300 italic'
+            : 'hover:bg-slate-700/60 text-inherit'
       }`}
     >
       <span className={isActive ? 'text-slate-900 mr-0.5' : 'text-slate-400 mr-0.5'}>
@@ -90,9 +96,18 @@ export const MoveTree = memo(function MoveTree({
   }, [root]);
 
   useEffect(() => {
-    const el = containerRef.current?.querySelector(`[data-node-id="${activeNodeId}"]`);
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const container = containerRef.current;
+    const scrollParent = container?.parentElement;
+    if (!container || !scrollParent) return;
+    const el = container.querySelector(`[data-node-id="${activeNodeId}"]`);
+    if (!(el instanceof HTMLElement)) return;
+
+    const parentRect = scrollParent.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    if (elRect.top < parentRect.top) {
+      scrollParent.scrollTop -= parentRect.top - elRect.top + 8;
+    } else if (elRect.bottom > parentRect.bottom) {
+      scrollParent.scrollTop += elRect.bottom - parentRect.bottom + 8;
     }
   }, [activeNodeId]);
 
@@ -164,11 +179,14 @@ export const MoveTree = memo(function MoveTree({
       );
 
       if (variations.length > 0) {
+        const hasScratchVar = variations.some((v) => isScratchNodeId(v.id));
         elements.push(
           <div
             key={`${main.id}-vars`}
             style={{ contentVisibility: 'auto' }}
-            className="my-1 ml-3 border-l-2 border-slate-700/70 pl-2.5 space-y-1"
+            className={`my-1 ml-3 border-l-2 pl-2.5 space-y-1 ${
+              hasScratchVar ? 'border-sky-500/50' : 'border-slate-700/70'
+            }`}
           >
             {variations.map((v) => {
               const collapsed = collapsedIds.has(v.id);

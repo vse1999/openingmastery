@@ -46,6 +46,7 @@ export function PuzzlesPage() {
   const [hintSquare, setHintSquare] = useState<string | null>(null);
   const [solutionArrow, setSolutionArrow] = useState<BoardArrow | null>(null);
   const [wrongFlashKey, setWrongFlashKey] = useState(0);
+  const [snapbackKey, setSnapbackKey] = useState(0);
   const [feedback, setFeedback] = useState<{
     kind: 'info' | 'warn' | 'error';
     text: string;
@@ -246,6 +247,7 @@ export function PuzzlesPage() {
       });
       void recordResult(currentFind.courseId, currentFind.cardId, !failedAttempt);
     } else if (currentFind.alternativeUcis.includes(uci)) {
+      setSnapbackKey((k) => k + 1);
       setFeedback({
         kind: 'warn',
         text: 'Also in your repertoire! Find the other move from this chapter.',
@@ -349,6 +351,11 @@ export function PuzzlesPage() {
     }
     return null;
   }, [tab, activeExercise, exStepIdx, currentFind]);
+
+  const boardArrows = useMemo<BoardArrow[]>(
+    () => (solutionArrow ? [solutionArrow] : []),
+    [solutionArrow],
+  );
 
   if (loading) {
     return <div className="py-16 text-center text-sm text-slate-400">Loading puzzles...</div>;
@@ -472,9 +479,10 @@ export function PuzzlesPage() {
               })()}
               interactive={!solved}
               lastMove={boardLastMove}
-              arrows={solutionArrow ? [solutionArrow] : []}
+              arrows={boardArrows}
               hintSquare={hintSquare}
               wrongFlashKey={wrongFlashKey}
+              snapbackKey={snapbackKey}
               onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
             />
 

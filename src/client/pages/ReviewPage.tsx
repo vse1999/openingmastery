@@ -53,6 +53,7 @@ export function ReviewPage() {
   const [elapsedByNodeId, setElapsedByNodeId] = useState<Record<string, number>>({});
   const [expectedArrow, setExpectedArrow] = useState<BoardArrow | null>(null);
   const [wrongFlashKey, setWrongFlashKey] = useState(0);
+  const [snapbackKey, setSnapbackKey] = useState(0);
   const [feedback, setFeedback] = useState<{ kind: 'warn' | 'error'; text: string } | null>(null);
   const [moveStartTime, setMoveStartTime] = useState(Date.now());
 
@@ -356,6 +357,7 @@ export function ReviewPage() {
       setFeedback(null);
       setMoveStartTime(Date.now());
     } else if (check === 'alternative') {
+      setSnapbackKey((k) => k + 1);
       setFeedback({
         kind: 'warn',
         text: `Playable, but this line expects ${nextNode.san}.`,
@@ -397,6 +399,19 @@ export function ReviewPage() {
     setHintSquare(nextNode.uci.slice(0, 2));
     setUsedHintForNode((prev) => new Set(prev).add(nextNode.id));
   };
+
+  const boardLastMove = useMemo<[string, string] | null>(
+    () =>
+      currentNode && currentNode.uci.length >= 4 && !currentNode.isNullMove
+        ? [currentNode.uci.slice(0, 2), currentNode.uci.slice(2, 4)]
+        : null,
+    [currentNode],
+  );
+
+  const boardArrows = useMemo<BoardArrow[]>(
+    () => (expectedArrow ? [expectedArrow] : []),
+    [expectedArrow],
+  );
 
   if (loading) {
     return <div className="py-16 text-center text-sm text-slate-400">Building review queue...</div>;
@@ -530,14 +545,11 @@ export function ReviewPage() {
                       : 'white'
                 }
                 interactive={isUserNext}
-                lastMove={
-                  currentNode.uci.length >= 4 && !currentNode.isNullMove
-                    ? [currentNode.uci.slice(0, 2), currentNode.uci.slice(2, 4)]
-                    : null
-                }
-                arrows={expectedArrow ? [expectedArrow] : []}
+                lastMove={boardLastMove}
+                arrows={boardArrows}
                 hintSquare={hintSquare}
                 wrongFlashKey={wrongFlashKey}
+                snapbackKey={snapbackKey}
                 onMove={handleMove}
               />
 

@@ -31,6 +31,8 @@ interface QueuedLearnLine {
   effectiveColor: CourseColor;
 }
 
+const EMPTY_HIGHLIGHTS: import('@shared/types').BoardHighlight[] = [];
+
 export function LearnPage() {
   const [searchParams] = useSearchParams();
   const { settings } = useSettings();
@@ -57,6 +59,7 @@ export function LearnPage() {
   const [phase, setPhase] = useState<'show' | 'recall' | 'done'>('show');
   const [stepIdx, setStepIdx] = useState(0); // 0 = start position, k = after nodes[k-1]
   const [wrongFlashKey, setWrongFlashKey] = useState(0);
+  const [snapbackKey, setSnapbackKey] = useState(0);
   const [expectedArrow, setExpectedArrow] = useState<BoardArrow | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'info' | 'warn' | 'error'; text: string } | null>(
     null,
@@ -374,6 +377,7 @@ export function LearnPage() {
       setFeedback(null);
       setMoveStartTime(Date.now());
     } else if (result === 'alternative') {
+      setSnapbackKey((k) => k + 1);
       setFeedback({
         kind: 'warn',
         text: `Playable in another branch, but this line expects ${nextNode.san}.`,
@@ -400,10 +404,18 @@ export function LearnPage() {
     }
   };
 
-  const lastMove: [string, string] | null =
-    currentNode && currentNode.uci.length >= 4 && !currentNode.isNullMove
-      ? [currentNode.uci.slice(0, 2), currentNode.uci.slice(2, 4)]
-      : null;
+  const lastMove = useMemo<[string, string] | null>(
+    () =>
+      currentNode && currentNode.uci.length >= 4 && !currentNode.isNullMove
+        ? [currentNode.uci.slice(0, 2), currentNode.uci.slice(2, 4)]
+        : null,
+    [currentNode],
+  );
+
+  const highlights = useMemo(
+    () => (phase === 'show' && currentNode?.highlights.length ? currentNode.highlights : EMPTY_HIGHLIGHTS),
+    [phase, currentNode],
+  );
 
   const arrows = useMemo(() => {
     const out: BoardArrow[] = [];
@@ -564,8 +576,9 @@ export function LearnPage() {
               interactive={phase === 'recall' && isUserNextInRecall && !saving}
               lastMove={lastMove}
               arrows={arrows}
-              highlights={phase === 'show' ? currentNode.highlights : []}
+              highlights={highlights}
               wrongFlashKey={wrongFlashKey}
+              snapbackKey={snapbackKey}
               onMove={handleRecallMove}
               onTapBoard={phase === 'show' ? handleShowNext : undefined}
             />

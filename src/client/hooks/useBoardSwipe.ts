@@ -8,7 +8,10 @@ export function useBoardSwipe(
   const startRef = useRef<{ x: number; y: number } | null>(null);
 
   const onTouchStart = (e: TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1) {
+      startRef.current = null;
+      return;
+    }
     if (options?.ignoreInteractiveBoard) {
       const target = e.target as Element | null;
       if (target?.closest('cg-board, piece')) {
@@ -33,5 +36,9 @@ export function useBoardSwipe(
     }
   };
 
-  return { onTouchStart, onTouchEnd };
+  const onTouchCancel = () => {
+    startRef.current = null;
+  };
+
+  return { onTouchStart, onTouchEnd, onTouchCancel };
 }

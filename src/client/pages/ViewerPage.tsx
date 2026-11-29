@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { findNearestCourseNodeId, isScratchNodeId, playAnalysisMove } from '@shared/analysis';
+import { resolveChapterColor } from '@shared/colorDetect';
 import { exportChapterToPgn, exportCourseToPgn } from '@shared/pgn';
 import type {
   BoardArrow,
@@ -58,6 +59,7 @@ const EMPTY_HIGHLIGHTS: BoardHighlight[] = [];
 interface ChapterSidebarProps {
   courseIndex: CourseIndex;
   activeChapterIdx: number;
+  exportingCourse: boolean;
   onSelectChapter: (idx: number) => void;
   onRenameChapter: (idx: number, title: string) => Promise<void>;
   onColorOverride: (idx: number, val: string) => Promise<void>;
@@ -67,6 +69,7 @@ interface ChapterSidebarProps {
 const ChapterSidebar = memo(function ChapterSidebar({
   courseIndex,
   activeChapterIdx,
+  exportingCourse,
   onSelectChapter,
   onRenameChapter,
   onColorOverride,
@@ -90,12 +93,13 @@ const ChapterSidebar = memo(function ChapterSidebar({
         </h2>
         <button
           type="button"
+          disabled={exportingCourse}
           onClick={() => void onExportFullCourse()}
-          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
           title="Export entire course PGN"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>Course PGN</span>
+          <span>{exportingCourse ? 'Exporting...' : 'Course PGN'}</span>
         </button>
       </div>
 
@@ -187,11 +191,11 @@ export function ViewerPage() {
   const navigate = useNavigate();
   const { play } = useSound();
 
+  const rawChapterIdx = Number(searchParams.get('chapterIdx'));
+  const chapterIdx = Number.isInteger(rawChapterIdx) && rawChapterIdx >= 0 ? rawChapterIdx : 0;
+  const targetNodeId = searchParams.get('nodeId');
+
   const [courseIndex, setCourseIndex] = useState<CourseIndex | null>(null);
-  const [chapterIdx, setChapterIdx] = useState<number>(() => {
-    const q = Number(searchParams.get('chapterIdx'));
-    return Number.isInteger(q) && q >= 0 ? q : 0;
-  });
   const [chapter, setChapter] = useState<ChapterData | null>(null);
   const [workingRoot, setWorkingRoot] = useState<CourseNode | null>(null);
   const [hasScratchMoves, setHasScratchMoves] = useState(false);
@@ -212,34 +216,37 @@ export function ViewerPage() {
   const [multiPv, setMultiPv] = useState(2);
 
   const [loading, setLoading] = useState(true);
+  const [chapterLoading, setChapterLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [exportingCourse, setExportingCourse] = useState(false);
+  const loadedCourseIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!courseId) return;
-    setLoading(true);
-    api
-      .getCourseIndex(courseId)
-      .then((idx) => {
-        setCourseIndex(idx);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to load course');
-      })
-      .finally(() => setLoading(false));
-  }, [courseId]);
+    if (!courseId) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setError(null);
+    setActionError(null);
+    if (loadedCourseIdRef.current !== courseId) {
+      setLoading(true);
+    } else {
+      setChapterLoading(true);
+    }
 
-  useEffect(() => {
-    if (!courseId || !courseIndex) return;
-    const validIdx = courseIndex.chapters[chapterIdx] ? chapterIdx : 0;
     api
-      .loadSingleChapter(courseIndex, validIdx)
+      .getCourseBundle(courseId, chapterIdx)
       .then((res) => {
+        if (cancelled) return;
+        loadedCourseIdRef.current = res.index.id;
+        setCourseIndex(res.index);
         setChapter(res.chapter);
         setWorkingRoot(res.chapter.root);
         setHasScratchMoves(false);
         setNodeEdits(res.nodeEdits);
 
-        const targetNodeId = searchParams.get('nodeId');
         const map = indexTree(res.chapter.root);
         if (targetNodeId && map.has(targetNodeId)) {
           setActiveNodeId(targetNodeId);
@@ -247,14 +254,27 @@ export function ViewerPage() {
           setActiveNodeId(res.chapter.root.id);
         }
 
-        const meta = courseIndex.chapters[validIdx];
-        const effectiveColor = meta?.colorOverride ?? courseIndex.color;
+        const meta = res.index.chapters[res.chapter.idx];
+        const effectiveColor = resolveChapterColor(
+          res.index.color,
+          meta?.colorOverride,
+          meta?.detectedColor,
+        );
         setOrientation(effectiveColor === 'black' ? 'black' : 'white');
+        setLoading(false);
+        setChapterLoading(false);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to load chapter');
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Failed to load course');
+        setLoading(false);
+        setChapterLoading(false);
       });
-  }, [courseId, courseIndex, chapterIdx, searchParams]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, chapterIdx, targetNodeId]);
 
   const effectiveRoot = workingRoot ?? chapter?.root ?? null;
 
@@ -334,6 +354,7 @@ export function ViewerPage() {
   // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -406,10 +427,13 @@ export function ViewerPage() {
   const handleSaveComment = async () => {
     if (!courseId || !activeNode || !chapter || isScratchNodeId(activeNode.id)) return;
     setSavingComment(true);
+    setActionError(null);
     try {
       await api.saveNodeEdit(courseId, activeNode.id, chapter.idx, commentDraft);
       setNodeEdits((prev) => ({ ...prev, [activeNode.id]: commentDraft }));
       setEditingComment(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save comment');
     } finally {
       setSavingComment(false);
     }
@@ -417,7 +441,6 @@ export function ViewerPage() {
 
   const handleSelectChapter = useCallback(
     (idx: number) => {
-      setChapterIdx(idx);
       setSearchParams({ chapterIdx: String(idx) });
       setDrawerOpen(false);
     },
@@ -427,15 +450,20 @@ export function ViewerPage() {
   const handleChapterRename = useCallback(
     async (idx: number, title: string) => {
       if (!courseId) return;
-      await api.updateChapter(courseId, idx, { title });
-      setCourseIndex((prev) =>
-        prev
-          ? {
-              ...prev,
-              chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, title } : c)),
-            }
-          : prev,
-      );
+      setActionError(null);
+      try {
+        await api.updateChapter(courseId, idx, { title });
+        setCourseIndex((prev) =>
+          prev
+            ? {
+                ...prev,
+                chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, title } : c)),
+              }
+            : prev,
+        );
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to rename chapter');
+      }
     },
     [courseId],
   );
@@ -444,15 +472,20 @@ export function ViewerPage() {
     async (idx: number, val: string) => {
       if (!courseId) return;
       const colorOverride = val === 'inherit' ? null : (val as CourseColor);
-      await api.updateChapter(courseId, idx, { colorOverride });
-      setCourseIndex((prev) =>
-        prev
-          ? {
-              ...prev,
-              chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, colorOverride } : c)),
-            }
-          : prev,
-      );
+      setActionError(null);
+      try {
+        await api.updateChapter(courseId, idx, { colorOverride });
+        setCourseIndex((prev) =>
+          prev
+            ? {
+                ...prev,
+                chapters: prev.chapters.map((c) => (c.idx === idx ? { ...c, colorOverride } : c)),
+              }
+            : prev,
+        );
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to update chapter color');
+      }
     },
     [courseId],
   );
@@ -471,24 +504,32 @@ export function ViewerPage() {
   };
 
   const handleExportFullCourse = useCallback(async () => {
-    if (!courseId || !courseIndex) return;
-    const [chapters, editsRes] = await Promise.all([
-      api.loadAllCourseChapters(courseIndex),
-      api.getNodeEdits(courseId),
-    ]);
-    const titles: Record<number, string> = {};
-    for (const meta of courseIndex.chapters) {
-      titles[meta.idx] = meta.title;
+    if (!courseId || !courseIndex || exportingCourse) return;
+    setExportingCourse(true);
+    setActionError(null);
+    try {
+      const [chapters, editsRes] = await Promise.all([
+        api.loadAllCourseChapters(courseIndex),
+        api.getNodeEdits(courseId),
+      ]);
+      const titles: Record<number, string> = {};
+      for (const meta of courseIndex.chapters) {
+        titles[meta.idx] = meta.title;
+      }
+      const pgn = exportCourseToPgn(chapters, editsRes.nodeEdits, titles);
+      const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${courseIndex.name.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to export course');
+    } finally {
+      setExportingCourse(false);
     }
-    const pgn = exportCourseToPgn(chapters, editsRes.nodeEdits, titles);
-    const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${courseIndex.name.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [courseId, courseIndex]);
+  }, [courseId, courseIndex, exportingCourse]);
 
   const arrows: BoardArrow[] = useMemo(() => {
     const list: BoardArrow[] = [...(activeNode?.arrows ?? [])];
@@ -531,11 +572,11 @@ export function ViewerPage() {
     [effectiveRoot, activeNodeId],
   );
 
-  if (loading) {
+  if (loading || (chapterLoading && !chapter)) {
     return <div className="py-16 text-center text-sm text-slate-400">Loading study viewer...</div>;
   }
 
-  if (error || !courseIndex || !chapter) {
+  if (error !== null || !courseIndex || !chapter) {
     return (
       <div className="py-16 text-center space-y-3">
         <p className="text-sm text-red-400">{error ?? 'Course not found'}</p>
@@ -550,6 +591,19 @@ export function ViewerPage() {
 
   return (
     <div className="space-y-3">
+      {actionError && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss error"
+            className="rounded p-0.5 text-red-300 hover:bg-red-500/20"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {/* Top breadcrumb & actions */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -616,6 +670,7 @@ export function ViewerPage() {
           <ChapterSidebar
             courseIndex={courseIndex}
             activeChapterIdx={chapter.idx}
+            exportingCourse={exportingCourse}
             onSelectChapter={handleSelectChapter}
             onRenameChapter={handleChapterRename}
             onColorOverride={handleChapterColorOverride}
@@ -625,7 +680,7 @@ export function ViewerPage() {
 
         {/* Center Board + EvalBar + Thumb Controls */}
         <section className="lg:col-span-5 space-y-2.5">
-          <div className="flex items-stretch gap-2 justify-center" {...swipeHandlers}>
+          <div className="flex items-stretch gap-2 justify-center">
             <EvalBar
               enabled={engineEnabled}
               topLine={stockfish.lines[0]}
@@ -645,7 +700,7 @@ export function ViewerPage() {
           </div>
 
           {/* Thumb-friendly Navigation Controls */}
-          <div className="grid grid-cols-5 gap-1.5 max-w-[640px] mx-auto">
+          <div className="grid grid-cols-5 gap-1.5 max-w-[640px] mx-auto" {...swipeHandlers}>
             <button
               type="button"
               onClick={goStart}
@@ -756,7 +811,9 @@ export function ViewerPage() {
 
               <div className="max-h-[42vh] overflow-y-auto pr-1">
                 <MoveTree
+                  key={chapter.id}
                   root={effectiveRoot ?? chapter.root}
+                  startFen={chapter.startFen}
                   activeNodeId={activeNodeId}
                   nodeEdits={nodeEdits}
                   onSelectNode={handleSelectMoveNode}
@@ -798,7 +855,10 @@ export function ViewerPage() {
                       <div className="flex justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setEditingComment(false)}
+                          onClick={() => {
+                            setEditingComment(false);
+                            setCommentDraft(nodeEdits[activeNode.id] ?? activeNode.comments.join(' '));
+                          }}
                           className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-slate-300"
                         >
                           Cancel
@@ -872,6 +932,7 @@ export function ViewerPage() {
             <ChapterSidebar
               courseIndex={courseIndex}
               activeChapterIdx={chapter.idx}
+              exportingCourse={exportingCourse}
               onSelectChapter={handleSelectChapter}
               onRenameChapter={handleChapterRename}
               onColorOverride={handleChapterColorOverride}

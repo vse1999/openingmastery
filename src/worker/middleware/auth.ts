@@ -34,6 +34,7 @@ interface AccessJwtPayload {
 
 const JWKS_TTL_MS = 10 * 60 * 1000;
 let jwksCache: { domain: string; keys: JwkKey[]; fetchedAt: number } | null = null;
+const hmacKeyCache = new Map<string, CryptoKey>();
 
 function base64UrlToUint8Array(input: string): Uint8Array {
   const padded = input
@@ -82,13 +83,17 @@ export async function verifyPassword(submitted: string, expected: string): Promi
 }
 
 async function hmacSign(secret: string, message: string): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
+  let key = hmacKeyCache.get(secret);
+  if (!key) {
+    key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    hmacKeyCache.set(secret, key);
+  }
   const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
   return new Uint8Array(sig);
 }
@@ -147,7 +152,9 @@ async function fetchJwks(teamDomain: string, forceRefresh = false): Promise<JwkK
     return jwksCache.keys;
   }
 
-  const res = await fetch(`https://${normalizedDomain}/cdn-cgi/access/certs`);
+  const res = await fetch(`https://${normalizedDomain}/cdn-cgi/access/certs`, {
+    signal: AbortSignal.timeout(8000),
+  });
   if (!res.ok) {
     throw new Error(`Failed to fetch Cloudflare Access JWKS (${res.status})`);
   }
@@ -213,8 +220,8 @@ export async function verifyAccessJwt(
 
   const payload = decodeBase64UrlJson<AccessJwtPayload>(payloadB64);
   const nowSec = Math.floor(Date.now() / 1000);
-  if (typeof payload.exp === 'number' && payload.exp < nowSec) {
-    throw new Error('JWT expired');
+  if (typeof payload.exp !== 'number' || payload.exp < nowSec) {
+    throw new Error('JWT missing or expired exp');
   }
   if (typeof payload.nbf === 'number' && payload.nbf > nowSec) {
     throw new Error('JWT not yet valid');

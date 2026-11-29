@@ -96,25 +96,29 @@ export function EnginePanel({
 
       {enabled && lines.length > 0 && (
         <div className="space-y-1.5">
-          {lines.map((line) => (
-            <div
-              key={line.multipv}
-              className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2 text-xs"
-            >
-              <span
-                className={`shrink-0 rounded px-1.5 py-0.5 font-mono font-bold ${
-                  (line.scoreCp ?? 0) >= 0 || (line.scoreMate ?? 0) > 0
-                    ? 'bg-slate-100 text-slate-950'
-                    : 'bg-slate-700 text-slate-100'
-                }`}
+          {lines.map((line) => {
+            const isWhiteAdv =
+              line.scoreMate !== null ? line.scoreMate > 0 : (line.scoreCp ?? 0) >= 0;
+            return (
+              <div
+                key={line.multipv}
+                className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2 text-xs"
               >
-                {formatScore(line)}
-              </span>
-              <span className="font-mono text-slate-300 leading-relaxed break-words">
-                {line.pvSan.join(' ')}
-              </span>
-            </div>
-          ))}
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono font-bold ${
+                    isWhiteAdv
+                      ? 'bg-slate-100 text-slate-950'
+                      : 'engine-pill-black bg-slate-700 text-slate-100'
+                  }`}
+                >
+                  {formatScore(line)}
+                </span>
+                <span className="font-mono text-slate-300 leading-relaxed break-words">
+                  {line.pvSan.join(' ')}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
 

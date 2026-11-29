@@ -53,6 +53,7 @@ export const cards = sqliteTable(
   (table) => [
     uniqueIndex('cards_course_fen_uci_unique').on(table.courseId, table.fen, table.uci),
     index('cards_course_due_idx').on(table.courseId, table.due),
+    index('cards_due_course_idx').on(table.due, table.courseId),
   ],
 );
 
@@ -71,6 +72,9 @@ export const reviewLog = sqliteTable(
   (table) => [
     index('review_log_ts_idx').on(table.timestamp),
     index('review_log_course_mode_idx').on(table.courseId, table.mode),
+    index('review_log_course_rating_idx').on(table.courseId, table.rating),
+    index('review_log_mode_ts_rating_idx').on(table.mode, table.timestamp, table.rating),
+    index('review_log_puzzle_fail_idx').on(table.mode, table.rating, table.courseId, table.cardId),
   ],
 );
 
@@ -115,8 +119,12 @@ export const settings = sqliteTable('settings', {
   updatedAt: integer('updated_at').notNull(),
 });
 
-export const explorerCache = sqliteTable('explorer_cache', {
-  cacheKey: text('cache_key').primaryKey(),
-  data: text('data').notNull(),
-  expiresAt: integer('expires_at').notNull(),
-});
+export const explorerCache = sqliteTable(
+  'explorer_cache',
+  {
+    cacheKey: text('cache_key').primaryKey(),
+    data: text('data').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (table) => [index('explorer_cache_expires_idx').on(table.expiresAt)],
+);

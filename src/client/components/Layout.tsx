@@ -64,6 +64,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 <Link
                   key={item.to}
                   to={item.to}
+                  aria-current={active ? 'page' : undefined}
                   className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
                     active
                       ? 'bg-emerald-500/15 text-emerald-500'
@@ -83,7 +84,7 @@ export function Layout({ children }: { children: ReactNode }) {
             {authMode === 'password' && (
               <button
                 type="button"
-                onClick={() => void logout()}
+                onClick={() => void logout().catch(() => {})}
                 aria-label="Lock app"
                 title="Lock app"
                 className={`rounded-lg p-2 transition ${
@@ -97,7 +98,7 @@ export function Layout({ children }: { children: ReactNode }) {
             )}
             <button
               type="button"
-              onClick={() => void toggleDarkMode()}
+              onClick={() => void toggleDarkMode().catch(() => {})}
               aria-label="Toggle dark or light mode"
               className={`rounded-lg p-2 transition ${
                 settings.darkMode
@@ -132,6 +133,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <Link
                 key={item.to}
                 to={item.to}
+                aria-current={active ? 'page' : undefined}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
                   active
                     ? 'text-emerald-500'

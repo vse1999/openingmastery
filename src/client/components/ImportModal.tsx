@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AlertTriangle, FileUp, Loader2, X } from 'lucide-react';
 import { MAX_PGN_BYTES } from '@shared/pgn';
 import { enumerateChapterLines } from '@shared/training';
@@ -20,18 +20,39 @@ export function ImportModal({
   onSuccess,
 }: ImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const workerRef = useRef<Worker | null>(null);
   const [courseName, setCourseName] = useState(reimportCourseName ?? '');
   const [status, setStatus] = useState<'idle' | 'parsing' | 'uploading' | 'done' | 'error'>('idle');
   const [progress, setProgress] = useState({ current: 0, total: 0, label: '' });
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const busy = status === 'parsing' || status === 'uploading';
+
+  useEffect(() => {
+    return () => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
+  const handleFiles = async (fileList: File[] | FileList | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
     setError(null);
     setWarnings([]);
 
-    for (const file of Array.from(files)) {
+    for (const file of files) {
       if (file.size > MAX_PGN_BYTES) {
         setStatus('error');
         setError(
@@ -41,6 +62,7 @@ export function ImportModal({
       }
     }
 
+    let importedCount = 0;
     try {
       const allWarnings: string[] = [];
       for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
@@ -63,6 +85,14 @@ export function ImportModal({
           const worker = new Worker(new URL('../workers/pgnParser.worker.ts', import.meta.url), {
             type: 'module',
           });
+          workerRef.current = worker;
+
+          const cleanupWorker = () => {
+            worker.terminate();
+            if (workerRef.current === worker) {
+              workerRef.current = null;
+            }
+          };
 
           worker.onmessage = (ev: MessageEvent<ParseWorkerResponse>) => {
             const msg = ev.data;
@@ -73,20 +103,20 @@ export function ImportModal({
                 label: `Parsing ${file.name} (${msg.current}/${msg.total})...`,
               });
             } else if (msg.type === 'done') {
-              worker.terminate();
+              cleanupWorker();
               resolve({
                 courseIndex: msg.courseIndex,
                 chapters: msg.chapters,
                 warnings: msg.warnings,
               });
             } else if (msg.type === 'error') {
-              worker.terminate();
+              cleanupWorker();
               reject(new Error(msg.message));
             }
           };
 
           worker.onerror = (err) => {
-            worker.terminate();
+            cleanupWorker();
             reject(new Error(err.message || 'PGN worker failed'));
           };
 
@@ -125,7 +155,12 @@ export function ImportModal({
           const validLineIds = parsed.chapters.flatMap((ch) =>
             enumerateChapterLines(ch).map((l) => l.lineId),
           );
-          await api.reimportCourse(reimportCourseId, parsed.courseIndex, validLineIds);
+          await api.reimportCourse(
+            reimportCourseId,
+            parsed.courseIndex,
+            validLineIds,
+            chunks.length,
+          );
         } else {
           await api.createCourse(parsed.courseIndex, bytesCopy.byteLength);
         }
@@ -154,6 +189,8 @@ export function ImportModal({
             label: `Uploading chapters (${chaptersDone}/${parsed.chapters.length})...`,
           });
         });
+
+        importedCount++;
       }
 
       setWarnings(allWarnings);
@@ -163,19 +200,42 @@ export function ImportModal({
         onClose();
       }
     } catch (err) {
+      if (importedCount > 0) {
+        onSuccess();
+      }
       setStatus('error');
       setError(err instanceof Error ? err.message : 'Import failed');
     }
   };
 
   const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    void handleFiles(e.target.files);
+    const selected = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    void handleFiles(selected);
+  };
+
+  const triggerFilePicker = () => {
+    if (!busy) {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const onDropzoneKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      triggerFilePicker();
+    }
   };
 
   const pct = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={reimportCourseId ? `Re-import ${reimportCourseName}` : 'Import PGN Course'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+    >
       <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">
@@ -183,9 +243,10 @@ export function ImportModal({
           </h2>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
             aria-label="Close import modal"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-40 disabled:pointer-events-none"
           >
             <X className="h-5 w-5" />
           </button>
@@ -212,8 +273,11 @@ export function ImportModal({
         </label>
 
         <div
-          onClick={() => status !== 'parsing' && status !== 'uploading' && fileInputRef.current?.click()}
-          className="cursor-pointer rounded-xl border-2 border-dashed border-slate-700 bg-slate-800/40 p-6 text-center transition hover:border-emerald-500/60 hover:bg-slate-800/70"
+          role="button"
+          tabIndex={0}
+          onClick={triggerFilePicker}
+          onKeyDown={onDropzoneKeyDown}
+          className="cursor-pointer rounded-xl border-2 border-dashed border-slate-700 bg-slate-800/40 p-6 text-center transition hover:border-emerald-500/60 hover:bg-slate-800/70 focus:border-emerald-500 focus:outline-none"
         >
           <FileUp className="mx-auto h-8 w-8 text-emerald-400 mb-2" />
           <p className="text-sm font-medium">Click to choose .pgn file(s)</p>

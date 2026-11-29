@@ -3,22 +3,28 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from 'react';
 import { BookOpen, Loader2, Lock } from 'lucide-react';
+import type { AppSettings, DashboardStats } from '@shared/types';
 import { api } from '../api/client';
 
 type AuthMode = 'bypass' | 'password' | 'access';
 
 interface AuthContextValue {
   mode: AuthMode;
+  initialSettings: AppSettings | null;
+  initialDashboard: DashboardStats | null;
   logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   mode: 'bypass',
+  initialSettings: null,
+  initialDashboard: null,
   logout: async () => {},
 });
 
@@ -30,23 +36,35 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [checking, setChecking] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [mode, setMode] = useState<AuthMode>('bypass');
+  const [initialSettings, setInitialSettings] = useState<AppSettings | null>(null);
+  const [initialDashboard, setInitialDashboard] = useState<DashboardStats | null>(null);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const isFirstCheckRef = useRef(true);
 
   const checkStatus = useCallback(async () => {
+    const isFirstCheck = isFirstCheckRef.current;
+    isFirstCheckRef.current = false;
     setChecking(true);
     setStatusError(null);
     try {
-      const res = await api.getAuthStatus();
+      const res = await api.getBootstrap(!isFirstCheck);
       setMode(res.mode);
       setAuthenticated(res.authenticated);
+      setInitialSettings(res.settings ?? null);
+      setInitialDashboard(res.dashboard ?? null);
+      if (res.dashboard) {
+        api.setCachedDashboard(res.dashboard);
+      }
       if (!res.authenticated && res.error) {
         setStatusError(res.error);
       }
     } catch (err) {
       setAuthenticated(false);
+      setInitialSettings(null);
+      setInitialDashboard(null);
       setStatusError(
         err instanceof Error ? err.message : 'Unable to verify authentication status',
       );
@@ -59,6 +77,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
     void checkStatus();
   }, [checkStatus]);
 
+  useEffect(() => {
+    return api.onUnauthorized(() => {
+      api.clearClientCaches();
+      setAuthenticated(false);
+      setInitialSettings(null);
+      setInitialDashboard(null);
+    });
+  }, []);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!password.trim()) return;
@@ -67,7 +94,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
     try {
       await api.login(password);
       setPassword('');
-      setAuthenticated(true);
+      const res = await api.getBootstrap(true);
+      setMode(res.mode);
+      setAuthenticated(res.authenticated);
+      setInitialSettings(res.settings ?? null);
+      setInitialDashboard(res.dashboard ?? null);
+      if (res.dashboard) {
+        api.setCachedDashboard(res.dashboard);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Incorrect password');
     } finally {
@@ -77,7 +111,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await api.logout();
+    api.clearClientCaches();
     setAuthenticated(false);
+    setInitialSettings(null);
+    setInitialDashboard(null);
   }, []);
 
   if (checking) {
@@ -119,9 +156,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
               />
             </label>
 
-            {error && (
+            {(error || statusError) && (
               <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                {error}
+                {error || statusError}
               </p>
             )}
           </div>
@@ -179,5 +216,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  return <AuthContext.Provider value={{ mode, logout }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ mode, initialSettings, initialDashboard, logout }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }

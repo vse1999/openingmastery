@@ -110,15 +110,15 @@ function isIgnorableHeader(val: string | undefined): boolean {
 
 export function pickChapterTitle(headers: Record<string, string>, idx: number): string {
   const chapterName = headers.ChapterName;
-  if (!isIgnorableHeader(chapterName)) return chapterName!.trim();
+  if (!isIgnorableHeader(chapterName)) return chapterName!.trim().slice(0, 280);
 
   const event = headers.Event;
   if (!isIgnorableHeader(event)) {
     const round = headers.Round;
     if (!isIgnorableHeader(round)) {
-      return `${event!.trim()} (${round!.trim()})`;
+      return `${event!.trim()} (${round!.trim()})`.slice(0, 280);
     }
-    return event!.trim();
+    return event!.trim().slice(0, 280);
   }
 
   const white = headers.White;
@@ -126,13 +126,13 @@ export function pickChapterTitle(headers: Record<string, string>, idx: number): 
   if (!isIgnorableHeader(white) || !isIgnorableHeader(black)) {
     const w = isIgnorableHeader(white) ? '?' : white!.trim();
     const b = isIgnorableHeader(black) ? '?' : black!.trim();
-    return `${w} vs ${b}`;
+    return `${w} vs ${b}`.slice(0, 280);
   }
 
   const annotator = headers.Annotator;
-  if (!isIgnorableHeader(annotator)) return annotator!.trim();
+  if (!isIgnorableHeader(annotator)) return annotator!.trim().slice(0, 280);
 
-  return `Chapter ${idx + 1}`;
+  return `Chapter ${idx + 1}`.slice(0, 280);
 }
 
 function checkIsExercise(
@@ -164,7 +164,6 @@ function checkIsExercise(
     const cur = stack.pop()!;
     if (cur.tquTags.length > 0) return true;
     for (const c of cur.children) {
-      if (keywordRegex.test(c.comments.join(' '))) return true;
       stack.push(c);
     }
   }
@@ -205,20 +204,44 @@ function splitRawGames(text: string): string[] {
   const games: string[] = [];
   let current: string[] = [];
   let seenMoves = false;
+  let braceDepth = 0;
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed.startsWith('[') && seenMoves) {
+    if (braceDepth === 0 && trimmed.startsWith('[') && seenMoves) {
       if (current.join('\n').trim().length > 0) {
         games.push(current.join('\n'));
       }
       current = [line];
       seenMoves = false;
     } else {
-      if (trimmed.length > 0 && !trimmed.startsWith('[')) {
+      if (
+        braceDepth === 0 &&
+        trimmed.length > 0 &&
+        !trimmed.startsWith('[') &&
+        !trimmed.startsWith(';')
+      ) {
         seenMoves = true;
       }
       current.push(line);
+    }
+
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i]!;
+      if (braceDepth === 0) {
+        if (ch === '"' && trimmed.startsWith('[')) {
+          if (i === 0 || line[i - 1] !== '\\') {
+            inQuotes = !inQuotes;
+          }
+        } else if (!inQuotes) {
+          if (ch === ';') break;
+          if (ch === '{') braceDepth++;
+        }
+      } else {
+        if (ch === '}') braceDepth--;
+        else if (ch === '{') braceDepth++;
+      }
     }
   }
   if (current.join('\n').trim().length > 0) {
@@ -412,6 +435,14 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
         // Merge duplicate move if same UCI already exists as sibling
         const existing = parentCourseNode.children.find((c) => c.uci === uci);
         if (existing) {
+          existing.comments.push(...comments);
+          existing.preComments.push(...preComments);
+          for (const nag of courseNode.nags) {
+            if (!existing.nags.includes(nag)) existing.nags.push(nag);
+          }
+          existing.arrows.push(...arrows);
+          existing.highlights.push(...highlights);
+          existing.tquTags.push(...tquTags);
           walkChildren(child, existing, nextPos, nextPath, ply + 1);
         } else {
           parentCourseNode.children.push(courseNode);
@@ -461,9 +492,10 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
   }
 
   const now = Date.now();
-  const courseName =
+  const rawCourseName =
     options.courseName?.trim() ||
     (chapters.length === 1 ? chapters[0]!.title : `Imported Course (${chapters.length} chapters)`);
+  const courseName = rawCourseName.slice(0, 180);
 
   const courseIndex: CourseIndex = {
     id: courseId,
@@ -507,20 +539,28 @@ function formatMoveTree(
   node: CourseNode,
   nodeEdits: Record<string, string>,
   forceMoveNumber: boolean,
+  startFullmove: number,
+  startTurn: 'w' | 'b',
 ): string {
   if (node.children.length === 0) return '';
 
   const tokens: string[] = [];
   const main = node.children[0]!;
   const variations = node.children.slice(1);
+  const startOffset = startTurn === 'b' ? 1 : 0;
+
+  const computeMovePrefixInfo = (ply: number) => {
+    const absHalfMove = ply - 1 + startOffset;
+    const moveNumber = startFullmove + Math.floor(absHalfMove / 2);
+    const isWhiteMove = absHalfMove % 2 === 0;
+    return { moveNumber, isWhiteMove };
+  };
 
   const emitNodePrefix = (n: CourseNode, showNumber: boolean) => {
     for (const pc of n.preComments) {
       if (pc.trim()) tokens.push(`{ ${pc.replace(/[{}]/g, '')} }`);
     }
-    // Ply 1 = White move 1; Ply 2 = Black move 1
-    const moveNumber = Math.ceil(n.ply / 2);
-    const isWhiteMove = n.ply % 2 === 1;
+    const { moveNumber, isWhiteMove } = computeMovePrefixInfo(n.ply);
     if (isWhiteMove) {
       tokens.push(`${moveNumber}. ${n.san}`);
     } else if (showNumber) {
@@ -548,8 +588,7 @@ function formatMoveTree(
       .map((c) => `{ ${c.replace(/[{}]/g, '')} }`);
     varTokens.push(...varPre);
 
-    const moveNumber = Math.ceil(variation.ply / 2);
-    const isWhiteMove = variation.ply % 2 === 1;
+    const { moveNumber, isWhiteMove } = computeMovePrefixInfo(variation.ply);
     varTokens.push(isWhiteMove ? `${moveNumber}. ${variation.san}` : `${moveNumber}... ${variation.san}`);
     for (const nag of variation.nags) {
       varTokens.push(`$${nag}`);
@@ -569,7 +608,7 @@ function formatMoveTree(
     );
     if (varCommentBlock) varTokens.push(varCommentBlock);
 
-    const sub = formatMoveTree(variation, nodeEdits, false);
+    const sub = formatMoveTree(variation, nodeEdits, false, startFullmove, startTurn);
     if (sub) varTokens.push(sub);
     tokens.push(`(${varTokens.join(' ')})`);
   }
@@ -579,9 +618,10 @@ function formatMoveTree(
     main.comments.length > 0 ||
     nodeEdits[main.id] !== undefined ||
     main.arrows.length > 0 ||
-    main.highlights.length > 0;
+    main.highlights.length > 0 ||
+    main.tquTags.length > 0;
 
-  const rest = formatMoveTree(main, nodeEdits, mainHasCommentOrVar);
+  const rest = formatMoveTree(main, nodeEdits, mainHasCommentOrVar, startFullmove, startTurn);
   if (rest) tokens.push(rest);
 
   return tokens.join(' ');
@@ -595,6 +635,9 @@ export function exportChapterToPgn(
   const headers: Record<string, string> = { ...chapter.headers };
   if (titleOverride) {
     headers.Event = titleOverride;
+    if (headers.ChapterName !== undefined) {
+      headers.ChapterName = titleOverride;
+    }
   } else if (!headers.Event) {
     headers.Event = chapter.title;
   }
@@ -608,7 +651,10 @@ export function exportChapterToPgn(
 
   if (!headers.Result) headers.Result = '*';
 
-  const headerLines = Object.entries(headers).map(([k, v]) => `[${k} "${v.replace(/"/g, '\\"')}"]`);
+  const headerLines = Object.entries(headers).map(([k, v]) => {
+    const safeVal = v.replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `[${k} "${safeVal}"]`;
+  });
 
   const rootEdit = nodeEdits[chapter.root.id];
   const rootComments =
@@ -624,7 +670,12 @@ export function exportChapterToPgn(
     chapter.root.tquTags,
   );
 
-  const movesText = formatMoveTree(chapter.root, nodeEdits, true);
+  const fenParts = chapter.startFen.split(' ');
+  const startTurn: 'w' | 'b' = fenParts[1] === 'b' ? 'b' : 'w';
+  const parsedFullmove = parseInt(fenParts[5] ?? '1', 10);
+  const startFullmove = Number.isFinite(parsedFullmove) && parsedFullmove >= 1 ? parsedFullmove : 1;
+
+  const movesText = formatMoveTree(chapter.root, nodeEdits, true, startFullmove, startTurn);
   const bodyParts = [rootBlock, movesText, headers.Result].filter(Boolean);
 
   return `${headerLines.join('\n')}\n\n${bodyParts.join(' ')}\n`;

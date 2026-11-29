@@ -109,3 +109,18 @@ html.light .text-indigo-400 {
   color: #4338ca !important;
 }
 
+/* Protect evaluation bar and black-advantage engine pills in light mode */
+html.light .eval-bar-bg {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+}
+
+html.light .eval-bar-bg .text-slate-100 {
+  color: #f1f5f9 !important;
+}
+
+html.light .engine-pill-black {
+  background-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+

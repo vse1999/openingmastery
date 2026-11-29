@@ -342,16 +342,22 @@ function createMockBucket(initial: Record<string, string> = {}) {
             if (sql.includes('from "cards"')) {
               return [['card-1', 2]];
             }
-            if (sql.includes('count(*)')) {
+            if (sql.includes('count(*)') && sql.includes('group by')) {
               return [['card-1', 3]];
             }
+            if (sql.includes('count(*)')) {
+              return [[2, 1]];
+            }
             if (sql.includes('from "review_log"')) {
-              return [
-                ['log-1', 'card-1', 'c1', 1, 2000, 'puzzle'],
-                ['log-2', 'card-2', 'c1', 3, 1000, 'puzzle'],
-              ];
+              return [[1], [3]];
             }
             return [];
+          },
+          async first() {
+            if (sql.includes('FROM courses') && boundArgs[0] === 'c1') {
+              return { id: 'c1' };
+            }
+            return null;
           },
           async run() {
             if (sql.startsWith('insert into "review_log"')) {
@@ -385,5 +391,157 @@ function createMockBucket(initial: Record<string, string> = {}) {
     // 2 FSRS lapses + 3 failed puzzle attempts = 5
     expect(body.stats.lapsesByCardKey['card-1']).toBe(5);
     expect(insertedLogs.length).toBe(1);
+  });
+
+  it('returns 400 (not 500) on malformed JSON bodies', async () => {
+    const env = createMockEnv();
+    const settingsRes = await app.request(
+      '/api/settings',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid json',
+      },
+      env,
+    );
+    expect(settingsRes.status).toBe(400);
+
+    const coursesRes = await app.request(
+      '/api/courses',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: 'not-json-at-all',
+      },
+      env,
+    );
+    expect(coursesRes.status).toBe(400);
+  });
+
+  it('PATCH /api/settings updates only the changed key and returns full merged settings', async () => {
+    const upserts: Array<{ key: string; value: string }> = [];
+    const mockDb = {
+      prepare(sql: string) {
+        let boundArgs: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            boundArgs = args;
+            return this;
+          },
+          async raw() {
+            if (sql.includes('from "settings"')) {
+              return [['dailyReviewLimit', '100', 1000]];
+            }
+            return [];
+          },
+          async run() {
+            if (sql.includes('INSERT INTO settings')) {
+              upserts.push({ key: String(boundArgs[0]), value: String(boundArgs[1]) });
+            }
+            return { success: true };
+          },
+        };
+      },
+      async batch(stmts: Array<{ run: () => Promise<unknown> }>) {
+        for (const s of stmts) {
+          await s.run();
+        }
+        return [];
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb });
+    const res = await app.request(
+      '/api/settings',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ darkMode: false }),
+      },
+      env,
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { settings: { dailyReviewLimit: number; darkMode: boolean } };
+    expect(body.settings.dailyReviewLimit).toBe(100);
+    expect(body.settings.darkMode).toBe(false);
+    expect(upserts).toEqual([{ key: 'darkMode', value: 'false' }]);
+  });
+
+  it('GET /api/auth/bootstrap returns unauthenticated with 0 D1 queries when not signed in', async () => {
+    let dbCalls = 0;
+    const mockDb = {
+      prepare() {
+        dbCalls++;
+        return {};
+      },
+      batch() {
+        dbCalls++;
+        return Promise.resolve([]);
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({
+      DB: mockDb,
+      DEV_AUTH_BYPASS: 'false',
+      APP_PASSWORD: 'secret-password',
+    });
+
+    const res = await app.request('/api/auth/bootstrap', {}, env);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ authenticated: false, mode: 'password' });
+    expect(dbCalls).toBe(0);
+  });
+
+  it('returns 400 on PATCH /api/courses/:id/chapters/not-a-number', async () => {
+    const res = await app.request(
+      '/api/courses/c1/chapters/not-a-number',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'New Title' }),
+      },
+      createMockEnv(),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it('chunk upload O(1) validation rejects non-array payloads', async () => {
+    const { bucket } = createMockBucket();
+    const mockDb = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          async first() {
+            return { id: 'c1' };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb, BUCKET: bucket });
+    const resObj = await app.request(
+      '/api/courses/c1/chunks/0',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: '  {"not":"an-array"}  ',
+      },
+      env,
+    );
+    expect(resObj.status).toBe(400);
+
+    const resEmpty = await app.request(
+      '/api/courses/c1/chunks/0',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: '   ',
+      },
+      env,
+    );
+    expect(resEmpty.status).toBe(400);
   });
 });

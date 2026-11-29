@@ -16,5 +16,31 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (!normalized.includes('/node_modules/')) return undefined;
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/react-router-dom/') ||
+            normalized.includes('/node_modules/react-router/')
+          ) {
+            return 'vendor-react';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+          if (
+            normalized.includes('/node_modules/chessops/') ||
+            normalized.includes('/node_modules/chessground/')
+          ) {
+            return 'vendor-chess';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

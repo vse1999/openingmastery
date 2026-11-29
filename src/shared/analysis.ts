@@ -1,10 +1,30 @@
-import { Chess } from 'chessops/chess';
+import { Chess, normalizeMove } from 'chessops/chess';
 import { makeFen, parseFen } from 'chessops/fen';
 import { makeSan } from 'chessops/san';
-import { parseUci } from 'chessops/util';
+import { makeUci, parseUci } from 'chessops/util';
 import type { CourseNode } from './types';
 
 export const SCRATCH_PREFIX = 'scratch:';
+
+const CASTLING_KING_DEST_UCIS = new Set(['e1g1', 'e1c1', 'e8g8', 'e8c8']);
+
+/**
+ * Normalizes standard king-destination castling UCIs (`e1g1`, `e1c1`, `e8g8`, `e8c8`)
+ * into chessops's canonical rook-destination castling UCIs (`e1h1`, `e1a1`, `e8h8`, `e8a8`)
+ * when legal in `fen`.
+ */
+export function normalizeCastlingUci(fen: string, uci: string): string {
+  if (!CASTLING_KING_DEST_UCIS.has(uci)) return uci;
+  const setupRes = parseFen(fen);
+  if (setupRes.isErr) return uci;
+  const posRes = Chess.fromSetup(setupRes.value);
+  if (posRes.isErr) return uci;
+  const pos = posRes.value;
+  const move = parseUci(uci);
+  if (!move) return uci;
+  const normalized = normalizeMove(pos, move);
+  return pos.isLegal(normalized) ? makeUci(normalized) : uci;
+}
 
 export function isScratchNodeId(id: string): boolean {
   return id.startsWith(SCRATCH_PREFIX);
@@ -67,7 +87,8 @@ export function playAnalysisMove(
   if (!path) return null;
 
   const activeNode = path[path.length - 1]!;
-  const existing = activeNode.children.find((c) => c.uci === uci);
+  const normalizedUci = normalizeCastlingUci(activeNode.fen, uci);
+  const existing = activeNode.children.find((c) => c.uci === normalizedUci);
   if (existing) {
     return {
       root,
@@ -83,7 +104,7 @@ export function playAnalysisMove(
   if (posRes.isErr) return null;
 
   const pos = posRes.value;
-  const move = parseUci(uci);
+  const move = parseUci(normalizedUci);
   if (!move || !pos.isLegal(move)) return null;
 
   const san = makeSan(pos, move);
@@ -91,9 +112,9 @@ export function playAnalysisMove(
   const nextFen = makeFen(pos.toSetup());
 
   const newNode: CourseNode = {
-    id: `${SCRATCH_PREFIX}${activeNode.id}:${uci}`,
+    id: `${SCRATCH_PREFIX}${activeNode.id}:${normalizedUci}`,
     san,
-    uci,
+    uci: normalizedUci,
     fen: nextFen,
     ply: activeNode.ply + 1,
     turn: pos.turn === 'white' ? 'w' : 'b',

@@ -52,6 +52,7 @@ export function useStockfish(
   const pendingRawRef = useRef<Map<number, RawInfo>>(new Map());
   const rafIdRef = useRef<number>(0);
   const searchingActiveRef = useRef(false);
+  const onReadyOkRef = useRef<(() => void) | null>(null);
 
   const [ready, setReady] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -128,6 +129,11 @@ export function useStockfish(
           worker.postMessage('isready');
         } else if (msg === 'readyok') {
           setReady(true);
+          const cb = onReadyOkRef.current;
+          if (cb) {
+            onReadyOkRef.current = null;
+            cb();
+          }
         } else if (msg.startsWith('info ') && msg.includes(' pv ')) {
           if (!searchingActiveRef.current) return;
           const depthMatch = /\bdepth (\d+)/.exec(msg);
@@ -153,12 +159,15 @@ export function useStockfish(
           });
           scheduleFlush();
         } else if (msg.startsWith('bestmove')) {
-          setSearching(false);
+          if (searchingActiveRef.current) {
+            setSearching(false);
+          }
         }
       };
 
       worker.onerror = (err) => {
         if (!cancelled) {
+          setSearching(false);
           setError(err.message || 'Stockfish worker error');
         }
       };
@@ -181,25 +190,34 @@ export function useStockfish(
     const worker = workerRef.current;
     if (!enabled || !ready || !worker) return;
 
+    let effectCancelled = false;
     if (rafIdRef.current) {
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = 0;
     }
     searchingActiveRef.current = false;
+    onReadyOkRef.current = null;
     pendingRawRef.current.clear();
     setLines([]);
     setSearching(true);
     worker.postMessage('stop');
 
     const timer = setTimeout(() => {
-      searchingActiveRef.current = true;
-      worker.postMessage(`setoption name MultiPV value ${multiPv}`);
-      worker.postMessage(`position fen ${fen}`);
-      worker.postMessage(`go depth ${depth}`);
+      if (effectCancelled) return;
+      onReadyOkRef.current = () => {
+        if (effectCancelled) return;
+        searchingActiveRef.current = true;
+        worker.postMessage(`setoption name MultiPV value ${multiPv}`);
+        worker.postMessage(`position fen ${fen}`);
+        worker.postMessage(`go depth ${depth}`);
+      };
+      worker.postMessage('isready');
     }, 60);
 
     return () => {
+      effectCancelled = true;
       clearTimeout(timer);
+      onReadyOkRef.current = null;
       searchingActiveRef.current = false;
     };
   }, [enabled, ready, fen, depth, multiPv]);

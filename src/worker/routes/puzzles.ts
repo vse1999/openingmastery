@@ -8,23 +8,33 @@ import { puzzleResultSchema } from '@shared/validation';
 
 export const puzzlesRoutes = new Hono<{ Bindings: Env }>();
 
+async function courseExists(d1: D1Database, courseId: string): Promise<boolean> {
+  const row = await d1.prepare('SELECT id FROM courses WHERE id = ?').bind(courseId).first();
+  return Boolean(row);
+}
+
 async function computePuzzleStats(
   db: ReturnType<typeof getDb>,
   courseId?: string,
 ): Promise<PuzzleStats> {
-  const logsPromise = courseId
-    ? db
-        .select()
-        .from(reviewLog)
-        .where(and(eq(reviewLog.mode, 'puzzle'), eq(reviewLog.courseId, courseId)))
-        .orderBy(desc(reviewLog.timestamp))
-        .limit(500)
-    : db
-        .select()
-        .from(reviewLog)
-        .where(eq(reviewLog.mode, 'puzzle'))
-        .orderBy(desc(reviewLog.timestamp))
-        .limit(500);
+  const modeFilter = courseId
+    ? and(eq(reviewLog.mode, 'puzzle'), eq(reviewLog.courseId, courseId))
+    : eq(reviewLog.mode, 'puzzle');
+
+  const totalsPromise = db
+    .select({
+      total: sql<number>`count(*)`,
+      correct: sql<number>`sum(case when ${reviewLog.rating} >= 3 then 1 else 0 end)`,
+    })
+    .from(reviewLog)
+    .where(modeFilter);
+
+  const logsPromise = db
+    .select({ rating: reviewLog.rating })
+    .from(reviewLog)
+    .where(modeFilter)
+    .orderBy(desc(reviewLog.timestamp))
+    .limit(500);
 
   const cardRowsPromise = courseId
     ? db
@@ -54,21 +64,22 @@ async function computePuzzleStats(
     .where(and(...puzzleFailFilters))
     .groupBy(reviewLog.cardId);
 
-  const [logs, cardRows, puzzleFailRows] = await Promise.all([
+  const [totalsRows, logs, cardRows, puzzleFailRows] = await Promise.all([
+    totalsPromise,
     logsPromise,
     cardRowsPromise,
     puzzleFailRowsPromise,
   ]);
 
-  let correct = 0;
+  const totalSolved = Number(totalsRows[0]?.total ?? 0);
+  const totalCorrect = Number(totalsRows[0]?.correct ?? 0);
+
   let streak = 0;
-  let streakBroken = false;
   for (const row of logs) {
     if (row.rating >= 3) {
-      correct++;
-      if (!streakBroken) streak++;
+      streak++;
     } else {
-      streakBroken = true;
+      break;
     }
   }
 
@@ -87,8 +98,8 @@ async function computePuzzleStats(
   }
 
   return {
-    totalSolved: logs.length,
-    accuracy: logs.length > 0 ? Math.round((correct / logs.length) * 100) : null,
+    totalSolved,
+    accuracy: totalSolved > 0 ? Math.round((totalCorrect / totalSolved) * 100) : null,
     currentStreak: streak,
     lapsesByCardKey,
   };
@@ -101,10 +112,14 @@ puzzlesRoutes.get('/stats', async (c) => {
 });
 
 puzzlesRoutes.post('/result', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = puzzleResultSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid puzzle result payload' }, 400);
+  }
+
+  if (!(await courseExists(c.env.DB, parsed.data.courseId))) {
+    return c.json({ error: 'Course not found' }, 404);
   }
 
   const db = getDb(c.env.DB);

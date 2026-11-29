@@ -41,4 +41,27 @@ describe('Course & chapter color auto-detection', () => {
     const res = parsePgnCourse(mixed);
     expect(res.courseIndex.color).toBe('both');
   });
+
+  it('keeps majority course color when a single stray opposite-color chapter is present (5 chapters)', () => {
+    const whiteChapter = (n: number) => `
+[Event "White Chapter ${n}"]
+1. e4 e5 (1... c5 2. Nf3) (1... e6 2. d4) 2. Nf3 Nc6 *
+`;
+    const strayBlackChapter = `
+[Event "Stray Black Exercise"]
+1. d4 Nf6 2. c4 (2. Nf3 g6) (2. Bf4 d5) 2... g6 *
+`;
+    const pgn = [
+      whiteChapter(1),
+      whiteChapter(2),
+      whiteChapter(3),
+      whiteChapter(4),
+      strayBlackChapter,
+    ].join('\n');
+
+    const res = parsePgnCourse(pgn);
+    expect(res.chapters.length).toBe(5);
+    expect(res.chapters[4]!.detectedColor).toBe('black');
+    expect(res.courseIndex.color).toBe('white');
+  });
 });

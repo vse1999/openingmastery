@@ -4,45 +4,46 @@
   transform: translateZ(0);
 }
 
-.cg-wrap.theme-brown cg-board {
+.theme-brown cg-board {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Crect width='1' height='1' fill='%23f0d9b5'/%3E%3Crect x='1' width='1' height='1' fill='%23b58863'/%3E%3Crect y='1' width='1' height='1' fill='%23b58863'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23f0d9b5'/%3E%3C/svg%3E");
   background-size: 25% 25%;
 }
 
-.cg-wrap.theme-blue cg-board {
+.theme-blue cg-board {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Crect width='1' height='1' fill='%23dee3e6'/%3E%3Crect x='1' width='1' height='1' fill='%236b8eb3'/%3E%3Crect y='1' width='1' height='1' fill='%236b8eb3'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23dee3e6'/%3E%3C/svg%3E");
   background-size: 25% 25%;
 }
 
-.cg-wrap.theme-green cg-board {
+.theme-green cg-board {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Crect width='1' height='1' fill='%23eeeed2'/%3E%3Crect x='1' width='1' height='1' fill='%23769656'/%3E%3Crect y='1' width='1' height='1' fill='%23769656'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23eeeed2'/%3E%3C/svg%3E");
   background-size: 25% 25%;
 }
 
-.cg-wrap.theme-slate cg-board {
+.theme-slate cg-board {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'%3E%3Crect width='1' height='1' fill='%23cbd5e1'/%3E%3Crect x='1' width='1' height='1' fill='%23475569'/%3E%3Crect y='1' width='1' height='1' fill='%23475569'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23cbd5e1'/%3E%3C/svg%3E");
   background-size: 25% 25%;
 }
 
 /* Piece theme variations */
-.cg-wrap.piece-merida piece {
+.piece-merida piece {
   filter: sepia(0.18) contrast(1.08) saturate(1.1);
 }
 
-.cg-wrap.piece-alpha piece {
+.piece-alpha piece {
   filter: contrast(1.12) saturate(0.85) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
 }
 
-.cg-wrap.no-coords coords {
+.no-coords coords {
   display: none !important;
 }
 
-.cg-wrap.wrong-flash cg-board::after {
-  content: '';
+.board-wrong-flash {
   position: absolute;
   inset: 0;
+  border-radius: 0.5rem;
   background: rgba(239, 68, 68, 0.35);
   pointer-events: none;
+  z-index: 20;
   animation: board-flash-fade 0.45s ease-out forwards;
 }
 

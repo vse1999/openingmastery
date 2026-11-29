@@ -85,4 +85,31 @@ describe('Puzzles: exercise detection and weighted Find-the-Move', () => {
 
     expect(bc4Puzzle.alternativeUcis).toEqual(['g1f3']);
   });
+
+  it('stops extractExercisePuzzle before null moves and sets userColor to startTurn on custom-FEN puzzles', () => {
+    const pgn = `
+[Event "Exercise with Null Move"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1"]
+1... Kf8 -- 2. Re8# *
+
+[Event "Exercise Starting With Null Move"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"]
+1. -- Kf8 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c1' });
+    const ch0 = res.chapters[0]!;
+    const ch1 = res.chapters[1]!;
+
+    // Even if effectiveColor is 'white', custom-FEN puzzle with Black to move uses startTurn ('black')
+    const puzzle = extractExercisePuzzle('c1', ch0, 'white');
+    expect(puzzle).not.toBeNull();
+    expect(puzzle!.userColor).toBe('black');
+    expect(puzzle!.solutionPath.map((n) => n.san)).toEqual(['Kf8']);
+
+    // If first node is a null move, solutionPath is empty -> returns null
+    const emptyPuzzle = extractExercisePuzzle('c1', ch1, 'white');
+    expect(emptyPuzzle).toBeNull();
+  });
 });

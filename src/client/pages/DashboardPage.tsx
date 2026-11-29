@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BookOpen,
@@ -13,27 +13,36 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { exportCourseToPgn } from '@shared/pgn';
 import type { CourseColor, CourseSummary, DashboardStats } from '@shared/types';
 import { api } from '../api/client';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
-import { ImportModal } from '../components/ImportModal';
+import { useAuth } from '../components/AuthGate';
+
+const ImportModal = lazy(() =>
+  import('../components/ImportModal').then((m) => ({ default: m.ImportModal })),
+);
 
 export function DashboardPage() {
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { initialDashboard } = useAuth();
+  const [initialStats] = useState<DashboardStats | null>(
+    () => initialDashboard ?? api.getCachedDashboard(),
+  );
+  const [stats, setStats] = useState<DashboardStats | null>(initialStats);
+  const [loading, setLoading] = useState(!initialStats);
   const [error, setError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [reimportTarget, setReimportTarget] = useState<CourseSummary | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<CourseSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [exportingId, setExportingId] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
     try {
       setError(null);
       const data = await api.getDashboard();
+      api.setCachedDashboard(data);
       setStats(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard');
@@ -43,34 +52,59 @@ export function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (initialStats) {
+      api.setCachedDashboard(initialStats);
+    }
     void loadDashboard();
-  }, [loadDashboard]);
+  }, [initialStats, loadDashboard]);
 
   const handleRenameSave = async (courseId: string) => {
     const trimmed = editName.trim();
     if (!trimmed) return;
-    await api.updateCourse(courseId, { name: trimmed });
-    setEditingId(null);
-    await loadDashboard();
+    try {
+      setError(null);
+      await api.updateCourse(courseId, { name: trimmed });
+      setEditingId(null);
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to rename course');
+    }
   };
 
   const handleColorChange = async (courseId: string, color: CourseColor) => {
-    await api.updateCourse(courseId, { color });
-    await loadDashboard();
+    try {
+      setError(null);
+      await api.updateCourse(courseId, { color });
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update course color');
+    }
   };
 
   const handleDeleteConfirm = async () => {
-    if (!deleteTarget) return;
-    await api.deleteCourse(deleteTarget.id);
-    api.invalidateCourseCache(deleteTarget.id);
-    setDeleteTarget(null);
-    await loadDashboard();
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      setError(null);
+      await api.deleteCourse(deleteTarget.id);
+      api.invalidateCourseCache(deleteTarget.id);
+      setDeleteTarget(null);
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete course');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleExportCourse = async (course: CourseSummary) => {
     setExportingId(course.id);
     try {
-      const idx = await api.getCourseIndex(course.id);
+      setError(null);
+      const [idx, { exportCourseToPgn }] = await Promise.all([
+        api.getCourseIndex(course.id),
+        import('@shared/pgn'),
+      ]);
       const [chapters, editsRes] = await Promise.all([
         api.loadAllCourseChapters(idx),
         api.getNodeEdits(course.id),
@@ -88,6 +122,8 @@ export function DashboardPage() {
       a.download = `${course.name.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`;
       a.click();
       URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to export course');
     } finally {
       setExportingId(null);
     }
@@ -377,19 +413,23 @@ export function DashboardPage() {
       )}
 
       {importOpen && (
-        <ImportModal
-          onClose={() => setImportOpen(false)}
-          onSuccess={() => void loadDashboard()}
-        />
+        <Suspense fallback={null}>
+          <ImportModal
+            onClose={() => setImportOpen(false)}
+            onSuccess={() => void loadDashboard()}
+          />
+        </Suspense>
       )}
 
       {reimportTarget && (
-        <ImportModal
-          reimportCourseId={reimportTarget.id}
-          reimportCourseName={reimportTarget.name}
-          onClose={() => setReimportTarget(null)}
-          onSuccess={() => void loadDashboard()}
-        />
+        <Suspense fallback={null}>
+          <ImportModal
+            reimportCourseId={reimportTarget.id}
+            reimportCourseName={reimportTarget.name}
+            onClose={() => setReimportTarget(null)}
+            onSuccess={() => void loadDashboard()}
+          />
+        </Suspense>
       )}
 
       {deleteTarget && (
@@ -403,17 +443,19 @@ export function DashboardPage() {
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-700"
+                className="rounded-lg bg-slate-800 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-700 disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => void handleDeleteConfirm()}
-                className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500"
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
               >
-                Delete
+                {deleting ? 'Deleting...' : 'Delete'}
               </button>
             </div>
           </div>

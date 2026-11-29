@@ -166,3 +166,18 @@ export interface PuzzleStats {
   currentStreak: number;
   lapsesByCardKey: Record<string, number>;
 }
+
+export interface BootstrapResponse {
+  authenticated: boolean;
+  mode: 'bypass' | 'password' | 'access';
+  error?: string;
+  settings?: AppSettings;
+  dashboard?: DashboardStats;
+}
+
+export interface CourseBundleResponse {
+  index: CourseIndex;
+  chunk: ChapterData[] | null;
+  chunkIdx: number;
+  nodeEdits: Record<string, string>;
+}

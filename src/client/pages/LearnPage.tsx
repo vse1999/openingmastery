@@ -38,16 +38,18 @@ export function LearnPage() {
   const { settings } = useSettings();
   const { play } = useSound();
 
+  const paramCourseId = searchParams.get('courseId') ?? '';
+  const paramChapterIdx = searchParams.get('chapterIdx') ?? 'all';
+  const paramNodeId = searchParams.get('nodeId');
+
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>(
-    searchParams.get('courseId') ?? '',
-  );
-  const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>(
-    searchParams.get('chapterIdx') ?? 'all',
-  );
+  const [coursesLoaded, setCoursesLoaded] = useState(false);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId);
+  const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>(paramChapterIdx);
   const [selectedLineId, setSelectedLineId] = useState<string>('auto');
   const [practiceLearned, setPracticeLearned] = useState(false);
   const [courseBundleVersion, setCourseBundleVersion] = useState(0);
+  const [builtBundleVersion, setBuiltBundleVersion] = useState(0);
   const [boardFlipped, setBoardFlipped] = useState(false);
   const [courseIndex, setCourseIndex] = useState<CourseIndex | null>(null);
   const [chapters, setChapters] = useState<ChapterData[]>([]);
@@ -69,37 +71,74 @@ export function LearnPage() {
   const [moveStartTime, setMoveStartTime] = useState<number>(Date.now());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [commitError, setCommitError] = useState<string | null>(null);
   const committingRef = useRef(false);
+  const loadSeqRef = useRef(0);
+
+  // Sync URL params when navigating from Viewer or other links
+  useEffect(() => {
+    if (paramCourseId) {
+      setSelectedCourseId(paramCourseId);
+      setSelectedLineId('auto');
+      setPracticeLearned(false);
+    }
+    setSelectedChapterIdx(paramChapterIdx);
+  }, [paramCourseId, paramChapterIdx]);
 
   useEffect(() => {
-    api.getCourses().then((res) => {
-      setCourses(res.courses);
-      if (!selectedCourseId && res.courses.length > 0) {
-        setSelectedCourseId(res.courses[0]!.id);
-      }
-      if (res.courses.length === 0) setLoading(false);
-    });
-  }, [selectedCourseId]);
+    let cancelled = false;
+    api
+      .getCourses()
+      .then((res) => {
+        if (cancelled) return;
+        setCourses(res.courses);
+        setCoursesLoaded(true);
+        if (res.courses.length === 0) {
+          setLoading(false);
+        } else {
+          setSelectedCourseId((prev) => prev || res.courses[0]!.id);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Failed to load courses');
+        setCoursesLoaded(true);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadCourseData = useCallback(async () => {
     if (!selectedCourseId) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
+    setError(null);
+    setCommitError(null);
+    setQueue([]);
+    committingRef.current = false;
     try {
       const [idx, learnState, editsRes] = await Promise.all([
         api.getCourseIndex(selectedCourseId),
         api.getLearnState(selectedCourseId),
         api.getNodeEdits(selectedCourseId),
       ]);
-      setCourseIndex(idx);
+      if (loadSeqRef.current !== seq) return;
+      const rawChapters = await api.loadAllCourseChapters(idx);
+      if (loadSeqRef.current !== seq) return;
+
       const learned = new Set(learnState.learnedLineIds);
+      const loadedChapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
+      setCourseIndex(idx);
       setLearnedLineIds(learned);
       setCardsMap(new Map(learnState.cards.map((c) => [c.id, c])));
-
-      const rawChapters = await api.loadAllCourseChapters(idx);
-      const loadedChapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
       setChapters(loadedChapters);
       setCourseBundleVersion((v) => v + 1);
-    } finally {
+    } catch (err) {
+      if (loadSeqRef.current !== seq) return;
+      setError(err instanceof Error ? err.message : 'Failed to load course');
       setLoading(false);
     }
   }, [selectedCourseId]);
@@ -132,13 +171,16 @@ export function LearnPage() {
   // Build Learn queue whenever course bundle or filter selection changes
   useEffect(() => {
     if (!courseIndex || courseBundleVersion === 0) return;
-    const targetNodeId = searchParams.get('nodeId');
     const candidates: QueuedLearnLine[] = [];
 
     for (const ch of chapters) {
       if (selectedChapterIdx !== 'all' && Number(selectedChapterIdx) !== ch.idx) continue;
       const meta = courseIndex.chapters[ch.idx];
-      const effColor = resolveChapterColor(courseIndex.color, meta?.colorOverride);
+      const effColor = resolveChapterColor(
+        courseIndex.color,
+        meta?.colorOverride,
+        meta?.detectedColor,
+      );
       const lines = enumerateChapterLines(ch);
 
       if (selectedChapterIdx !== 'all' && selectedLineId !== 'auto') {
@@ -150,7 +192,7 @@ export function LearnPage() {
       }
 
       for (const line of lines) {
-        if (targetNodeId && line.nodes.some((n) => n.id === targetNodeId)) {
+        if (paramNodeId && line.nodes.some((n) => n.id === paramNodeId)) {
           candidates.unshift({ line, effectiveColor: effColor });
         } else if (practiceLearned || !learnedLineIds.has(line.lineId)) {
           candidates.push({ line, effectiveColor: effColor });
@@ -170,6 +212,8 @@ export function LearnPage() {
     setMistakesByNodeId({});
     setFeedback(null);
     setExpectedArrow(null);
+    setBuiltBundleVersion(courseBundleVersion);
+    setLoading(false);
     // Intentionally exclude learnedLineIds/chapters from rebuilding mid-session when finishing a line
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -178,7 +222,7 @@ export function LearnPage() {
     selectedLineId,
     practiceLearned,
     settings.newLinesPerDay,
-    searchParams,
+    paramNodeId,
   ]);
 
   const repertoireMap = useMemo(() => buildPositionRepertoireMap(chapters), [chapters]);
@@ -201,22 +245,34 @@ export function LearnPage() {
 
   // Known prefix: a move whose card already exists in cardsMap
   const isNextMoveKnownPrefix = useMemo(() => {
-    if (!selectedCourseId || !currentNode || !nextNode) return false;
+    if (!selectedCourseId || !currentNode || !nextNode || !currentLine) return false;
     if (!settings.autoPlayKnownPrefix) return false;
+    if (practiceLearned || learnedLineIds.has(currentLine.lineId)) return false;
     const cid = makeCardId(selectedCourseId, normalizeFenKey(currentNode.fen), nextNode.uci);
     return cardsMap.has(cid);
-  }, [selectedCourseId, currentNode, nextNode, cardsMap, settings.autoPlayKnownPrefix]);
+  }, [
+    selectedCourseId,
+    currentNode,
+    nextNode,
+    currentLine,
+    cardsMap,
+    settings.autoPlayKnownPrefix,
+    practiceLearned,
+    learnedLineIds,
+  ]);
 
   // Auto-play opponent moves or known prefix in Recall phase
   useEffect(() => {
     if (phase !== 'recall' || !currentItem || !currentLine || !currentNode) return;
 
     if (stepIdx >= currentLine.nodes.length) {
-      if (committingRef.current) return;
+      if (committingRef.current || commitError) return;
       committingRef.current = true;
+      const reqSeq = loadSeqRef.current;
       // Finished line in Recall!
       const commitLine = async () => {
         setSaving(true);
+        setCommitError(null);
         try {
           const now = new Date();
           const updatedCards: Array<CardRecord & { rating: number }> = [];
@@ -255,6 +311,7 @@ export function LearnPage() {
             lineId: currentLine.lineId,
             cards: updatedCards,
           });
+          if (loadSeqRef.current !== reqSeq) return;
 
           play('complete');
           setLearnedLineIds((prev) => new Set(prev).add(currentLine.lineId));
@@ -274,6 +331,9 @@ export function LearnPage() {
           } else {
             setPhase('done');
           }
+        } catch (err) {
+          if (loadSeqRef.current !== reqSeq) return;
+          setCommitError(err instanceof Error ? err.message : 'Failed to save line progress');
         } finally {
           committingRef.current = false;
           setSaving(false);
@@ -318,6 +378,7 @@ export function LearnPage() {
     cardsMap,
     queueIdx,
     queue.length,
+    commitError,
     play,
   ]);
 
@@ -344,6 +405,7 @@ export function LearnPage() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'f' || e.key === 'F') {
@@ -426,8 +488,34 @@ export function LearnPage() {
     return out;
   }, [phase, currentNode, expectedArrow]);
 
-  if (loading) {
+  if (loading || !coursesLoaded || (courses.length > 0 && courseBundleVersion !== builtBundleVersion && !error)) {
     return <div className="py-16 text-center text-sm text-slate-400">Loading Learn mode...</div>;
+  }
+
+  if (error) {
+    return (
+      <div className="py-16 text-center space-y-3">
+        <p className="text-sm text-red-400">{error}</p>
+        <div className="flex justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedCourseId) {
+                void loadCourseData();
+              } else {
+                window.location.reload();
+              }
+            }}
+            className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            Retry
+          </button>
+          <Link to="/" className="rounded-xl bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700">
+            Back to Library
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   if (courses.length === 0) {
@@ -444,6 +532,18 @@ export function LearnPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
+      {commitError && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <span>{commitError}</span>
+          <button
+            type="button"
+            onClick={() => setCommitError(null)}
+            className="rounded-lg bg-red-500/20 px-2.5 py-1 font-semibold text-red-200 hover:bg-red-500/30"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Learn New Lines</h1>
@@ -611,6 +711,7 @@ export function LearnPage() {
                     setPhase('recall');
                     setStepIdx(0);
                     setMistakesByNodeId({});
+                    setExpectedArrow(null);
                     setFeedback({ kind: 'info', text: 'Recall phase: play your side!' });
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700"

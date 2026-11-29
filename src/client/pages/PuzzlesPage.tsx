@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Eye, Flame, Lightbulb, Puzzle, Repeat } from 'lucide-react';
 import { resolveChapterColor } from '@shared/colorDetect';
@@ -13,27 +13,39 @@ import {
   type FindTheMovePuzzle,
 } from '@shared/puzzles';
 import { applyNodeEditsToChapters } from '@shared/training';
-import type { BoardArrow, ChapterData, CourseColor, CourseSummary, PuzzleStats } from '@shared/types';
+import type {
+  BoardArrow,
+  ChapterData,
+  CourseColor,
+  CourseIndex,
+  CourseSummary,
+  PuzzleStats,
+} from '@shared/types';
 import { api } from '../api/client';
 import { ChessBoard } from '../components/ChessBoard';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
+
+interface LoadedPuzzleCourseBundle {
+  course: CourseSummary;
+  idx: CourseIndex;
+  allCourseChapters: ChapterData[];
+}
 
 export function PuzzlesPage() {
   const [searchParams] = useSearchParams();
   const { settings } = useSettings();
   const { play } = useSound();
 
+  const paramCourseId = searchParams.get('courseId') ?? 'all';
+
   const [tab, setTab] = useState<'exercises' | 'find'>('exercises');
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>(
-    searchParams.get('courseId') ?? 'all',
-  );
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>('all');
-  const [chapterOptions, setChapterOptions] = useState<Array<{ idx: number; title: string }>>([]);
+  const [courseBundles, setCourseBundles] = useState<LoadedPuzzleCourseBundle[]>([]);
   const [stats, setStats] = useState<PuzzleStats | null>(null);
 
-  const [exercises, setExercises] = useState<ExercisePuzzle[]>([]);
   const [exerciseIdx, setExerciseIdx] = useState(0);
   const [exStepIdx, setExStepIdx] = useState(0);
 
@@ -53,25 +65,32 @@ export function PuzzlesPage() {
   } | null>(null);
   const [boardFlipped, setBoardFlipped] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const lapsesRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    setSelectedCourseId(paramCourseId);
+    setSelectedChapterIdx('all');
+  }, [paramCourseId]);
 
   const loadData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
+    setError(null);
+    setActionError(null);
     try {
       const [courseRes, puzzleStats] = await Promise.all([
         api.getCourses(),
         api.getPuzzleStats(selectedCourseId === 'all' ? undefined : selectedCourseId),
       ]);
-      setCourses(courseRes.courses);
-      setStats(puzzleStats);
+      if (loadSeqRef.current !== seq) return;
 
       const targetCourses =
         selectedCourseId === 'all'
           ? courseRes.courses
           : courseRes.courses.filter((c) => c.id === selectedCourseId);
-
-      const exList: ExercisePuzzle[] = [];
-      const ftmList: FindTheMovePuzzle[] = [];
-      let nextChapterOpts: Array<{ idx: number; title: string }> = [];
 
       const loaded = await Promise.all(
         targetCourses.map(async (course) => {
@@ -84,55 +103,75 @@ export function PuzzlesPage() {
           return { course, idx, allCourseChapters };
         }),
       );
+      if (loadSeqRef.current !== seq) return;
 
-      for (const { course, idx, allCourseChapters } of loaded) {
-        if (selectedCourseId !== 'all' && course.id === selectedCourseId) {
-          nextChapterOpts = idx.chapters.map((m) => ({ idx: m.idx, title: m.title }));
-        }
-        const chapters: ChapterData[] = [];
-        const colors: Record<number, CourseColor> = {};
-
-        for (const ch of allCourseChapters) {
-          if (selectedChapterIdx !== 'all' && Number(selectedChapterIdx) !== ch.idx) continue;
-          const meta = idx.chapters[ch.idx];
-          chapters.push(ch);
-          const effColor = resolveChapterColor(idx.color, meta?.colorOverride);
-          colors[ch.idx] = effColor;
-
-          const ex = extractExercisePuzzle(course.id, ch, effColor);
-          if (ex) exList.push(ex);
-        }
-
-        ftmList.push(
-          ...buildFindTheMovePool(course.id, chapters, colors, puzzleStats.lapsesByCardKey),
-        );
-      }
-
-      setChapterOptions(nextChapterOpts);
-      setExercises(exList);
-      setExerciseIdx(0);
-      setExStepIdx(0);
-      setFindPool(ftmList);
-
-      const firstFind = sampleWeightedPuzzle(ftmList);
-      setCurrentFind(firstFind);
-      setSeenFindIds(firstFind ? new Set([firstFind.id]) : new Set());
-      setSolved(false);
-      setFailedAttempt(false);
-      setHintSquare(null);
-      setSolutionArrow(null);
-      setFeedback(null);
+      lapsesRef.current = puzzleStats.lapsesByCardKey;
+      setCourses(courseRes.courses);
+      setStats(puzzleStats);
+      setCourseBundles(loaded);
+    } catch (err) {
+      if (loadSeqRef.current !== seq) return;
+      setError(err instanceof Error ? err.message : 'Failed to load puzzles');
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [selectedCourseId, selectedChapterIdx]);
+  }, [selectedCourseId]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
+  const chapterOptions = useMemo(() => {
+    if (selectedCourseId === 'all') return [];
+    const bundle = courseBundles.find((b) => b.course.id === selectedCourseId);
+    return bundle ? bundle.idx.chapters.map((m) => ({ idx: m.idx, title: m.title })) : [];
+  }, [courseBundles, selectedCourseId]);
+
+  const { exercises, initialFindPool } = useMemo(() => {
+    const exList: ExercisePuzzle[] = [];
+    const ftmList: FindTheMovePuzzle[] = [];
+    const lapses = lapsesRef.current;
+
+    for (const { course, idx, allCourseChapters } of courseBundles) {
+      const chapters: ChapterData[] = [];
+      const colors: Record<number, CourseColor> = {};
+
+      for (const ch of allCourseChapters) {
+        if (selectedChapterIdx !== 'all' && Number(selectedChapterIdx) !== ch.idx) continue;
+        const meta = idx.chapters[ch.idx];
+        chapters.push(ch);
+        const effColor = resolveChapterColor(idx.color, meta?.colorOverride, meta?.detectedColor);
+        colors[ch.idx] = effColor;
+
+        const ex = extractExercisePuzzle(course.id, ch, effColor);
+        if (ex) exList.push(ex);
+      }
+
+      ftmList.push(...buildFindTheMovePool(course.id, chapters, colors, lapses));
+    }
+
+    return { exercises: exList, initialFindPool: ftmList };
+  }, [courseBundles, selectedChapterIdx]);
+
+  useEffect(() => {
+    setExerciseIdx(0);
+    setExStepIdx(0);
+    setFindPool(initialFindPool);
+    const firstFind = sampleWeightedPuzzle(initialFindPool);
+    setCurrentFind(firstFind);
+    setSeenFindIds(firstFind ? new Set([firstFind.id]) : new Set());
+    setSolved(false);
+    setFailedAttempt(false);
+    setHintSquare(null);
+    setSolutionArrow(null);
+    setFeedback(null);
+  }, [initialFindPool]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'f' || e.key === 'F') {
@@ -145,61 +184,88 @@ export function PuzzlesPage() {
 
   const activeExercise = exercises[exerciseIdx] ?? null;
 
-  // Auto-play opponent reply in multi-move Course Exercises
-  useEffect(() => {
-    if (tab !== 'exercises' || !activeExercise || solved) return;
+  const isUserTurnInExercise = useMemo(() => {
+    if (!activeExercise || solved) return false;
     const step = activeExercise.solutionPath[exStepIdx];
-    if (!step) return;
-
+    if (!step) return false;
     const prevNode = exStepIdx === 0 ? null : activeExercise.solutionPath[exStepIdx - 1]!;
     const turn = prevNode
       ? prevNode.turn
       : activeExercise.startFen.split(' ')[1] === 'b'
         ? 'b'
         : 'w';
-    const isUserTurnNow =
+    return (
       (activeExercise.userColor === 'white' && turn === 'w') ||
-      (activeExercise.userColor === 'black' && turn === 'b');
+      (activeExercise.userColor === 'black' && turn === 'b')
+    );
+  }, [activeExercise, exStepIdx, solved]);
 
-    if (!isUserTurnNow) {
+  const recordResult = useCallback(
+    async (courseId: string, cardId: string | null, success: boolean) => {
+      try {
+        setActionError(null);
+        const res = await api.recordPuzzleResult({
+          courseId,
+          cardId,
+          rating: success ? Rating.Good : Rating.Again,
+          statsCourseId: selectedCourseId === 'all' ? undefined : selectedCourseId,
+        });
+        lapsesRef.current = res.stats.lapsesByCardKey;
+        setStats(res.stats);
+        if (!success && cardId) {
+          setFindPool((prev) =>
+            prev.map((item) => {
+              if (item.cardId !== cardId) return item;
+              const nextLapses = res.stats.lapsesByCardKey[cardId] ?? item.lapses + 1;
+              return {
+                ...item,
+                lapses: nextLapses,
+                weight: computeFindMoveWeight(item.nags, nextLapses),
+              };
+            }),
+          );
+        }
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to record puzzle result');
+      }
+    },
+    [selectedCourseId],
+  );
+
+  // Auto-play opponent reply in multi-move Course Exercises
+  useEffect(() => {
+    if (tab !== 'exercises' || !activeExercise || solved) return;
+    const step = activeExercise.solutionPath[exStepIdx];
+    if (!step) return;
+
+    if (!isUserTurnInExercise) {
       const t = setTimeout(() => {
         play('move');
         if (exStepIdx + 1 >= activeExercise.solutionPath.length) {
+          setExStepIdx((s) => s + 1);
           setSolved(true);
           play('complete');
+          void recordResult(activeExercise.courseId, null, !failedAttempt);
         } else {
           setExStepIdx((s) => s + 1);
         }
       }, settings.autoPlayDelayMs);
       return () => clearTimeout(t);
     }
-  }, [tab, activeExercise, exStepIdx, solved, settings.autoPlayDelayMs, play]);
-
-  const recordResult = async (courseId: string, cardId: string | null, success: boolean) => {
-    const res = await api.recordPuzzleResult({
-      courseId,
-      cardId,
-      rating: success ? Rating.Good : Rating.Again,
-      statsCourseId: selectedCourseId === 'all' ? undefined : selectedCourseId,
-    });
-    setStats(res.stats);
-    if (!success && cardId) {
-      setFindPool((prev) =>
-        prev.map((item) => {
-          if (item.cardId !== cardId) return item;
-          const nextLapses = res.stats.lapsesByCardKey[cardId] ?? item.lapses + 1;
-          return {
-            ...item,
-            lapses: nextLapses,
-            weight: computeFindMoveWeight(item.nags, nextLapses),
-          };
-        }),
-      );
-    }
-  };
+  }, [
+    tab,
+    activeExercise,
+    exStepIdx,
+    solved,
+    isUserTurnInExercise,
+    settings.autoPlayDelayMs,
+    play,
+    failedAttempt,
+    recordResult,
+  ]);
 
   const handleExerciseMove = (uci: string) => {
-    if (!activeExercise || solved) return;
+    if (!activeExercise || solved || !isUserTurnInExercise) return;
     const expected = activeExercise.solutionPath[exStepIdx];
     if (!expected) return;
 
@@ -273,6 +339,7 @@ export function PuzzlesPage() {
   };
 
   const handleShowSolution = () => {
+    if (solved) return;
     setFailedAttempt(true);
     if (tab === 'exercises' && activeExercise) {
       const expected = activeExercise.solutionPath[exStepIdx];
@@ -361,8 +428,40 @@ export function PuzzlesPage() {
     return <div className="py-16 text-center text-sm text-slate-400">Loading puzzles...</div>;
   }
 
+  if (error) {
+    return (
+      <div className="py-16 text-center space-y-3">
+        <p className="text-sm text-red-400">{error}</p>
+        <div className="flex justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            Retry
+          </button>
+          <Link to="/" className="rounded-xl bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700">
+            Back to Library
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-5xl space-y-4">
+      {actionError && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="rounded-lg bg-red-500/20 px-2.5 py-1 font-semibold text-red-200 hover:bg-red-500/30"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Puzzles</h1>
@@ -426,6 +525,8 @@ export function PuzzlesPage() {
           onClick={() => {
             setTab('exercises');
             setSolved(false);
+            setFailedAttempt(false);
+            setExStepIdx(0);
             setHintSquare(null);
             setSolutionArrow(null);
             setFeedback(null);
@@ -441,6 +542,8 @@ export function PuzzlesPage() {
           onClick={() => {
             setTab('find');
             setSolved(false);
+            setFailedAttempt(false);
+            setExStepIdx(0);
             setHintSquare(null);
             setSolutionArrow(null);
             setFeedback(null);
@@ -477,7 +580,7 @@ export function PuzzlesPage() {
                   tab === 'exercises' ? activeExercise!.userColor : currentFind!.userColor;
                 return boardFlipped ? (base === 'white' ? 'black' : 'white') : base;
               })()}
-              interactive={!solved}
+              interactive={!solved && (tab !== 'exercises' || isUserTurnInExercise)}
               lastMove={boardLastMove}
               arrows={boardArrows}
               hintSquare={hintSquare}
@@ -498,8 +601,9 @@ export function PuzzlesPage() {
               </button>
               <button
                 type="button"
+                disabled={solved}
                 onClick={handleShowSolution}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
               >
                 <Eye className="h-4 w-4" />
                 <span>Show Solution</span>

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   findNearestCourseNodeId,
   isScratchNodeId,
+  normalizeCastlingUci,
   playAnalysisMove,
 } from '../src/shared/analysis';
 import { makeCardId, normalizeFenKey } from '../src/shared/hash';
@@ -275,5 +276,51 @@ describe('Training & FSRS logic', () => {
 
     // Illegal move returns null
     expect(playAnalysisMove(branch2!.root, branch2!.nextNodeId, 'e1e8')).toBeNull();
+  });
+
+  it('normalizes king-destination castling UCIs (e1g1 -> e1h1) in checkUserMove and playAnalysisMove', () => {
+    const pgn = `
+[Event "Castling"]
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O Nf6 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c1' });
+    const root = res.chapters[0]!.root;
+    const bc5Node =
+      root.children[0]!.children[0]!.children[0]!.children[0]!.children[0]!.children[0]!;
+    const ooNode = bc5Node.children[0]!;
+    expect(ooNode.san).toBe('O-O');
+    expect(ooNode.uci).toBe('e1h1');
+
+    expect(normalizeCastlingUci(bc5Node.fen, 'e1g1')).toBe('e1h1');
+    expect(normalizeCastlingUci(bc5Node.fen, 'e1h1')).toBe('e1h1');
+    expect(normalizeCastlingUci(bc5Node.fen, 'e1e2')).toBe('e1e2');
+
+    const repMap = buildPositionRepertoireMap(res.chapters);
+    expect(checkUserMove(repMap, bc5Node.fen, ooNode.uci, 'e1g1')).toBe('correct');
+
+    const played = playAnalysisMove(root, bc5Node.id, 'e1g1');
+    expect(played).not.toBeNull();
+    expect(played!.created).toBe(false);
+    expect(played!.nextNodeId).toBe(ooNode.id);
+    expect(played!.san).toBe('O-O');
+  });
+
+  it('never returns negative elapsedDays from scheduleCardReview when now < card.lastReview', () => {
+    const later = new Date('2026-01-10T00:00:00Z');
+    const earlier = new Date('2026-01-05T00:00:00Z');
+    const first = scheduleCardReview(
+      null,
+      { id: 'c1:x', courseId: 'c1', fen: 'x', uci: 'e2e4', san: 'e4' },
+      Rating.Good,
+      later,
+    );
+    const second = scheduleCardReview(
+      first.updatedCard,
+      { id: 'c1:x', courseId: 'c1', fen: 'x', uci: 'e2e4', san: 'e4' },
+      Rating.Good,
+      earlier,
+    );
+    expect(second.updatedCard.elapsedDays).toBeGreaterThanOrEqual(0);
+    expect(second.updatedCard.scheduledDays).toBeGreaterThanOrEqual(0);
   });
 });

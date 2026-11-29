@@ -1,6 +1,7 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { Env } from '../env';
+import type { BootstrapResponse } from '@shared/types';
 import {
   createSessionToken,
   extractAccessToken,
@@ -11,6 +12,12 @@ import {
   verifyPassword,
   verifySessionToken,
 } from '../middleware/auth';
+import { parseSettingsRows } from './settings';
+import {
+  buildDashboardFromResults,
+  buildDashboardQueries,
+  parseTzOffset,
+} from './dashboard';
 
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
@@ -29,48 +36,85 @@ function getClientKey(headers: Headers): string {
   );
 }
 
-authRoutes.get('/status', async (c) => {
+export interface AuthStatusResult {
+  authenticated: boolean;
+  mode: 'bypass' | 'password' | 'access';
+  error?: string;
+}
+
+export async function checkAuthStatus(c: Context<{ Bindings: Env }>): Promise<AuthStatusResult> {
   if (c.env.DEV_AUTH_BYPASS === 'true') {
-    return c.json({ authenticated: true, mode: 'bypass' as const });
+    return { authenticated: true, mode: 'bypass' };
   }
 
   const appPassword = c.env.APP_PASSWORD?.trim();
   if (appPassword) {
     const token = extractCookie(c.req.raw.headers, SESSION_COOKIE_NAME);
     const authenticated = token ? await verifySessionToken(token, appPassword) : false;
-    return c.json({ authenticated, mode: 'password' as const });
+    return { authenticated, mode: 'password' };
   }
 
   const teamDomain = c.env.ACCESS_TEAM_DOMAIN?.trim();
   const aud = c.env.ACCESS_AUD?.trim();
   if (!teamDomain || !aud) {
-    return c.json({
+    return {
       authenticated: false,
-      mode: 'access' as const,
+      mode: 'access',
       error: 'Server auth misconfigured: ACCESS_TEAM_DOMAIN and ACCESS_AUD are required',
-    });
+    };
   }
 
   const token = extractAccessToken(c.req.raw.headers);
   if (!token) {
-    return c.json({
+    return {
       authenticated: false,
-      mode: 'access' as const,
+      mode: 'access',
       error: 'Missing Cloudflare Access token',
-    });
+    };
   }
 
   try {
     await verifyAccessJwt(token, teamDomain, aud);
-    return c.json({ authenticated: true, mode: 'access' as const });
+    return { authenticated: true, mode: 'access' };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid Cloudflare Access token';
-    return c.json({
+    return {
       authenticated: false,
-      mode: 'access' as const,
+      mode: 'access',
       error: message,
-    });
+    };
   }
+}
+
+authRoutes.get('/status', async (c) => {
+  return c.json(await checkAuthStatus(c));
+});
+
+authRoutes.get('/bootstrap', async (c) => {
+  const auth = await checkAuthStatus(c);
+  if (!auth.authenticated) {
+    return c.json(auth satisfies BootstrapResponse);
+  }
+
+  const tzOffsetMinutes = parseTzOffset(c.req.query('tzOffset'));
+  const now = Date.now();
+  const stmts = [
+    c.env.DB.prepare('SELECT key, value FROM settings'),
+    ...buildDashboardQueries(c.env.DB, tzOffsetMinutes, now),
+  ];
+
+  const results = await c.env.DB.batch(stmts);
+  const settingsRows = (results[0]?.results ?? []) as Array<{ key: string; value: string }>;
+  const settings = parseSettingsRows(settingsRows);
+  const dashboard = buildDashboardFromResults(results.slice(1), tzOffsetMinutes, now);
+
+  const response: BootstrapResponse = {
+    authenticated: true,
+    mode: auth.mode,
+    settings,
+    dashboard,
+  };
+  return c.json(response);
 });
 
 authRoutes.post('/login', async (c) => {

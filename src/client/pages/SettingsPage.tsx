@@ -4,17 +4,40 @@ import type { AppSettings, BoardTheme, PieceTheme, ReviewStartMode } from '@shar
 import { ChessBoard } from '../components/ChessBoard';
 import { useSettings } from '../hooks/useSettings';
 
+function clampInt(raw: string, min: number, max: number, fallback: number): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || raw.trim() === '') return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
 export function SettingsPage() {
   const { settings, loaded, updateSettings, patchSettings } = useSettings();
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const [dailyReviewLimitInput, setDailyReviewLimitInput] = useState(
+    String(settings.dailyReviewLimit),
+  );
+  const [newLinesPerDayInput, setNewLinesPerDayInput] = useState(String(settings.newLinesPerDay));
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const syncedOnLoadRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (loaded && !syncedOnLoadRef.current) {
       syncedOnLoadRef.current = true;
-      setDraft(settings);
+      if (!dirtyRef.current) {
+        setDraft(settings);
+        setDailyReviewLimitInput(String(settings.dailyReviewLimit));
+        setNewLinesPerDayInput(String(settings.newLinesPerDay));
+      }
     }
   }, [loaded, settings]);
 
@@ -24,12 +47,32 @@ export function SettingsPage() {
     );
   }, [settings.darkMode]);
 
-  const handleSave = async () => {
-    setSaving(true);
+  const handlePatch = async (patch: Partial<AppSettings>) => {
+    setError(null);
     try {
-      await updateSettings(draft);
+      await patchSettings(patch);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update setting');
+    }
+  };
+
+  const handleSave = async () => {
+    const dailyReviewLimit = clampInt(dailyReviewLimitInput, 1, 500, draft.dailyReviewLimit);
+    const newLinesPerDay = clampInt(newLinesPerDayInput, 1, 100, draft.newLinesPerDay);
+    const nextDraft: AppSettings = { ...draft, dailyReviewLimit, newLinesPerDay };
+    setDraft(nextDraft);
+    setDailyReviewLimitInput(String(dailyReviewLimit));
+    setNewLinesPerDayInput(String(newLinesPerDay));
+    setSaving(true);
+    setError(null);
+    try {
+      await updateSettings(nextDraft);
+      dirtyRef.current = false;
       setSavedToast(true);
-      setTimeout(() => setSavedToast(false), 2000);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => setSavedToast(false), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save settings');
     } finally {
       setSaving(false);
     }
@@ -56,6 +99,12 @@ export function SettingsPage() {
         </button>
       </div>
 
+      {error && (
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+          {error}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
@@ -68,10 +117,16 @@ export function SettingsPage() {
               type="number"
               min={1}
               max={500}
-              value={draft.dailyReviewLimit}
-              onChange={(e) =>
-                setDraft({ ...draft, dailyReviewLimit: Math.max(1, Number(e.target.value) || 1) })
-              }
+              value={dailyReviewLimitInput}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setDailyReviewLimitInput(e.target.value);
+              }}
+              onBlur={() => {
+                const clamped = clampInt(dailyReviewLimitInput, 1, 500, draft.dailyReviewLimit);
+                setDailyReviewLimitInput(String(clamped));
+                setDraft((prev) => ({ ...prev, dailyReviewLimit: clamped }));
+              }}
               className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
             />
           </label>
@@ -82,10 +137,16 @@ export function SettingsPage() {
               type="number"
               min={1}
               max={100}
-              value={draft.newLinesPerDay}
-              onChange={(e) =>
-                setDraft({ ...draft, newLinesPerDay: Math.max(1, Number(e.target.value) || 1) })
-              }
+              value={newLinesPerDayInput}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setNewLinesPerDayInput(e.target.value);
+              }}
+              onBlur={() => {
+                const clamped = clampInt(newLinesPerDayInput, 1, 100, draft.newLinesPerDay);
+                setNewLinesPerDayInput(String(clamped));
+                setDraft((prev) => ({ ...prev, newLinesPerDay: clamped }));
+              }}
               className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
             />
           </label>
@@ -100,7 +161,10 @@ export function SettingsPage() {
               max={1500}
               step={50}
               value={draft.autoPlayDelayMs}
-              onChange={(e) => setDraft({ ...draft, autoPlayDelayMs: Number(e.target.value) })}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setDraft({ ...draft, autoPlayDelayMs: Number(e.target.value) });
+              }}
               className="w-full accent-emerald-500"
             />
           </label>
@@ -109,9 +173,10 @@ export function SettingsPage() {
             <span className="text-sm font-medium">Review start position</span>
             <select
               value={draft.reviewStartMode}
-              onChange={(e) =>
-                setDraft({ ...draft, reviewStartMode: e.target.value as ReviewStartMode })
-              }
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setDraft({ ...draft, reviewStartMode: e.target.value as ReviewStartMode });
+              }}
               className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
             >
               <option value="start">From start of line</option>
@@ -124,7 +189,10 @@ export function SettingsPage() {
             <input
               type="checkbox"
               checked={draft.autoPlayKnownPrefix}
-              onChange={(e) => setDraft({ ...draft, autoPlayKnownPrefix: e.target.checked })}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setDraft({ ...draft, autoPlayKnownPrefix: e.target.checked });
+              }}
               className="h-4 w-4 accent-emerald-500"
             />
           </label>
@@ -134,7 +202,10 @@ export function SettingsPage() {
             <input
               type="checkbox"
               checked={draft.fastEasyEnabled}
-              onChange={(e) => setDraft({ ...draft, fastEasyEnabled: e.target.checked })}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setDraft({ ...draft, fastEasyEnabled: e.target.checked });
+              }}
               className="h-4 w-4 accent-emerald-500"
             />
           </label>
@@ -152,8 +223,9 @@ export function SettingsPage() {
                 value={draft.boardTheme}
                 onChange={(e) => {
                   const boardTheme = e.target.value as BoardTheme;
+                  dirtyRef.current = true;
                   setDraft((prev) => ({ ...prev, boardTheme }));
-                  void patchSettings({ boardTheme });
+                  void handlePatch({ boardTheme });
                 }}
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
               >
@@ -170,8 +242,9 @@ export function SettingsPage() {
                 value={draft.pieceTheme}
                 onChange={(e) => {
                   const pieceTheme = e.target.value as PieceTheme;
+                  dirtyRef.current = true;
                   setDraft((prev) => ({ ...prev, pieceTheme }));
-                  void patchSettings({ pieceTheme });
+                  void handlePatch({ pieceTheme });
                 }}
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
               >
@@ -187,7 +260,10 @@ export function SettingsPage() {
             <input
               type="checkbox"
               checked={draft.soundEnabled}
-              onChange={(e) => setDraft({ ...draft, soundEnabled: e.target.checked })}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setDraft({ ...draft, soundEnabled: e.target.checked });
+              }}
               className="h-4 w-4 accent-emerald-500"
             />
           </label>
@@ -199,8 +275,9 @@ export function SettingsPage() {
               checked={draft.showCoordinates}
               onChange={(e) => {
                 const showCoordinates = e.target.checked;
+                dirtyRef.current = true;
                 setDraft((prev) => ({ ...prev, showCoordinates }));
-                void patchSettings({ showCoordinates });
+                void handlePatch({ showCoordinates });
               }}
               className="h-4 w-4 accent-emerald-500"
             />
@@ -213,8 +290,9 @@ export function SettingsPage() {
               checked={draft.darkMode}
               onChange={(e) => {
                 const darkMode = e.target.checked;
+                dirtyRef.current = true;
                 setDraft((prev) => ({ ...prev, darkMode }));
-                void patchSettings({ darkMode });
+                void handlePatch({ darkMode });
               }}
               className="h-4 w-4 accent-emerald-500"
             />

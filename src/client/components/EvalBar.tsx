@@ -25,10 +25,18 @@ export function EvalBar({ topLine, orientation = 'white', enabled }: EvalBarProp
   }
 
   const flexDir = orientation === 'white' ? 'flex-col-reverse' : 'flex-col';
+  const labelPosClass =
+    orientation === 'white'
+      ? whitePct >= 50
+        ? 'bottom-0 text-slate-900'
+        : 'top-0 text-slate-100'
+      : whitePct >= 50
+        ? 'top-0 text-slate-900'
+        : 'bottom-0 text-slate-100';
 
   return (
     <div
-      className={`relative flex ${flexDir} h-full w-6 shrink-0 overflow-hidden rounded-md border border-slate-700 bg-slate-900 select-none`}
+      className={`eval-bar-bg relative flex ${flexDir} h-full w-6 shrink-0 overflow-hidden rounded-md border border-slate-700 bg-slate-900 select-none`}
       title={`Evaluation: ${label}`}
     >
       <div
@@ -36,9 +44,7 @@ export function EvalBar({ topLine, orientation = 'white', enabled }: EvalBarProp
         style={{ height: `${whitePct}%` }}
       />
       <span
-        className={`absolute inset-x-0 text-center text-[9px] font-bold leading-none py-1 ${
-          whitePct >= 50 ? 'bottom-0 text-slate-900' : 'top-0 text-slate-100'
-        }`}
+        className={`absolute inset-x-0 text-center text-[9px] font-bold leading-none py-1 ${labelPosClass}`}
       >
         {label}
       </span>

@@ -11,6 +11,7 @@ import 'chessground/assets/chessground.base.css';
 import 'chessground/assets/chessground.brown.css';
 import 'chessground/assets/chessground.cburnett.css';
 import '../styles/board-themes.css';
+import { normalizeCastlingUci } from '@shared/analysis';
 import type { BoardArrow, BoardHighlight } from '@shared/types';
 import { useSettings } from '../hooks/useSettings';
 import { PromotionModal } from './PromotionModal';
@@ -58,6 +59,12 @@ export const ChessBoard = memo(function ChessBoard({
     color: 'white' | 'black';
   } | null>(null);
   const [flashActive, setFlashActive] = useState(false);
+  const prevShowCoordsRef = useRef(settings.showCoordinates);
+  const prevInteractiveRef = useRef(interactive);
+
+  useEffect(() => {
+    setPendingPromo(null);
+  }, [fen, interactive]);
 
   useEffect(() => {
     if (wrongFlashKey > 0) {
@@ -190,7 +197,8 @@ export const ChessBoard = memo(function ChessBoard({
             if (isPromotionMove(orig, dest)) {
               setPendingPromo({ orig, dest, color: turnColor });
             } else {
-              onMoveRef.current(`${orig}${dest}`);
+              const normalized = normalizeCastlingUci(fen, `${orig}${dest}`);
+              onMoveRef.current(normalized);
             }
           },
         },
@@ -198,6 +206,15 @@ export const ChessBoard = memo(function ChessBoard({
     };
 
     cg.set(config);
+
+    if (
+      prevShowCoordsRef.current !== settings.showCoordinates ||
+      (!prevInteractiveRef.current && interactive)
+    ) {
+      cg.redrawAll();
+    }
+    prevShowCoordsRef.current = settings.showCoordinates;
+    prevInteractiveRef.current = interactive;
   }, [
     fen,
     orientation,
@@ -223,11 +240,12 @@ export const ChessBoard = memo(function ChessBoard({
   const themeClass = `theme-${settings.boardTheme}`;
   const pieceClass = `piece-${settings.pieceTheme}`;
   const coordsClass = settings.showCoordinates ? '' : 'no-coords';
-  const flashClass = flashActive ? 'wrong-flash' : '';
 
   return (
     <div
-      className="relative w-full aspect-square max-w-[min(82vh,640px)] mx-auto select-none touch-none"
+      className={`relative w-full aspect-square max-w-[min(82vh,640px)] mx-auto select-none ${
+        interactive ? 'touch-none' : 'touch-pan-y'
+      } ${themeClass} ${pieceClass} ${coordsClass}`}
       onClick={() => {
         if (!interactive && onTapBoard) {
           onTapBoard();
@@ -236,8 +254,9 @@ export const ChessBoard = memo(function ChessBoard({
     >
       <div
         ref={containerRef}
-        className={`cg-wrap w-full h-full rounded-lg overflow-hidden shadow-xl ${themeClass} ${pieceClass} ${coordsClass} ${flashClass}`}
+        className="cg-wrap w-full h-full rounded-lg overflow-hidden shadow-xl"
       />
+      {flashActive && <div key={wrongFlashKey} className="board-wrong-flash" />}
       {pendingPromo && (
         <PromotionModal
           color={pendingPromo.color}
@@ -248,7 +267,21 @@ export const ChessBoard = memo(function ChessBoard({
           }}
           onCancel={() => {
             setPendingPromo(null);
-            apiRef.current?.set({ fen });
+            const parsedLastMove = lastMoveKey
+              ? (lastMoveKey.split(':') as [Key, Key])
+              : undefined;
+            apiRef.current?.set({
+              fen,
+              turnColor,
+              check: isCheck,
+              lastMove: parsedLastMove,
+              movable: {
+                free: false,
+                color: interactive ? turnColor : undefined,
+                dests: interactive ? dests : EMPTY_DESTS,
+                showDests: true,
+              },
+            });
           }}
         />
       )}

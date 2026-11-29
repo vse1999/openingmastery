@@ -4,6 +4,7 @@ import type { Env } from '../env';
 import { getDb } from '../db/client';
 import { explorerCache } from '../db/schema';
 import { explorerQuerySchema } from '@shared/validation';
+import { normalizeFenKey } from '@shared/hash';
 import type { ExplorerMoveStat, ExplorerResponse } from '@shared/types';
 
 export const explorerRoutes = new Hono<{ Bindings: Env }>();
@@ -33,7 +34,7 @@ explorerRoutes.get('/', async (c) => {
   }
 
   const { db: dbType, fen } = parsed.data;
-  const cacheKey = `${dbType}:${fen}`;
+  const cacheKey = `${dbType}:${normalizeFenKey(fen)}`;
   const now = Date.now();
   const drizzleDb = getDb(c.env.DB);
 
@@ -44,9 +45,13 @@ explorerRoutes.get('/', async (c) => {
     .get();
 
   if (cached && cached.expiresAt > now) {
-    return c.json(JSON.parse(cached.data) as ExplorerResponse, 200, {
-      'Cache-Control': 'public, max-age=3600',
-    });
+    try {
+      return c.json(JSON.parse(cached.data) as ExplorerResponse, 200, {
+        'Cache-Control': 'public, max-age=3600',
+      });
+    } catch {
+      // Ignore corrupted cache entry and re-fetch
+    }
   }
 
   const baseUrl =
@@ -64,7 +69,7 @@ explorerRoutes.get('/', async (c) => {
   }
 
   try {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
     if (!res.ok) {
       return c.json(
         { error: `Lichess Explorer returned ${res.status}`, db: dbType, fen, white: 0, draws: 0, black: 0, moves: [] },
@@ -100,7 +105,13 @@ explorerRoutes.get('/', async (c) => {
       .bind(cacheKey, JSON.stringify(payload), now + ttlMs)
       .run();
 
-    await c.env.DB.prepare(`DELETE FROM explorer_cache WHERE expires_at < ?`).bind(now).run();
+    try {
+      c.executionCtx.waitUntil(
+        c.env.DB.prepare(`DELETE FROM explorer_cache WHERE expires_at < ?`).bind(now).run(),
+      );
+    } catch {
+      /* ignore in test env */
+    }
 
     return c.json(payload, 200, {
       'Cache-Control': 'public, max-age=3600',

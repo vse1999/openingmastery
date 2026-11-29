@@ -71,15 +71,25 @@ export function detectCourseColor(chapters: Pick<ChapterMeta, 'detectedColor'>[]
     else if (ch.detectedColor === 'black') blackCount++;
     else if (ch.detectedColor === 'both') return 'both';
   }
-  if (whiteCount > 0 && blackCount > 0) {
-    return 'both';
+  const totalColored = whiteCount + blackCount;
+  if (whiteCount > 0 && blackCount > 0 && totalColored > 0) {
+    const dominantRatio = Math.max(whiteCount, blackCount) / totalColored;
+    if (dominantRatio < 0.75) {
+      return 'both';
+    }
   }
   return blackCount > whiteCount ? 'black' : 'white';
 }
 
 export function resolveChapterColor(
   courseColor: CourseColor,
-  chapterColorOverride: CourseColor | null | undefined,
+  chapterColorOverride?: CourseColor | null,
+  chapterDetectedColor?: CourseColor,
 ): CourseColor {
-  return chapterColorOverride ?? courseColor;
+  return (
+    chapterColorOverride ??
+    (courseColor === 'both' && chapterDetectedColor && chapterDetectedColor !== 'both'
+      ? chapterDetectedColor
+      : courseColor)
+  );
 }

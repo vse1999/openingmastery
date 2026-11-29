@@ -28,7 +28,7 @@ interface MissedMoveInfo {
 }
 
 export function ReviewPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { settings } = useSettings();
   const { play } = useSound();
 
@@ -62,17 +62,33 @@ export function ReviewPage() {
   const [missedMoves, setMissedMoves] = useState<MissedMoveInfo[]>([]);
   const [finished, setFinished] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [commitError, setCommitError] = useState<string | null>(null);
   const [boardFlipped, setBoardFlipped] = useState(false);
   const committingRef = useRef(false);
   const sessionReviewedCardIdsRef = useRef<Set<string>>(new Set());
+  const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    setSelectedCourseId(paramCourseId || 'all');
+  }, [paramCourseId]);
 
   const loadReviewQueue = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
+    setError(null);
+    setCommitError(null);
     setFinished(false);
     setQueueIdx(0);
     setSessionReviewed(0);
     setSessionCorrectFirstTry(0);
     setMissedMoves([]);
+    setMistakesByNodeId({});
+    setElapsedByNodeId({});
+    setUsedHintForNode(new Set());
+    setHintSquare(null);
+    setExpectedArrow(null);
+    setFeedback(null);
     committingRef.current = false;
     sessionReviewedCardIdsRef.current = new Set();
 
@@ -81,6 +97,7 @@ export function ReviewPage() {
         api.getCourses(),
         api.getReviewCards(selectedCourseId === 'all' ? undefined : selectedCourseId),
       ]);
+      if (loadSeqRef.current !== seq) return;
       setCourses(courseRes.courses);
 
       const nowMs = Date.now();
@@ -113,11 +130,16 @@ export function ReviewPage() {
           return { course, idx, chapters };
         }),
       );
+      if (loadSeqRef.current !== seq) return;
 
       for (const { course, idx, chapters } of loaded) {
         const chapterColors: Record<number, CourseColor> = {};
         for (const meta of idx.chapters) {
-          chapterColors[meta.idx] = resolveChapterColor(idx.color, meta.colorOverride);
+          chapterColors[meta.idx] = resolveChapterColor(
+            idx.color,
+            meta.colorOverride,
+            meta.detectedColor,
+          );
         }
         repMap.set(course.id, buildPositionRepertoireMap(chapters));
 
@@ -165,8 +187,13 @@ export function ReviewPage() {
       setQueue(capped);
       setStepIdx(capped[0]?.startIndex ?? 0);
       setMoveStartTime(Date.now());
+    } catch (err) {
+      if (loadSeqRef.current !== seq) return;
+      setError(err instanceof Error ? err.message : 'Failed to load review queue');
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [
     selectedCourseId,
@@ -184,6 +211,7 @@ export function ReviewPage() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'f' || e.key === 'F') {
@@ -213,14 +241,17 @@ export function ReviewPage() {
     if (finished || !currentItem || !currentLine || !currentNode) return;
 
     if (stepIdx >= currentLine.nodes.length) {
-      if (committingRef.current) return;
+      if (committingRef.current || commitError) return;
       committingRef.current = true;
+      const reqSeq = loadSeqRef.current;
 
       const commitReview = async () => {
+        setCommitError(null);
         try {
           const now = new Date();
           const nowMs = now.getTime();
           const updates: Array<CardRecord & { rating: number }> = [];
+          const reviewedCardIds: string[] = [];
           const seen = new Set<string>();
           let reviewedCount = 0;
           let firstTryCount = 0;
@@ -252,7 +283,7 @@ export function ReviewPage() {
               continue;
             }
 
-            sessionReviewedCardIdsRef.current.add(cid);
+            reviewedCardIds.push(cid);
             const grade = rateCardAttempt({
               mistakes,
               usedHint,
@@ -273,13 +304,22 @@ export function ReviewPage() {
 
           if (!isDrillMode && updates.length > 0) {
             await api.completeReview({ courseId: currentItem.courseId, cards: updates });
+            if (loadSeqRef.current !== reqSeq) return;
+            for (const cid of reviewedCardIds) {
+              sessionReviewedCardIdsRef.current.add(cid);
+            }
             setCardsMap((prev) => {
               const next = new Map(prev);
               for (const u of updates) next.set(u.id, u);
               return next;
             });
+          } else {
+            for (const cid of reviewedCardIds) {
+              sessionReviewedCardIdsRef.current.add(cid);
+            }
           }
 
+          if (loadSeqRef.current !== reqSeq) return;
           play('complete');
           setSessionReviewed((r) => r + reviewedCount);
           setSessionCorrectFirstTry((c) => c + firstTryCount);
@@ -296,6 +336,9 @@ export function ReviewPage() {
           } else {
             setFinished(true);
           }
+        } catch (err) {
+          if (loadSeqRef.current !== reqSeq) return;
+          setCommitError(err instanceof Error ? err.message : 'Failed to save review progress');
         } finally {
           committingRef.current = false;
         }
@@ -336,6 +379,7 @@ export function ReviewPage() {
     isDrillMode,
     queueIdx,
     queue,
+    commitError,
     play,
   ]);
 
@@ -417,8 +461,41 @@ export function ReviewPage() {
     return <div className="py-16 text-center text-sm text-slate-400">Building review queue...</div>;
   }
 
+  if (error) {
+    return (
+      <div className="py-16 text-center space-y-3">
+        <p className="text-sm text-red-400">{error}</p>
+        <div className="flex justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => void loadReviewQueue()}
+            className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            Retry
+          </button>
+          <Link to="/" className="rounded-xl bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700">
+            Back to Library
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-5xl space-y-4">
+      {commitError && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <span>{commitError}</span>
+          <button
+            type="button"
+            onClick={() => setCommitError(null)}
+            className="rounded-lg bg-red-500/20 px-2.5 py-1 font-semibold text-red-200 hover:bg-red-500/30"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold tracking-tight">
@@ -434,7 +511,13 @@ export function ReviewPage() {
         <select
           aria-label="Filter course for review"
           value={selectedCourseId}
-          onChange={(e) => setSelectedCourseId(e.target.value)}
+          onChange={(e) => {
+            const nextId = e.target.value;
+            setSelectedCourseId(nextId);
+            if (isDrillMode) {
+              setSearchParams(nextId === 'all' ? {} : { courseId: nextId });
+            }
+          }}
           className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
         >
           <option value="all">All courses</option>

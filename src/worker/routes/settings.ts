@@ -3,31 +3,38 @@ import type { Env } from '../env';
 import { getDb } from '../db/client';
 import { settings } from '../db/schema';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/types';
-import { settingsSchema } from '@shared/validation';
+import { partialSettingsSchema, settingsSchema } from '@shared/validation';
 
 export const settingsRoutes = new Hono<{ Bindings: Env }>();
 
-settingsRoutes.get('/', async (c) => {
-  const db = getDb(c.env.DB);
-  const rows = await db.select().from(settings);
-  const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+export function parseSettingsRows(rows: Array<{ key: string; value: string }>): AppSettings {
+  const result: AppSettings = { ...DEFAULT_SETTINGS };
 
   for (const row of rows) {
+    if (!(row.key in settingsSchema.shape)) continue;
+    const key = row.key as keyof AppSettings;
     try {
-      merged[row.key] = JSON.parse(row.value);
+      const parsedVal = JSON.parse(row.value) as unknown;
+      const validated = settingsSchema.shape[key].safeParse(parsedVal);
+      if (validated.success) {
+        (result as unknown as Record<string, unknown>)[key] = validated.data;
+      }
     } catch {
       // Ignore malformed entry
     }
   }
 
-  const validated = settingsSchema.safeParse(merged);
-  return c.json({
-    settings: validated.success ? validated.data : DEFAULT_SETTINGS,
-  });
+  return result;
+}
+
+settingsRoutes.get('/', async (c) => {
+  const db = getDb(c.env.DB);
+  const rows = await db.select().from(settings);
+  return c.json({ settings: parseSettingsRows(rows) });
 });
 
 settingsRoutes.put('/', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = settingsSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid settings payload', details: parsed.error.flatten() }, 400);
@@ -46,4 +53,35 @@ settingsRoutes.put('/', async (c) => {
 
   await c.env.DB.batch(stmts);
   return c.json({ settings: data });
+});
+
+settingsRoutes.patch('/', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = partialSettingsSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid settings payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const entries = (
+    Object.entries(parsed.data) as [keyof AppSettings, AppSettings[keyof AppSettings] | undefined][]
+  ).filter((entry): entry is [keyof AppSettings, AppSettings[keyof AppSettings]] => entry[1] !== undefined);
+
+  const db = getDb(c.env.DB);
+  const existingRows = await db.select().from(settings);
+  const merged = parseSettingsRows(existingRows);
+
+  if (entries.length > 0) {
+    const now = Date.now();
+    const stmts = entries.map(([key, value]) => {
+      (merged as unknown as Record<string, unknown>)[key] = value;
+      return c.env.DB.prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      ).bind(key, JSON.stringify(value), now);
+    });
+    await c.env.DB.batch(stmts);
+  }
+
+  return c.json({ settings: merged });
 });

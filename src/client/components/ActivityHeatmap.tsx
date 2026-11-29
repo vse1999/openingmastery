@@ -25,13 +25,17 @@ export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
         </span>
       </div>
       <div className="grid grid-cols-15 sm:grid-cols-30 gap-1">
-        {days.map((day) => (
-          <div
-            key={day.date}
-            title={`${day.date}: ${day.count} review(s)${day.accuracy !== null ? ` (${day.accuracy}% acc)` : ''}`}
-            className={`aspect-square rounded-sm border ${getColor(day.count)} transition hover:scale-110`}
-          />
-        ))}
+        {days.map((day) => {
+          const label = `${day.date}: ${day.count} review(s)${day.accuracy !== null ? ` (${day.accuracy}% acc)` : ''}`;
+          return (
+            <div
+              key={day.date}
+              title={label}
+              aria-label={label}
+              className={`aspect-square rounded-sm border ${getColor(day.count)} transition hover:scale-110`}
+            />
+          );
+        })}
       </div>
     </div>
   );

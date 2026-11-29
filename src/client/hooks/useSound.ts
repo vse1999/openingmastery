@@ -21,7 +21,8 @@ export function useSound() {
         }
         const ctx = sharedAudioCtx;
         if (ctx.state === 'suspended') {
-          void ctx.resume();
+          void ctx.resume().catch(() => {});
+          return;
         }
 
         const now = ctx.currentTime;

@@ -1,3 +1,4 @@
+import { normalizeCastlingUci } from './analysis';
 import { makeCardId, makeLineId, normalizeFenKey } from './hash';
 import type { CardRecord, ChapterData, CourseColor, CourseNode } from './types';
 
@@ -158,10 +159,12 @@ export function checkUserMove(
   expectedUci: string,
   playedUci: string,
 ): MoveCheckResult {
-  if (playedUci === expectedUci) return 'correct';
+  const normPlayed = normalizeCastlingUci(positionFen, playedUci);
+  const normExpected = normalizeCastlingUci(positionFen, expectedUci);
+  if (normPlayed === normExpected) return 'correct';
   const fenKey = normalizeFenKey(positionFen);
   const allowed = repertoireMap.get(fenKey);
-  if (allowed && allowed.has(playedUci)) {
+  if (allowed && allowed.has(normPlayed)) {
     return 'alternative';
   }
   return 'wrong';
@@ -296,6 +299,28 @@ export function selectDueLines(
   const coveredDueIds = new Set<string>();
   const remainingDueIds = new Set<string>(dueCardIds);
 
+  const computeBranchScore = (
+    cand: CandidateLine,
+  ): number => {
+    let branchScore = 0;
+    let parent: CourseNode = cand.line.rootNode;
+    for (const node of cand.line.nodes) {
+      if (parent.children.length > 1 && !isUserTurn(parent.turn, cand.effectiveColor)) {
+        const chosen = pickBestOpponentBranch(
+          courseId,
+          parent,
+          cand.effectiveColor,
+          remainingDueIds,
+        );
+        if (chosen && chosen.id === node.id) {
+          branchScore++;
+        }
+      }
+      parent = node;
+    }
+    return branchScore;
+  };
+
   while (selected.length < dailyLimit && candidates.length > 0) {
     let bestIdx = -1;
     let bestUncovered: string[] = [];
@@ -315,36 +340,35 @@ export function selectDueLines(
         }
       }
 
-      let branchScore = 0;
-      let parent: CourseNode = cand.line.rootNode;
-      for (const node of cand.line.nodes) {
-        if (parent.children.length > 1 && !isUserTurn(parent.turn, cand.effectiveColor)) {
-          const chosen = pickBestOpponentBranch(
-            courseId,
-            parent,
-            cand.effectiveColor,
-            remainingDueIds,
-          );
-          if (chosen && chosen.id === node.id) {
-            branchScore++;
-          }
-        }
-        parent = node;
-      }
-
-      const isBetter =
-        bestIdx === -1 ||
-        uncoveredMinDue < bestMinDue ||
-        (uncoveredMinDue === bestMinDue && uncovered.length > bestUncovered.length) ||
-        (uncoveredMinDue === bestMinDue &&
-          uncovered.length === bestUncovered.length &&
-          branchScore > bestBranchScore);
-
-      if (isBetter) {
+      if (bestIdx === -1) {
         bestIdx = idx;
         bestUncovered = uncovered;
         bestMinDue = uncoveredMinDue;
-        bestBranchScore = branchScore;
+        bestBranchScore = -1;
+        continue;
+      }
+
+      if (uncoveredMinDue < bestMinDue) {
+        bestIdx = idx;
+        bestUncovered = uncovered;
+        bestMinDue = uncoveredMinDue;
+        bestBranchScore = -1;
+      } else if (uncoveredMinDue === bestMinDue && uncovered.length > bestUncovered.length) {
+        bestIdx = idx;
+        bestUncovered = uncovered;
+        bestMinDue = uncoveredMinDue;
+        bestBranchScore = -1;
+      } else if (uncoveredMinDue === bestMinDue && uncovered.length === bestUncovered.length) {
+        if (bestBranchScore === -1) {
+          bestBranchScore = computeBranchScore(candidates[bestIdx]!);
+        }
+        const branchScore = computeBranchScore(cand);
+        if (branchScore > bestBranchScore) {
+          bestIdx = idx;
+          bestUncovered = uncovered;
+          bestMinDue = uncoveredMinDue;
+          bestBranchScore = branchScore;
+        }
       }
     }
 

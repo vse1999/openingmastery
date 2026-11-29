@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateFenString } from './pgn';
 
 export const courseColorSchema = z.enum(['white', 'black', 'both']);
 
@@ -16,13 +17,13 @@ export const chapterMetaSchema = z.object({
 });
 
 export const courseIndexSchema = z.object({
-  id: z.string().min(1).max(128),
+  id: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
   name: z.string().min(1).max(200),
   color: courseColorSchema,
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
   chunkSize: z.number().int().min(1).max(200).optional(),
-  chapters: z.array(chapterMetaSchema),
+  chapters: z.array(chapterMetaSchema).min(1),
 });
 
 export const createCourseSchema = z.object({
@@ -33,6 +34,7 @@ export const createCourseSchema = z.object({
 export const reimportCourseSchema = z.object({
   courseIndex: courseIndexSchema,
   validLineIds: z.array(z.string().min(1)).optional(),
+  chunkCount: z.number().int().min(1).optional(),
 });
 
 export const updateCourseSchema = z.object({
@@ -100,7 +102,9 @@ export const settingsSchema = z.object({
   darkMode: z.boolean(),
 });
 
+export const partialSettingsSchema = settingsSchema.partial();
+
 export const explorerQuerySchema = z.object({
   db: z.enum(['masters', 'lichess']),
-  fen: z.string().min(10).max(120),
+  fen: z.string().min(10).max(120).refine(validateFenString, 'Invalid FEN'),
 });

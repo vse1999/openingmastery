@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+
 interface PromotionModalProps {
   color: 'white' | 'black';
   onSelect: (role: 'q' | 'r' | 'b' | 'n') => void;
@@ -12,10 +14,26 @@ const PROMO_PIECES: Array<{ role: 'q' | 'r' | 'b' | 'n'; label: string; wGlyph: 
 ];
 
 export function PromotionModal({ color, onSelect, onCancel }: PromotionModalProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Promote pawn"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
-      onClick={onCancel}
+      onClick={(e) => {
+        e.stopPropagation();
+        onCancel();
+      }}
     >
       <div
         className="rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl"

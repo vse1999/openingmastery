@@ -9,6 +9,7 @@ interface ExplorerPanelProps {
   onSelectUci?: (uci: string) => void;
 }
 
+const MAX_EXPLORER_CACHE = 200;
 const explorerResponseCache = new Map<string, ExplorerResponse>();
 
 export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: ExplorerPanelProps) {
@@ -27,28 +28,42 @@ export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: Explore
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
+    setData(null);
     setLoading(true);
     setError(null);
 
     const timer = setTimeout(() => {
       api
-        .getExplorer(db, fen)
+        .getExplorer(db, fen, controller.signal)
         .then((res) => {
+          if (!explorerResponseCache.has(cacheKey) && explorerResponseCache.size >= MAX_EXPLORER_CACHE) {
+            const oldestKey = explorerResponseCache.keys().next().value;
+            if (oldestKey !== undefined) {
+              explorerResponseCache.delete(oldestKey);
+            }
+          }
           explorerResponseCache.set(cacheKey, res);
-          if (!cancelled) setData(res);
+          if (!controller.signal.aborted) {
+            setData(res);
+          }
         })
         .catch((err) => {
-          if (!cancelled) setError(err instanceof Error ? err.message : 'Explorer unavailable');
+          if (controller.signal.aborted) return;
+          if ((err as { name?: string } | null)?.name === 'AbortError') return;
+          setData(null);
+          setError(err instanceof Error ? err.message : 'Explorer unavailable');
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (!controller.signal.aborted) {
+            setLoading(false);
+          }
         });
     }, 150);
 
     return () => {
-      cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [db, fen]);
 

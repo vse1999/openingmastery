@@ -2,10 +2,16 @@ import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../env';
 import { getDb } from '../db/client';
-import { cards, lineProgress } from '../db/schema';
+import { cards } from '../db/schema';
+import type { CardRecord } from '@shared/types';
 import { completeLineSchema, completeReviewSchema } from '@shared/validation';
 
 export const trainingRoutes = new Hono<{ Bindings: Env }>();
+
+async function courseExists(d1: D1Database, courseId: string): Promise<boolean> {
+  const row = await d1.prepare('SELECT id FROM courses WHERE id = ?').bind(courseId).first();
+  return Boolean(row);
+}
 
 trainingRoutes.get('/learn', async (c) => {
   const courseId = c.req.query('courseId');
@@ -13,16 +19,18 @@ trainingRoutes.get('/learn', async (c) => {
     return c.json({ error: 'courseId is required' }, 400);
   }
 
-  const db = getDb(c.env.DB);
-  const learnedRows = await db
-    .select()
-    .from(lineProgress)
-    .where(eq(lineProgress.courseId, courseId));
+  const [learnedRes, cardsRes] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT line_id AS lineId FROM line_progress WHERE course_id = ?`).bind(courseId),
+    c.env.DB.prepare(
+      `SELECT id, course_id AS courseId, fen, uci, san, due, stability, difficulty,
+              elapsed_days AS elapsedDays, scheduled_days AS scheduledDays, reps, lapses, state, last_review AS lastReview
+       FROM cards
+       WHERE course_id = ?`,
+    ).bind(courseId),
+  ]);
 
-  const cardRows = await db
-    .select()
-    .from(cards)
-    .where(eq(cards.courseId, courseId));
+  const learnedRows = (learnedRes?.results ?? []) as Array<{ lineId: string }>;
+  const cardRows = (cardsRes?.results ?? []) as CardRecord[];
 
   return c.json({
     learnedLineIds: learnedRows.map((r) => r.lineId),
@@ -42,13 +50,16 @@ trainingRoutes.get('/review', async (c) => {
 });
 
 trainingRoutes.post('/complete-line', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = completeLineSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid complete-line payload', details: parsed.error.flatten() }, 400);
   }
 
   const { courseId, chapterIdx, lineId, cards: cardList } = parsed.data;
+  if (!(await courseExists(c.env.DB, courseId))) {
+    return c.json({ error: 'Course not found' }, 404);
+  }
   const now = Date.now();
   const stmts: D1PreparedStatement[] = [];
 
@@ -109,13 +120,16 @@ trainingRoutes.post('/complete-line', async (c) => {
 });
 
 trainingRoutes.post('/complete-review', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = completeReviewSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid complete-review payload', details: parsed.error.flatten() }, 400);
   }
 
   const { courseId, cards: cardList } = parsed.data;
+  if (!(await courseExists(c.env.DB, courseId))) {
+    return c.json({ error: 'Course not found' }, 404);
+  }
   const now = Date.now();
   const stmts: D1PreparedStatement[] = [];
 

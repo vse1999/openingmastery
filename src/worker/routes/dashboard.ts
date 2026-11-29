@@ -1,9 +1,6 @@
 import { Hono } from 'hono';
-import { desc, gte, lte, sql } from 'drizzle-orm';
 import type { Env } from '../env';
-import { getDb } from '../db/client';
-import { cards, courses, lineProgress, reviewLog } from '../db/schema';
-import type { HeatmapDay } from '@shared/types';
+import type { CourseColor, DashboardStats, HeatmapDay } from '@shared/types';
 
 export const dashboardRoutes = new Hono<{ Bindings: Env }>();
 
@@ -11,59 +8,93 @@ export function formatDateWithOffset(ms: number, tzOffsetMinutes: number): strin
   return new Date(ms - tzOffsetMinutes * 60_000).toISOString().slice(0, 10);
 }
 
-function parseTzOffset(raw: string | undefined): number {
+export function parseTzOffset(raw: string | undefined): number {
   if (!raw) return 0;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < -840 || n > 840) return 0;
   return n;
 }
 
-dashboardRoutes.get('/', async (c) => {
-  const db = getDb(c.env.DB);
-  const now = Date.now();
-  const tzOffsetMinutes = parseTzOffset(c.req.query('tzOffset'));
+interface CourseRow {
+  id: string;
+  name: string;
+  color: string;
+  chapterCount: number;
+  lineCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface CountRow {
+  courseId: string;
+  count: number;
+}
+
+interface AccuracyRow {
+  courseId: string;
+  total: number;
+  correct: number | null;
+}
+
+interface DailyAggRow {
+  day: string;
+  total: number;
+  correct: number | null;
+}
+
+export function buildDashboardQueries(
+  d1: D1Database,
+  tzOffsetMinutes: number,
+  now: number = Date.now(),
+): D1PreparedStatement[] {
   const offsetMs = tzOffsetMinutes * 60_000;
-  const todayStr = formatDateWithOffset(now, tzOffsetMinutes);
   const thirtyOneDaysAgo = now - 31 * 24 * 60 * 60 * 1000;
 
-  const dayExpr = sql<string>`strftime('%Y-%m-%d', (${reviewLog.timestamp} - ${offsetMs}) / 1000, 'unixepoch')`;
+  return [
+    d1.prepare(
+      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, created_at AS createdAt, updated_at AS updatedAt
+       FROM courses
+       ORDER BY updated_at DESC`,
+    ),
+    d1.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress GROUP BY course_id`),
+    d1.prepare(`SELECT course_id AS courseId, count(*) AS count FROM cards WHERE due <= ? GROUP BY course_id`).bind(now),
+    d1.prepare(
+      `SELECT course_id AS courseId, count(*) AS total, sum(case when rating >= 3 then 1 else 0 end) AS correct
+       FROM review_log
+       GROUP BY course_id`,
+    ),
+    d1
+      .prepare(
+        `SELECT strftime('%Y-%m-%d', (timestamp - ?) / 1000, 'unixepoch') AS day,
+                count(*) AS total,
+                sum(case when rating >= 3 then 1 else 0 end) AS correct
+         FROM review_log
+         WHERE timestamp >= ?
+         GROUP BY day`,
+      )
+      .bind(offsetMs, thirtyOneDaysAgo),
+  ];
+}
 
-  const [courseRows, learnedCounts, dueCounts, accRows, dailyAggRows] = await Promise.all([
-    db.select().from(courses).orderBy(desc(courses.updatedAt)),
-    db
-      .select({ courseId: lineProgress.courseId, count: sql<number>`count(*)` })
-      .from(lineProgress)
-      .groupBy(lineProgress.courseId),
-    db
-      .select({ courseId: cards.courseId, count: sql<number>`count(*)` })
-      .from(cards)
-      .where(lte(cards.due, now))
-      .groupBy(cards.courseId),
-    db
-      .select({
-        courseId: reviewLog.courseId,
-        total: sql<number>`count(*)`,
-        correct: sql<number>`sum(case when ${reviewLog.rating} >= 3 then 1 else 0 end)`,
-      })
-      .from(reviewLog)
-      .groupBy(reviewLog.courseId),
-    db
-      .select({
-        day: dayExpr,
-        total: sql<number>`count(*)`,
-        correct: sql<number>`sum(case when ${reviewLog.rating} >= 3 then 1 else 0 end)`,
-      })
-      .from(reviewLog)
-      .where(gte(reviewLog.timestamp, thirtyOneDaysAgo))
-      .groupBy(dayExpr),
-  ]);
+export function buildDashboardFromResults(
+  results: D1Result<unknown>[],
+  tzOffsetMinutes: number,
+  now: number = Date.now(),
+): DashboardStats {
+  const courseRows = (results[0]?.results ?? []) as CourseRow[];
+  const learnedCounts = (results[1]?.results ?? []) as CountRow[];
+  const dueCounts = (results[2]?.results ?? []) as CountRow[];
+  const accRows = (results[3]?.results ?? []) as AccuracyRow[];
+  const dailyAggRows = (results[4]?.results ?? []) as DailyAggRow[];
+
+  const todayStr = formatDateWithOffset(now, tzOffsetMinutes);
 
   const learnedMap = new Map(learnedCounts.map((r) => [r.courseId, Number(r.count)]));
   const dueMap = new Map(dueCounts.map((r) => [r.courseId, Number(r.count)]));
   const accMap = new Map(
     accRows.map((r) => [
       r.courseId,
-      Number(r.total) > 0 ? Math.round((Number(r.correct) / Number(r.total)) * 100) : null,
+      Number(r.total) > 0 ? Math.round((Number(r.correct ?? 0) / Number(r.total)) * 100) : null,
     ]),
   );
 
@@ -115,7 +146,7 @@ dashboardRoutes.get('/', async (c) => {
     totalDue += count;
   }
 
-  return c.json({
+  return {
     dueToday: totalDue,
     reviewsToday,
     currentStreak,
@@ -124,7 +155,7 @@ dashboardRoutes.get('/', async (c) => {
     courses: courseRows.map((row) => ({
       id: row.id,
       name: row.name,
-      color: row.color,
+      color: row.color as CourseColor,
       chapterCount: row.chapterCount,
       lineCount: row.lineCount,
       learnedLines: learnedMap.get(row.id) ?? 0,
@@ -133,5 +164,21 @@ dashboardRoutes.get('/', async (c) => {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })),
-  });
+  };
+}
+
+export async function buildDashboardStats(
+  d1: D1Database,
+  tzOffsetMinutes: number,
+): Promise<DashboardStats> {
+  const now = Date.now();
+  const stmts = buildDashboardQueries(d1, tzOffsetMinutes, now);
+  const results = await d1.batch(stmts);
+  return buildDashboardFromResults(results, tzOffsetMinutes, now);
+}
+
+dashboardRoutes.get('/', async (c) => {
+  const tzOffsetMinutes = parseTzOffset(c.req.query('tzOffset'));
+  const stats = await buildDashboardStats(c.env.DB, tzOffsetMinutes);
+  return c.json(stats);
 });

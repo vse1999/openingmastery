@@ -1,3 +1,4 @@
+import { INITIAL_FEN } from 'chessops/fen';
 import { makeCardId, normalizeFenKey } from './hash';
 import { buildPositionRepertoireMap } from './training';
 import type { ChapterData, CourseColor, CourseNode } from './types';
@@ -41,14 +42,21 @@ export function extractExercisePuzzle(
 
   const solutionPath: CourseNode[] = [];
   let curr: CourseNode | undefined = chapter.root.children[0];
-  while (curr) {
+  while (curr && !curr.isNullMove) {
     solutionPath.push(curr);
     curr = curr.children[0];
   }
+  if (solutionPath.length === 0) return null;
 
-  const startTurn = chapter.root.turn === 'w' ? 'white' : 'black';
-  const userColor: 'white' | 'black' =
-    effectiveColor === 'both' ? startTurn : effectiveColor;
+  const startTurn: 'white' | 'black' = chapter.root.turn === 'w' ? 'white' : 'black';
+  const isCustomFen =
+    chapter.startFen.split(' ').slice(0, 4).join(' ') !==
+    INITIAL_FEN.split(' ').slice(0, 4).join(' ');
+  const userColor: 'white' | 'black' = isCustomFen
+    ? startTurn
+    : effectiveColor === 'both'
+      ? startTurn
+      : effectiveColor;
 
   return {
     id: `${courseId}:ex:${chapter.idx}`,

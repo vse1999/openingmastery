@@ -141,4 +141,21 @@ describe('PGN decoding & parsing', () => {
     expect(res.chapters.length).toBe(repeatCount);
     expect(elapsedMs).toBeLessThan(15000);
   });
+
+  it('exports custom-FEN chapter starting at Black move 15 with 15... prefix and truncates long headers', () => {
+    const longChapterName = 'A'.repeat(350);
+    const longCourseName = 'B'.repeat(250);
+    const pgn = `
+[ChapterName "${longChapterName}"]
+[SetUp "1"]
+[FEN "r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQ1RK1 b - - 0 15"]
+15... d6 16. Nc3 a6 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c1', courseName: longCourseName });
+    expect(res.courseIndex.name.length).toBe(180);
+    expect(res.chapters[0]!.title.length).toBe(280);
+
+    const exported = exportChapterToPgn(res.chapters[0]!);
+    expect(exported).toContain('15... d6 16. Nc3 a6');
+  });
 });

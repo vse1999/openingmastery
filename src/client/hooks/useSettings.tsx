@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/types';
 import { api } from '../api/client';
+import { useAuth } from '../components/AuthGate';
 
 const SETTINGS_CACHE_KEY = 'om_settings_v1';
 
@@ -58,16 +59,29 @@ function applyThemeClass(darkMode: boolean) {
 }
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<AppSettings>(() => readCachedSettings());
-  const [loaded, setLoaded] = useState(false);
+  const { initialSettings } = useAuth();
+  const [settings, setSettings] = useState<AppSettings>(
+    () => initialSettings ?? readCachedSettings(),
+  );
+  const [loaded, setLoaded] = useState(() => initialSettings !== null);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const loadedRef = useRef(false);
+  const loadedRef = useRef(initialSettings !== null);
   const pendingPatchRef = useRef<Partial<AppSettings>>({});
 
   useEffect(() => {
     applyThemeClass(settingsRef.current.darkMode);
+    if (initialSettings) {
+      loadedRef.current = true;
+      settingsRef.current = initialSettings;
+      setSettings(initialSettings);
+      applyThemeClass(initialSettings.darkMode);
+      writeCachedSettings(initialSettings);
+      setLoaded(true);
+      return;
+    }
+
     api
       .getSettings()
       .then((res) => {
@@ -85,14 +99,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         writeCachedSettings(merged);
 
         if (hasPending) {
-          void api.saveSettings(merged).catch(() => {});
+          void api.patchSettings(pending).catch(() => {});
         }
       })
       .catch(() => {
         loadedRef.current = true;
       })
       .finally(() => setLoaded(true));
-  }, []);
+  }, [initialSettings]);
 
   const updateSettings = useCallback(async (next: AppSettings) => {
     settingsRef.current = next;
@@ -116,7 +130,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       pendingPatchRef.current = { ...pendingPatchRef.current, ...partial };
       return;
     }
-    await api.saveSettings(next);
+    await api.patchSettings(partial);
   }, []);
 
   const toggleDarkMode = useCallback(async () => {

@@ -1,12 +1,10 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthGate } from './components/AuthGate';
 import { Layout } from './components/Layout';
 import { SettingsProvider } from './hooks/useSettings';
+import { DashboardPage } from './pages/DashboardPage';
 
-const DashboardPage = lazy(() =>
-  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
-);
 const ViewerPage = lazy(() =>
   import('./pages/ViewerPage').then((m) => ({ default: m.ViewerPage })),
 );
@@ -39,6 +37,7 @@ export function App() {
                 <Route path="/review" element={<ReviewPage />} />
                 <Route path="/puzzles" element={<PuzzlesPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Suspense>
           </Layout>

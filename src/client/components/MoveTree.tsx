@@ -8,7 +8,26 @@ interface MoveTreeProps {
   root: CourseNode;
   activeNodeId: string;
   nodeEdits: Record<string, string>;
+  startFen?: string;
   onSelectNode: (nodeId: string) => void;
+}
+
+function findAncestorVariationIds(root: CourseNode, targetId: string): string[] {
+  const result: string[] = [];
+  const dfs = (node: CourseNode, activeVarIds: string[]): boolean => {
+    if (node.id === targetId) {
+      result.push(...activeVarIds);
+      return true;
+    }
+    for (let i = 0; i < node.children.length; i++) {
+      const child = node.children[i]!;
+      const nextVars = i > 0 ? [...activeVarIds, child.id] : activeVarIds;
+      if (dfs(child, nextVars)) return true;
+    }
+    return false;
+  };
+  dfs(root, []);
+  return result;
 }
 
 function getEffectiveComment(node: CourseNode, nodeEdits: Record<string, string>): string {
@@ -21,6 +40,7 @@ interface MoveButtonProps {
   nodeId: string;
   san: string;
   ply: number;
+  startTurnOffset: number;
   nags: number[];
   showNumber: boolean;
   isActive: boolean;
@@ -31,13 +51,14 @@ const MoveButton = memo(function MoveButton({
   nodeId,
   san,
   ply,
+  startTurnOffset,
   nags,
   showNumber,
   isActive,
   onSelectNode,
 }: MoveButtonProps) {
-  const moveNum = Math.ceil(ply / 2);
-  const isWhite = ply % 2 === 1;
+  const moveNum = Math.floor((startTurnOffset + ply - 1) / 2) + 1;
+  const isWhite = (startTurnOffset + ply - 1) % 2 === 0;
   const numPrefix = isWhite ? `${moveNum}. ` : showNumber ? `${moveNum}... ` : '';
   const nagStr = formatNags(nags);
   const isScratch = isScratchNodeId(nodeId);
@@ -74,10 +95,43 @@ export const MoveTree = memo(function MoveTree({
   root,
   activeNodeId,
   nodeEdits,
+  startFen,
   onSelectNode,
 }: MoveTreeProps) {
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const startTurnOffset = useMemo(() => {
+    const fen = startFen ?? root.fen;
+    const parts = fen.split(' ');
+    const turn = parts[1] === 'b' ? 1 : 0;
+    const fullmove = Number(parts[5]);
+    const moveBase = Number.isFinite(fullmove) && fullmove >= 1 ? Math.floor(fullmove) - 1 : 0;
+    return moveBase * 2 + turn;
+  }, [startFen, root.fen]);
+
+  useEffect(() => {
+    setCollapsedIds(new Set());
+  }, [root.id]);
+
+  useEffect(() => {
+    const ancestors = findAncestorVariationIds(root, activeNodeId);
+    if (ancestors.length > 0) {
+      setCollapsedIds((prev) => {
+        let hasCollapsed = false;
+        for (const id of ancestors) {
+          if (prev.has(id)) {
+            hasCollapsed = true;
+            break;
+          }
+        }
+        if (!hasCollapsed) return prev;
+        const next = new Set(prev);
+        for (const id of ancestors) next.delete(id);
+        return next;
+      });
+    }
+  }, [root, activeNodeId]);
 
   const allVariationIds = useMemo(() => {
     const ids: string[] = [];
@@ -136,6 +190,7 @@ export const MoveTree = memo(function MoveTree({
       nodeId={node.id}
       san={node.san}
       ply={node.ply}
+      startTurnOffset={startTurnOffset}
       nags={node.nags}
       showNumber={showNumber}
       isActive={node.id === activeNodeId}
@@ -183,7 +238,7 @@ export const MoveTree = memo(function MoveTree({
         elements.push(
           <div
             key={`${main.id}-vars`}
-            style={{ contentVisibility: 'auto' }}
+            style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 28px' }}
             className={`my-1 ml-3 border-l-2 pl-2.5 space-y-1 ${
               hasScratchVar ? 'border-sky-500/50' : 'border-slate-700/70'
             }`}
@@ -191,6 +246,7 @@ export const MoveTree = memo(function MoveTree({
             {variations.map((v) => {
               const collapsed = collapsedIds.has(v.id);
               const vComment = getEffectiveComment(v, nodeEdits);
+              const vIsEdited = nodeEdits[v.id] !== undefined;
               return (
                 <div key={v.id} className="text-xs leading-relaxed">
                   <button
@@ -205,11 +261,24 @@ export const MoveTree = memo(function MoveTree({
                       <ChevronDown className="h-3 w-3" />
                     )}
                   </button>
+                  {v.preComments.length > 0 && (
+                    <span className="mx-1 text-xs italic text-slate-400">
+                      {v.preComments.join(' ')}
+                    </span>
+                  )}
                   {renderMoveLabel(v, true)}{' '}
                   {!collapsed && vComment && (
-                    <span className="mx-1 text-xs text-slate-400">{vComment}</span>
+                    <span
+                      className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
+                        vIsEdited
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {vComment}
+                    </span>
                   )}
-                  {!collapsed && renderLine(v, false, depth + 1)}
+                  {!collapsed && renderLine(v, Boolean(vComment), depth + 1)}
                 </div>
               );
             })}

@@ -1,10 +1,16 @@
 import { Hono } from 'hono';
-import { and, desc, eq, lte, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Env } from '../env';
 import { getDb } from '../db/client';
-import { cards, chapters, courses, lineProgress, nodeEdits, reviewLog } from '../db/schema';
+import { chapters, courses, lineProgress, nodeEdits } from '../db/schema';
 import { MAX_PGN_BYTES } from '@shared/pgn';
-import { CHAPTER_CHUNK_SIZE, type ChapterData, type CourseIndex } from '@shared/types';
+import {
+  CHAPTER_CHUNK_SIZE,
+  type ChapterData,
+  type CourseBundleResponse,
+  type CourseColor,
+  type CourseIndex,
+} from '@shared/types';
 import {
   createCourseSchema,
   nodeEditSchema,
@@ -22,6 +28,24 @@ async function courseExists(d1: D1Database, courseId: string): Promise<boolean> 
   return Boolean(row);
 }
 
+function isWhitespaceByte(b: number): boolean {
+  return b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
+}
+
+function hasJsonBookends(buf: ArrayBuffer, openByte: number, closeByte: number): boolean {
+  const bytes = new Uint8Array(buf);
+  let start = 0;
+  while (start < bytes.length && isWhitespaceByte(bytes[start]!)) {
+    start++;
+  }
+  let end = bytes.length - 1;
+  while (end >= start && isWhitespaceByte(bytes[end]!)) {
+    end--;
+  }
+  if (start > end) return false;
+  return bytes[start] === openByte && bytes[end] === closeByte;
+}
+
 async function deleteR2Prefix(bucket: R2Bucket, prefix: string): Promise<void> {
   if (typeof bucket.list !== 'function' || typeof bucket.delete !== 'function') return;
   let cursor: string | undefined;
@@ -29,6 +53,33 @@ async function deleteR2Prefix(bucket: R2Bucket, prefix: string): Promise<void> {
     const listed = await bucket.list({ prefix, cursor });
     if (listed.objects.length > 0) {
       await bucket.delete(listed.objects.map((o) => o.key));
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+}
+
+async function deleteStaleChunks(
+  bucket: R2Bucket,
+  courseId: string,
+  chunkCount: number,
+): Promise<void> {
+  if (typeof bucket.list !== 'function' || typeof bucket.delete !== 'function') return;
+  const prefix = `courses/${courseId}/chunks/`;
+  let cursor: string | undefined;
+  do {
+    const listed = await bucket.list({ prefix, cursor });
+    const staleKeys: string[] = [];
+    for (const obj of listed.objects) {
+      const match = /\/chunks\/(\d+)\.json$/.exec(obj.key);
+      if (match) {
+        const idx = Number(match[1]);
+        if (idx >= chunkCount) {
+          staleKeys.push(obj.key);
+        }
+      }
+    }
+    if (staleKeys.length > 0) {
+      await bucket.delete(staleKeys);
     }
     cursor = listed.truncated ? listed.cursor : undefined;
   } while (cursor);
@@ -68,47 +119,60 @@ function buildChapterInsertStatements(
   return stmts;
 }
 
+interface CourseListRow {
+  id: string;
+  name: string;
+  color: string;
+  chapterCount: number;
+  lineCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface CourseCountRow {
+  courseId: string;
+  count: number;
+}
+
+interface CourseAccuracyRow {
+  courseId: string;
+  total: number;
+  correct: number | null;
+}
+
 coursesRoutes.get('/', async (c) => {
-  const db = getDb(c.env.DB);
   const now = Date.now();
 
-  const courseRows = await db.select().from(courses).orderBy(desc(courses.updatedAt));
+  const [coursesRes, learnedRes, dueRes, accRes] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, created_at AS createdAt, updated_at AS updatedAt
+       FROM courses
+       ORDER BY updated_at DESC`,
+    ),
+    c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress GROUP BY course_id`),
+    c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM cards WHERE due <= ? GROUP BY course_id`).bind(now),
+    c.env.DB.prepare(
+      `SELECT course_id AS courseId, count(*) AS total, sum(case when rating >= 3 then 1 else 0 end) AS correct
+       FROM review_log
+       GROUP BY course_id`,
+    ),
+  ]);
+
+  const courseRows = (coursesRes?.results ?? []) as CourseListRow[];
   if (courseRows.length === 0) {
     return c.json({ courses: [] });
   }
 
-  const learnedCounts = await db
-    .select({
-      courseId: lineProgress.courseId,
-      count: sql<number>`count(*)`,
-    })
-    .from(lineProgress)
-    .groupBy(lineProgress.courseId);
-
-  const dueCounts = await db
-    .select({
-      courseId: cards.courseId,
-      count: sql<number>`count(*)`,
-    })
-    .from(cards)
-    .where(lte(cards.due, now))
-    .groupBy(cards.courseId);
-
-  const accuracyRows = await db
-    .select({
-      courseId: reviewLog.courseId,
-      total: sql<number>`count(*)`,
-      correct: sql<number>`sum(case when ${reviewLog.rating} >= 3 then 1 else 0 end)`,
-    })
-    .from(reviewLog)
-    .groupBy(reviewLog.courseId);
+  const learnedCounts = (learnedRes?.results ?? []) as CourseCountRow[];
+  const dueCounts = (dueRes?.results ?? []) as CourseCountRow[];
+  const accuracyRows = (accRes?.results ?? []) as CourseAccuracyRow[];
 
   const learnedMap = new Map(learnedCounts.map((r) => [r.courseId, Number(r.count)]));
   const dueMap = new Map(dueCounts.map((r) => [r.courseId, Number(r.count)]));
   const accMap = new Map(
     accuracyRows.map((r) => [
       r.courseId,
-      Number(r.total) > 0 ? Math.round((Number(r.correct) / Number(r.total)) * 100) : null,
+      Number(r.total) > 0 ? Math.round((Number(r.correct ?? 0) / Number(r.total)) * 100) : null,
     ]),
   );
 
@@ -116,7 +180,7 @@ coursesRoutes.get('/', async (c) => {
     courses: courseRows.map((row) => ({
       id: row.id,
       name: row.name,
-      color: row.color,
+      color: row.color as CourseColor,
       chapterCount: row.chapterCount,
       lineCount: row.lineCount,
       learnedLines: learnedMap.get(row.id) ?? 0,
@@ -129,20 +193,15 @@ coursesRoutes.get('/', async (c) => {
 });
 
 coursesRoutes.post('/', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = createCourseSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid course payload', details: parsed.error.flatten() }, 400);
   }
 
   const { courseIndex } = parsed.data;
-  const db = getDb(c.env.DB);
   const totalLines = courseIndex.chapters.reduce((acc, ch) => acc + ch.lineCount, 0);
   const now = Date.now();
-
-  await c.env.BUCKET.put(`courses/${courseIndex.id}/index.json`, JSON.stringify(courseIndex), {
-    httpMetadata: { contentType: 'application/json' },
-  });
 
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
@@ -160,20 +219,47 @@ coursesRoutes.post('/', async (c) => {
     ...buildChapterInsertStatements(c.env.DB, courseIndex.id, courseIndex.chapters),
   ];
 
-  // Batch in chunks of 50 statements
-  for (let i = 0; i < stmts.length; i += 50) {
-    await c.env.DB.batch(stmts.slice(i, i + 50));
+  // Insert into D1 before writing R2 index.json so duplicate IDs fail cleanly
+  try {
+    for (let i = 0; i < stmts.length; i += 50) {
+      await c.env.DB.batch(stmts.slice(i, i + 50));
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('UNIQUE') || msg.includes('PRIMARY KEY') || msg.includes('constraint')) {
+      return c.json({ error: 'Course ID already exists' }, 409);
+    }
+    throw err;
   }
 
-  // Verify course exists
-  const created = await db.select().from(courses).where(eq(courses.id, courseIndex.id)).get();
-  return c.json({ course: created }, 201);
+  await c.env.BUCKET.put(`courses/${courseIndex.id}/index.json`, JSON.stringify(courseIndex), {
+    httpMetadata: { contentType: 'application/json' },
+  });
+
+  return c.json(
+    {
+      course: {
+        id: courseIndex.id,
+        name: courseIndex.name,
+        color: courseIndex.color,
+        chapterCount: courseIndex.chapters.length,
+        lineCount: totalLines,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+    201,
+  );
 });
 
 coursesRoutes.put('/:id/source', async (c) => {
   const courseId = c.req.param('id');
   if (!(await courseExists(c.env.DB, courseId))) {
     return c.json({ error: 'Course not found' }, 404);
+  }
+  const contentLength = Number(c.req.header('Content-Length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_PGN_BYTES) {
+    return c.json({ error: 'PGN file exceeds 5 MB limit' }, 413);
   }
   const buf = await c.req.arrayBuffer();
   if (buf.byteLength > MAX_PGN_BYTES) {
@@ -196,18 +282,19 @@ coursesRoutes.put('/:id/chapters/:idx', async (c) => {
     return c.json({ error: 'Course not found' }, 404);
   }
 
+  const contentLength = Number(c.req.header('Content-Length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_JSON_BYTES) {
+    return c.json({ error: 'Chapter payload exceeds size limit' }, 413);
+  }
+
   const buf = await c.req.arrayBuffer();
   if (buf.byteLength > MAX_UPLOAD_JSON_BYTES) {
     return c.json({ error: 'Chapter payload exceeds size limit' }, 413);
   }
 
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(buf)) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return c.json({ error: 'Invalid chapter JSON object' }, 400);
-    }
-  } catch {
-    return c.json({ error: 'Invalid chapter JSON' }, 400);
+  // O(1) JSON object check ('{' ... '}') without parsing multi-MB payloads
+  if (!hasJsonBookends(buf, 0x7b, 0x7d)) {
+    return c.json({ error: 'Invalid chapter JSON object' }, 400);
   }
 
   await c.env.BUCKET.put(`courses/${courseId}/chapters/${idx}.json`, buf, {
@@ -226,18 +313,19 @@ coursesRoutes.put('/:id/chunks/:chunkIdx', async (c) => {
     return c.json({ error: 'Course not found' }, 404);
   }
 
+  const contentLength = Number(c.req.header('Content-Length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_JSON_BYTES) {
+    return c.json({ error: 'Chunk payload exceeds size limit' }, 413);
+  }
+
   const buf = await c.req.arrayBuffer();
   if (buf.byteLength > MAX_UPLOAD_JSON_BYTES) {
     return c.json({ error: 'Chunk payload exceeds size limit' }, 413);
   }
 
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(buf)) as unknown;
-    if (!Array.isArray(parsed)) {
-      return c.json({ error: 'Invalid chunk JSON array' }, 400);
-    }
-  } catch {
-    return c.json({ error: 'Invalid chunk JSON' }, 400);
+  // O(1) JSON array check ('[' ... ']') without parsing multi-MB payloads
+  if (!hasJsonBookends(buf, 0x5b, 0x5d)) {
+    return c.json({ error: 'Invalid chunk JSON array' }, 400);
   }
 
   await c.env.BUCKET.put(`courses/${courseId}/chunks/${chunkIdx}.json`, buf, {
@@ -258,25 +346,40 @@ coursesRoutes.get('/:id/chunks/:chunkIdx', async (c) => {
     return c.json({ error: 'Chunk not found' }, 404);
   }
 
-  return new Response(obj.body, {
-    headers: { 'Content-Type': 'application/json' },
-  });
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'private, max-age=300',
+  };
+  if (obj.httpEtag) {
+    headers.ETag = obj.httpEtag;
+    const ifNoneMatch = c.req.header('If-None-Match');
+    if (ifNoneMatch && ifNoneMatch === obj.httpEtag) {
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
+  return new Response(obj.body, { headers });
 });
 
 coursesRoutes.get('/:id/node-edits', async (c) => {
   const courseId = c.req.param('id');
   const chapterIdxParam = c.req.query('chapterIdx');
-  const db = getDb(c.env.DB);
+  const hasChapterIdx = chapterIdxParam !== undefined && chapterIdxParam !== '';
+  let chapterIdx = -1;
+  if (hasChapterIdx) {
+    chapterIdx = Number(chapterIdxParam);
+    if (!Number.isInteger(chapterIdx) || chapterIdx < 0) {
+      return c.json({ error: 'Invalid chapterIdx' }, 400);
+    }
+  }
 
-  const edits =
-    chapterIdxParam !== undefined && Number.isInteger(Number(chapterIdxParam))
-      ? await db
-          .select()
-          .from(nodeEdits)
-          .where(
-            and(eq(nodeEdits.courseId, courseId), eq(nodeEdits.chapterIdx, Number(chapterIdxParam))),
-          )
-      : await db.select().from(nodeEdits).where(eq(nodeEdits.courseId, courseId));
+  const db = getDb(c.env.DB);
+  const edits = hasChapterIdx
+    ? await db
+        .select()
+        .from(nodeEdits)
+        .where(and(eq(nodeEdits.courseId, courseId), eq(nodeEdits.chapterIdx, chapterIdx)))
+    : await db.select().from(nodeEdits).where(eq(nodeEdits.courseId, courseId));
 
   const nodeEditsMap: Record<string, string> = {};
   for (const edit of edits) {
@@ -288,24 +391,48 @@ coursesRoutes.get('/:id/node-edits', async (c) => {
 
 coursesRoutes.post('/:id/reimport', async (c) => {
   const courseId = c.req.param('id');
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = reimportCourseSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid reimport payload', details: parsed.error.flatten() }, 400);
   }
 
-  const courseIndex = { ...parsed.data.courseIndex, id: courseId };
   const db = getDb(c.env.DB);
-  const existing = await db.select().from(courses).where(eq(courses.id, courseId)).get();
+  const [existing, existingChapters] = await Promise.all([
+    db.select().from(courses).where(eq(courses.id, courseId)).get(),
+    db
+      .select({ idx: chapters.idx, colorOverride: chapters.colorOverride })
+      .from(chapters)
+      .where(eq(chapters.courseId, courseId)),
+  ]);
   if (!existing) {
     return c.json({ error: 'Course not found' }, 404);
   }
 
+  // Preserve user colorOverride by chapter idx
+  const overrideByIdx = new Map(existingChapters.map((ch) => [ch.idx, ch.colorOverride]));
+  const courseIndex: CourseIndex = {
+    ...parsed.data.courseIndex,
+    id: courseId,
+    chapters: parsed.data.courseIndex.chapters.map((ch) => {
+      const savedOverride = overrideByIdx.get(ch.idx);
+      if (savedOverride !== undefined && savedOverride !== null) {
+        return { ...ch, colorOverride: savedOverride as CourseColor };
+      }
+      return ch;
+    }),
+  };
+
   const totalLines = courseIndex.chapters.reduce((acc, ch) => acc + ch.lineCount, 0);
   const now = Date.now();
 
+  const chunkCleanup =
+    parsed.data.chunkCount !== undefined
+      ? deleteStaleChunks(c.env.BUCKET, courseId, parsed.data.chunkCount)
+      : deleteR2Prefix(c.env.BUCKET, `courses/${courseId}/chunks/`);
+
   await Promise.all([
-    deleteR2Prefix(c.env.BUCKET, `courses/${courseId}/chunks/`),
+    chunkCleanup,
     deleteR2Prefix(c.env.BUCKET, `courses/${courseId}/chapters/`),
   ]);
 
@@ -336,10 +463,13 @@ coursesRoutes.post('/:id/reimport', async (c) => {
       .from(lineProgress)
       .where(eq(lineProgress.courseId, courseId));
 
-    for (const row of existingProgress) {
-      if (!validSet.has(row.lineId)) {
-        stmts.push(c.env.DB.prepare(`DELETE FROM line_progress WHERE id = ?`).bind(row.id));
-      }
+    const staleIds = existingProgress.filter((row) => !validSet.has(row.lineId)).map((row) => row.id);
+    for (let i = 0; i < staleIds.length; i += 50) {
+      const batchIds = staleIds.slice(i, i + 50);
+      const placeholders = batchIds.map(() => '?').join(', ');
+      stmts.push(
+        c.env.DB.prepare(`DELETE FROM line_progress WHERE id IN (${placeholders})`).bind(...batchIds),
+      );
     }
   }
 
@@ -352,7 +482,7 @@ coursesRoutes.post('/:id/reimport', async (c) => {
 
 coursesRoutes.patch('/:id', async (c) => {
   const courseId = c.req.param('id');
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = updateCourseSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid update payload' }, 400);
@@ -378,56 +508,113 @@ coursesRoutes.patch('/:id', async (c) => {
 
 coursesRoutes.delete('/:id', async (c) => {
   const courseId = c.req.param('id');
+  if (!(await courseExists(c.env.DB, courseId))) {
+    return c.json({ error: 'Course not found' }, 404);
+  }
+
   const db = getDb(c.env.DB);
   await db.delete(courses).where(eq(courses.id, courseId));
 
   // Clean up R2 objects under courses/{courseId}/
-  let cursor: string | undefined;
-  do {
-    const listed = await c.env.BUCKET.list({ prefix: `courses/${courseId}/`, cursor });
-    if (listed.objects.length > 0) {
-      await c.env.BUCKET.delete(listed.objects.map((o) => o.key));
-    }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
+  await deleteR2Prefix(c.env.BUCKET, `courses/${courseId}/`);
 
   return c.json({ ok: true });
 });
 
+interface CourseIndexRow {
+  id: string;
+  name: string;
+  color: string;
+}
+
+interface ChapterMetaRow {
+  idx: number;
+  title: string;
+  colorOverride: string | null;
+}
+
+interface NodeEditRow {
+  nodeId: string;
+  comment: string;
+}
+
 coursesRoutes.get('/:id/index', async (c) => {
   const courseId = c.req.param('id');
-  const db = getDb(c.env.DB);
+  const chapterIdxParam = c.req.query('chapterIdx');
+  const hasChapterIdx = chapterIdxParam !== undefined && chapterIdxParam !== '';
+  let requestedChapterIdx = -1;
+  if (hasChapterIdx) {
+    requestedChapterIdx = Number(chapterIdxParam);
+    if (!Number.isInteger(requestedChapterIdx) || requestedChapterIdx < 0) {
+      return c.json({ error: 'Invalid chapterIdx' }, 400);
+    }
+  }
 
-  const courseRow = await db.select().from(courses).where(eq(courses.id, courseId)).get();
+  const chunkIdx = hasChapterIdx ? Math.floor(requestedChapterIdx / CHAPTER_CHUNK_SIZE) : 0;
+
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare(`SELECT id, name, color FROM courses WHERE id = ?`).bind(courseId),
+    c.env.DB.prepare(
+      `SELECT idx, title, color_override AS colorOverride FROM chapters WHERE course_id = ?`,
+    ).bind(courseId),
+  ];
+  if (hasChapterIdx) {
+    stmts.push(
+      c.env.DB.prepare(
+        `SELECT node_id AS nodeId, comment FROM node_edits WHERE course_id = ? AND chapter_idx = ?`,
+      ).bind(courseId, requestedChapterIdx),
+    );
+  }
+
+  const [batchResults, indexObj, chunkObj] = await Promise.all([
+    c.env.DB.batch(stmts),
+    c.env.BUCKET.get(`courses/${courseId}/index.json`),
+    hasChapterIdx ? c.env.BUCKET.get(`courses/${courseId}/chunks/${chunkIdx}.json`) : Promise.resolve(null),
+  ]);
+
+  const courseRow = (batchResults[0]?.results?.[0] ?? undefined) as CourseIndexRow | undefined;
   if (!courseRow) {
     return c.json({ error: 'Course not found' }, 404);
   }
 
-  const obj = await c.env.BUCKET.get(`courses/${courseId}/index.json`);
-  if (!obj) {
+  if (!indexObj) {
     return c.json({ error: 'Course index not found in storage' }, 404);
   }
 
-  const indexData = (await obj.json()) as CourseIndex;
-  const chapterRows = await db
-    .select()
-    .from(chapters)
-    .where(eq(chapters.courseId, courseId));
+  const indexData = (await indexObj.json()) as CourseIndex;
+  const chapterRows = (batchResults[1]?.results ?? []) as ChapterMetaRow[];
   const rowMap = new Map(chapterRows.map((r) => [r.idx, r]));
 
   indexData.name = courseRow.name;
-  indexData.color = courseRow.color as CourseIndex['color'];
+  indexData.color = courseRow.color as CourseColor;
   indexData.chapters = indexData.chapters.map((ch) => {
     const row = rowMap.get(ch.idx);
     if (!row) return ch;
     return {
       ...ch,
       title: row.title,
-      colorOverride: (row.colorOverride as CourseIndex['color'] | null) ?? null,
+      colorOverride: (row.colorOverride as CourseColor | null) ?? null,
     };
   });
 
-  return c.json(indexData);
+  if (!hasChapterIdx) {
+    return c.json(indexData);
+  }
+
+  const chunk = chunkObj ? ((await chunkObj.json()) as ChapterData[]) : null;
+  const editRows = (batchResults[2]?.results ?? []) as NodeEditRow[];
+  const nodeEditsMap: Record<string, string> = {};
+  for (const edit of editRows) {
+    nodeEditsMap[edit.nodeId] = edit.comment;
+  }
+
+  const bundle: CourseBundleResponse = {
+    index: indexData,
+    chunk,
+    chunkIdx,
+    nodeEdits: nodeEditsMap,
+  };
+  return c.json(bundle);
 });
 
 coursesRoutes.get('/:id/chapters/:idx', async (c) => {
@@ -437,31 +624,32 @@ coursesRoutes.get('/:id/chapters/:idx', async (c) => {
     return c.json({ error: 'Invalid chapter index' }, 400);
   }
 
+  const chunkIdx = Math.floor(idx / CHAPTER_CHUNK_SIZE);
+  const db = getDb(c.env.DB);
+
+  const [chunkObj, edits] = await Promise.all([
+    c.env.BUCKET.get(`courses/${courseId}/chunks/${chunkIdx}.json`),
+    db
+      .select()
+      .from(nodeEdits)
+      .where(and(eq(nodeEdits.courseId, courseId), eq(nodeEdits.chapterIdx, idx))),
+  ]);
+
   let chapterData: ChapterData | null = null;
-  const obj = await c.env.BUCKET.get(`courses/${courseId}/chapters/${idx}.json`);
-  if (obj) {
-    chapterData = (await obj.json()) as ChapterData;
-  } else {
-    const idxObj = await c.env.BUCKET.get(`courses/${courseId}/index.json`);
-    const courseIdx = idxObj ? ((await idxObj.json()) as CourseIndex) : null;
-    const chunkSize = courseIdx?.chunkSize ?? CHAPTER_CHUNK_SIZE;
-    const chunkIdx = Math.floor(idx / chunkSize);
-    const chunkObj = await c.env.BUCKET.get(`courses/${courseId}/chunks/${chunkIdx}.json`);
-    if (chunkObj) {
-      const list = (await chunkObj.json()) as ChapterData[];
-      chapterData = list.find((ch) => ch.idx === idx) ?? null;
+  if (chunkObj) {
+    const list = (await chunkObj.json()) as ChapterData[];
+    chapterData = list.find((ch) => ch.idx === idx) ?? null;
+  }
+  if (!chapterData) {
+    const obj = await c.env.BUCKET.get(`courses/${courseId}/chapters/${idx}.json`);
+    if (obj) {
+      chapterData = (await obj.json()) as ChapterData;
     }
   }
 
   if (!chapterData) {
     return c.json({ error: 'Chapter not found' }, 404);
   }
-
-  const db = getDb(c.env.DB);
-  const edits = await db
-    .select()
-    .from(nodeEdits)
-    .where(and(eq(nodeEdits.courseId, courseId), eq(nodeEdits.chapterIdx, idx)));
 
   const nodeEditsMap: Record<string, string> = {};
   for (const edit of edits) {
@@ -474,7 +662,11 @@ coursesRoutes.get('/:id/chapters/:idx', async (c) => {
 coursesRoutes.patch('/:id/chapters/:idx', async (c) => {
   const courseId = c.req.param('id');
   const idx = Number(c.req.param('idx'));
-  const body = await c.req.json();
+  if (!Number.isInteger(idx) || idx < 0) {
+    return c.json({ error: 'Invalid chapter index' }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null);
   const parsed = updateChapterSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid chapter update' }, 400);
@@ -507,10 +699,14 @@ coursesRoutes.patch('/:id/chapters/:idx', async (c) => {
 coursesRoutes.put('/:id/node-edits/:nodeId', async (c) => {
   const courseId = c.req.param('id');
   const nodeId = c.req.param('nodeId');
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = nodeEditSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: 'Invalid node edit payload' }, 400);
+  }
+
+  if (!(await courseExists(c.env.DB, courseId))) {
+    return c.json({ error: 'Course not found' }, 404);
   }
 
   const now = Date.now();

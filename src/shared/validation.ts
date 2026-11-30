@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { validateFenString } from './pgn';
+import { parseFen } from 'chessops/fen';
+import { MAX_PGN_BYTES } from './types';
+
+const validateFenString = (fen: string): boolean => parseFen(fen).isOk;
 
 export const courseColorSchema = z.enum(['white', 'black', 'both']);
 
@@ -28,7 +31,7 @@ export const courseIndexSchema = z.object({
 
 export const createCourseSchema = z.object({
   courseIndex: courseIndexSchema,
-  rawByteLength: z.number().int().min(1).max(5 * 1024 * 1024),
+  rawByteLength: z.number().int().min(1).max(MAX_PGN_BYTES),
 });
 
 export const reimportCourseSchema = z.object({

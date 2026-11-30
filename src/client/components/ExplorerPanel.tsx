@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Globe, Loader2 } from 'lucide-react';
+import { normalizeFenKey } from '@shared/hash';
 import type { ExplorerResponse } from '@shared/types';
 import { api } from '../api/client';
 
@@ -12,16 +13,22 @@ interface ExplorerPanelProps {
 const MAX_EXPLORER_CACHE = 200;
 const explorerResponseCache = new Map<string, ExplorerResponse>();
 
-export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: ExplorerPanelProps) {
+export const ExplorerPanel = memo(function ExplorerPanel({
+  fen,
+  repertoireChildUcis,
+  onSelectUci,
+}: ExplorerPanelProps) {
   const [db, setDb] = useState<'masters' | 'lichess'>('masters');
   const [data, setData] = useState<ExplorerResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const cacheKey = `${db}:${fen}`;
+    const cacheKey = `${db}:${normalizeFenKey(fen)}`;
     const cached = explorerResponseCache.get(cacheKey);
     if (cached) {
+      explorerResponseCache.delete(cacheKey);
+      explorerResponseCache.set(cacheKey, cached);
       setData(cached);
       setLoading(false);
       setError(null);
@@ -148,4 +155,4 @@ export function ExplorerPanel({ fen, repertoireChildUcis, onSelectUci }: Explore
       )}
     </div>
   );
-}
+});

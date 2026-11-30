@@ -35,6 +35,7 @@ interface AccessJwtPayload {
 const JWKS_TTL_MS = 10 * 60 * 1000;
 let jwksCache: { domain: string; keys: JwkKey[]; fetchedAt: number } | null = null;
 const hmacKeyCache = new Map<string, CryptoKey>();
+const rsaKeyCache = new Map<string, CryptoKey>();
 
 function base64UrlToUint8Array(input: string): Uint8Array {
   const padded = input
@@ -160,6 +161,9 @@ async function fetchJwks(teamDomain: string, forceRefresh = false): Promise<JwkK
   }
   const data = (await res.json()) as JwksResponse;
   jwksCache = { domain: normalizedDomain, keys: data.keys ?? [], fetchedAt: now };
+  if (forceRefresh || rsaKeyCache.size > 32) {
+    rsaKeyCache.clear();
+  }
   return jwksCache.keys;
 }
 
@@ -191,19 +195,28 @@ export async function verifyAccessJwt(
     throw new Error('Matching JWK not found');
   }
 
-  const cryptoKey = await crypto.subtle.importKey(
-    'jwk',
-    {
-      kty: jwk.kty,
-      n: jwk.n,
-      e: jwk.e,
-      alg: 'RS256',
-      ext: true,
-    },
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['verify'],
-  );
+  const rsaCacheKey = `${jwk.kid}:${jwk.n}:${jwk.e}`;
+  let cryptoKey = rsaKeyCache.get(rsaCacheKey);
+  if (!cryptoKey) {
+    cryptoKey = await crypto.subtle.importKey(
+      'jwk',
+      {
+        kty: jwk.kty,
+        n: jwk.n,
+        e: jwk.e,
+        alg: 'RS256',
+        ext: true,
+      },
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    if (rsaKeyCache.size >= 32) {
+      const oldest = rsaKeyCache.keys().next().value;
+      if (oldest !== undefined) rsaKeyCache.delete(oldest);
+    }
+    rsaKeyCache.set(rsaCacheKey, cryptoKey);
+  }
 
   const signingInput = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
   const signature = base64UrlToUint8Array(signatureB64);

@@ -189,6 +189,68 @@ function collectSubtreeDueCards(
   }
 }
 
+function buildUserEdgeCardIdMap(
+  courseId: string,
+  root: CourseNode,
+  effectiveColor: CourseColor,
+): Map<string, string> {
+  const edgeCardIds = new Map<string, string>();
+  const walk = (parent: CourseNode) => {
+    const userTurn = isUserTurn(parent.turn, effectiveColor);
+    const parentFenKey = userTurn ? normalizeFenKey(parent.fen) : '';
+    for (const child of parent.children) {
+      if (userTurn && !child.isNullMove) {
+        edgeCardIds.set(child.id, makeCardId(courseId, parentFenKey, child.uci));
+      }
+      walk(child);
+    }
+  };
+  walk(root);
+  return edgeCardIds;
+}
+
+function collectSubtreeDueCardsFast(
+  parent: CourseNode,
+  userEdgeCardId: Map<string, string>,
+  dueCardIds: Set<string>,
+  found: Set<string>,
+) {
+  for (const child of parent.children) {
+    const cid = userEdgeCardId.get(child.id);
+    if (cid !== undefined && dueCardIds.has(cid)) {
+      found.add(cid);
+    }
+    collectSubtreeDueCardsFast(child, userEdgeCardId, dueCardIds, found);
+  }
+}
+
+function pickBestOpponentBranchFast(
+  parentNode: CourseNode,
+  userEdgeCardId: Map<string, string>,
+  dueCardIds: Set<string>,
+): CourseNode | null {
+  if (parentNode.children.length === 0) return null;
+  if (parentNode.children.length === 1) return parentNode.children[0]!;
+
+  let bestChild = parentNode.children[0]!;
+  let bestCount = -1;
+
+  for (const child of parentNode.children) {
+    const found = new Set<string>();
+    const cid = userEdgeCardId.get(child.id);
+    if (cid !== undefined && dueCardIds.has(cid)) {
+      found.add(cid);
+    }
+    collectSubtreeDueCardsFast(child, userEdgeCardId, dueCardIds, found);
+    if (found.size > bestCount) {
+      bestCount = found.size;
+      bestChild = child;
+    }
+  }
+
+  return bestChild;
+}
+
 /**
  * When multiple opponent replies exist at `parentNode`, selects the child branch
  * whose subtree contains the most due cards.
@@ -246,6 +308,23 @@ export function computeReviewStartIndex(
   return 0;
 }
 
+function computeReviewStartIndexFast(
+  line: EnumeratedLine,
+  userEdgeCardId: Map<string, string>,
+  dueCardIds: Set<string>,
+  startMode: 'start' | 'near-due',
+): number {
+  if (startMode === 'start') return 0;
+
+  for (let i = 0; i < line.nodes.length; i++) {
+    const cid = userEdgeCardId.get(line.nodes[i]!.id);
+    if (cid !== undefined && dueCardIds.has(cid)) {
+      return Math.max(0, i - 6);
+    }
+  }
+  return 0;
+}
+
 export function selectDueLines(
   courseId: string,
   chapters: ChapterData[],
@@ -267,21 +346,23 @@ export function selectDueLines(
     line: EnumeratedLine;
     effectiveColor: CourseColor;
     allDueIds: string[];
+    userEdgeCardId: Map<string, string>;
   }
 
-  const candidates: CandidateLine[] = [];
+  let candidates: CandidateLine[] = [];
 
   for (const ch of chapters) {
     const color = chapterColors[ch.idx] ?? ch.detectedColor;
+    const userEdgeCardId = buildUserEdgeCardIdMap(courseId, ch.root, color);
     const lines = enumerateChapterLines(ch);
 
     for (const line of lines) {
-      const userSteps = extractUserMovesForLine(courseId, line, color);
       const lineDueIds: string[] = [];
 
-      for (const step of userSteps) {
-        if (dueCardIds.has(step.cardId)) {
-          lineDueIds.push(step.cardId);
+      for (const node of line.nodes) {
+        const cid = userEdgeCardId.get(node.id);
+        if (cid !== undefined && dueCardIds.has(cid)) {
+          lineDueIds.push(cid);
         }
       }
 
@@ -290,6 +371,7 @@ export function selectDueLines(
           line,
           effectiveColor: color,
           allDueIds: lineDueIds,
+          userEdgeCardId,
         });
       }
     }
@@ -299,38 +381,45 @@ export function selectDueLines(
   const coveredDueIds = new Set<string>();
   const remainingDueIds = new Set<string>(dueCardIds);
 
-  const computeBranchScore = (
-    cand: CandidateLine,
-  ): number => {
-    let branchScore = 0;
-    let parent: CourseNode = cand.line.rootNode;
-    for (const node of cand.line.nodes) {
-      if (parent.children.length > 1 && !isUserTurn(parent.turn, cand.effectiveColor)) {
-        const chosen = pickBestOpponentBranch(
-          courseId,
-          parent,
-          cand.effectiveColor,
-          remainingDueIds,
-        );
-        if (chosen && chosen.id === node.id) {
-          branchScore++;
-        }
-      }
-      parent = node;
-    }
-    return branchScore;
-  };
-
   while (selected.length < dailyLimit && candidates.length > 0) {
+    const bestBranchCache = new Map<string, string | null>();
+    const computeBranchScore = (cand: CandidateLine): number => {
+      let branchScore = 0;
+      let parent: CourseNode = cand.line.rootNode;
+      for (const node of cand.line.nodes) {
+        if (parent.children.length > 1 && !isUserTurn(parent.turn, cand.effectiveColor)) {
+          let chosenId = bestBranchCache.get(parent.id);
+          if (chosenId === undefined) {
+            const chosen = pickBestOpponentBranchFast(
+              parent,
+              cand.userEdgeCardId,
+              remainingDueIds,
+            );
+            chosenId = chosen ? chosen.id : null;
+            bestBranchCache.set(parent.id, chosenId);
+          }
+          if (chosenId === node.id) {
+            branchScore++;
+          }
+        }
+        parent = node;
+      }
+      return branchScore;
+    };
+
     let bestIdx = -1;
     let bestUncovered: string[] = [];
     let bestMinDue = Infinity;
     let bestBranchScore = -1;
+    const activeCandidates: CandidateLine[] = [];
 
     for (let idx = 0; idx < candidates.length; idx++) {
       const cand = candidates[idx]!;
       const uncovered = cand.allDueIds.filter((id) => !coveredDueIds.has(id));
       if (uncovered.length === 0) continue;
+
+      const activeIdx = activeCandidates.length;
+      activeCandidates.push(cand);
 
       let uncoveredMinDue = Infinity;
       for (const id of uncovered) {
@@ -341,7 +430,7 @@ export function selectDueLines(
       }
 
       if (bestIdx === -1) {
-        bestIdx = idx;
+        bestIdx = activeIdx;
         bestUncovered = uncovered;
         bestMinDue = uncoveredMinDue;
         bestBranchScore = -1;
@@ -349,22 +438,22 @@ export function selectDueLines(
       }
 
       if (uncoveredMinDue < bestMinDue) {
-        bestIdx = idx;
+        bestIdx = activeIdx;
         bestUncovered = uncovered;
         bestMinDue = uncoveredMinDue;
         bestBranchScore = -1;
       } else if (uncoveredMinDue === bestMinDue && uncovered.length > bestUncovered.length) {
-        bestIdx = idx;
+        bestIdx = activeIdx;
         bestUncovered = uncovered;
         bestMinDue = uncoveredMinDue;
         bestBranchScore = -1;
       } else if (uncoveredMinDue === bestMinDue && uncovered.length === bestUncovered.length) {
         if (bestBranchScore === -1) {
-          bestBranchScore = computeBranchScore(candidates[bestIdx]!);
+          bestBranchScore = computeBranchScore(activeCandidates[bestIdx]!);
         }
         const branchScore = computeBranchScore(cand);
         if (branchScore > bestBranchScore) {
-          bestIdx = idx;
+          bestIdx = activeIdx;
           bestUncovered = uncovered;
           bestMinDue = uncoveredMinDue;
           bestBranchScore = branchScore;
@@ -374,16 +463,16 @@ export function selectDueLines(
 
     if (bestIdx === -1) break;
 
-    const chosen = candidates.splice(bestIdx, 1)[0]!;
+    const chosen = activeCandidates.splice(bestIdx, 1)[0]!;
+    candidates = activeCandidates;
     selected.push({
       line: chosen.line,
       effectiveColor: chosen.effectiveColor,
       dueCardIds: bestUncovered,
       mostOverdueAt: bestMinDue,
-      startIndex: computeReviewStartIndex(
-        courseId,
+      startIndex: computeReviewStartIndexFast(
         chosen.line,
-        chosen.effectiveColor,
+        chosen.userEdgeCardId,
         new Set(bestUncovered),
         startMode,
       ),

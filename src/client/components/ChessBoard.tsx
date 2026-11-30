@@ -59,8 +59,6 @@ export const ChessBoard = memo(function ChessBoard({
     color: 'white' | 'black';
   } | null>(null);
   const [flashActive, setFlashActive] = useState(false);
-  const prevShowCoordsRef = useRef(settings.showCoordinates);
-  const prevInteractiveRef = useRef(interactive);
 
   useEffect(() => {
     setPendingPromo(null);
@@ -141,27 +139,22 @@ export const ChessBoard = memo(function ChessBoard({
     const cg = Chessground(containerRef.current, {
       fen,
       orientation,
-      coordinates: settings.showCoordinates,
+      coordinates: true,
       animation: { enabled: true, duration: 120 },
       highlight: { lastMove: true, check: true },
-      draggable: { enabled: interactive, showGhost: true, distance: 3, autoDistance: true },
+      draggable: { enabled: true, showGhost: true, distance: 3, autoDistance: true },
       selectable: { enabled: interactive },
+      movable: {
+        free: false,
+        color: interactive ? turnColor : undefined,
+        dests: interactive ? dests : EMPTY_DESTS,
+        showDests: true,
+      },
       drawable: { enabled: true, visible: true, autoShapes: shapes },
     });
     apiRef.current = cg;
 
-    let rafId = 0;
-    const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        cg.redrawAll();
-      });
-    });
-    ro.observe(containerRef.current);
-
     return () => {
-      cancelAnimationFrame(rafId);
-      ro.disconnect();
       cg.destroy();
       apiRef.current = null;
     };
@@ -183,8 +176,7 @@ export const ChessBoard = memo(function ChessBoard({
       turnColor,
       check: isCheck,
       lastMove: parsedLastMove,
-      coordinates: settings.showCoordinates,
-      draggable: { enabled: interactive, showGhost: true, distance: 3, autoDistance: true },
+      draggable: { enabled: true, showGhost: true, distance: 3, autoDistance: true },
       selectable: { enabled: interactive },
       movable: {
         free: false,
@@ -206,15 +198,6 @@ export const ChessBoard = memo(function ChessBoard({
     };
 
     cg.set(config);
-
-    if (
-      prevShowCoordsRef.current !== settings.showCoordinates ||
-      (!prevInteractiveRef.current && interactive)
-    ) {
-      cg.redrawAll();
-    }
-    prevShowCoordsRef.current = settings.showCoordinates;
-    prevInteractiveRef.current = interactive;
   }, [
     fen,
     orientation,
@@ -223,7 +206,6 @@ export const ChessBoard = memo(function ChessBoard({
     lastMoveKey,
     interactive,
     dests,
-    settings.showCoordinates,
     isPromotionMove,
     wrongFlashKey,
     snapbackKey,

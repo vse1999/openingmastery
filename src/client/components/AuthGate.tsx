@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -117,6 +118,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setInitialDashboard(null);
   }, []);
 
+  const authValue = useMemo(
+    () => ({ mode, initialSettings, initialDashboard, logout }),
+    [mode, initialSettings, initialDashboard, logout],
+  );
+
   if (checking) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">
@@ -217,7 +223,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ mode, initialSettings, initialDashboard, logout }}>
+    <AuthContext.Provider value={authValue}>
       {children}
     </AuthContext.Provider>
   );

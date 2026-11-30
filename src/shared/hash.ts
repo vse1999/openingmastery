@@ -19,6 +19,42 @@ export function makeNodeId(chapterId: string, uciPath: string[]): string {
   return stableHash(`${chapterId}::${uciPath.join(' ')}`);
 }
 
+export interface StableHashState {
+  h1: number;
+  h2: number;
+  len: number;
+}
+
+export function initStableHash(prefix: string): StableHashState {
+  return updateStableHash({ h1: 0x811c9dc5, h2: 0x811c9dc5, len: 0 }, prefix);
+}
+
+export function updateStableHash(state: StableHashState, chunk: string): StableHashState {
+  let { h1, h2, len } = state;
+  for (let i = 0; i < chunk.length; i++) {
+    const ch = chunk.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (len & 0xff);
+    h2 = Math.imul(h2, 0x01000193);
+    len++;
+  }
+  return { h1, h2, len };
+}
+
+export function finalizeStableHash(state: StableHashState): string {
+  return (state.h1 >>> 0).toString(16).padStart(8, '0') + (state.h2 >>> 0).toString(16).padStart(8, '0');
+}
+
+export function stepNodeIdHash(
+  parentState: StableHashState,
+  uci: string,
+  isFirstMove: boolean,
+): StableHashState {
+  const withSep = isFirstMove ? parentState : updateStableHash(parentState, ' ');
+  return updateStableHash(withSep, uci);
+}
+
 export function makeLineId(chapterIdx: number, nodeIds: string[]): string {
   return stableHash(`line:${chapterIdx}:${nodeIds.join('>')}`);
 }

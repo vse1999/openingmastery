@@ -14,7 +14,7 @@ import {
   type DueLineItem,
 } from '@shared/training';
 import type { BoardArrow, CardRecord, CourseColor, CourseSummary } from '@shared/types';
-import { api } from '../api/client';
+import { api, runPool } from '../api/client';
 import { ChessBoard } from '../components/ChessBoard';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
@@ -119,17 +119,20 @@ export function ReviewPage() {
       const allQueue: Array<DueLineItem & { courseId: string }> = [];
       const repMap = new Map<string, Map<string, Set<string>>>();
 
-      const loaded = await Promise.all(
-        targetCourses.map(async (course) => {
-          const idx = await api.getCourseIndex(course.id);
-          const [rawChapters, editsRes] = await Promise.all([
-            api.loadAllCourseChapters(idx),
-            api.getNodeEdits(course.id),
-          ]);
-          const chapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
-          return { course, idx, chapters };
-        }),
-      );
+      const loaded: Array<{
+        course: CourseSummary;
+        idx: Awaited<ReturnType<typeof api.getCourseIndex>>;
+        chapters: ReturnType<typeof applyNodeEditsToChapters>;
+      }> = new Array(targetCourses.length);
+      await runPool(targetCourses, 2, async (course, i) => {
+        const idx = await api.getCourseIndex(course.id);
+        const [rawChapters, editsRes] = await Promise.all([
+          api.loadAllCourseChapters(idx),
+          api.getNodeEdits(course.id),
+        ]);
+        const chapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
+        loaded[i] = { course, idx, chapters };
+      });
       if (loadSeqRef.current !== seq) return;
 
       for (const { course, idx, chapters } of loaded) {
@@ -329,6 +332,7 @@ export function ReviewPage() {
             setQueueIdx(nextQ);
             setStepIdx(queue[nextQ]?.startIndex ?? 0);
             setMistakesByNodeId({});
+            setElapsedByNodeId({});
             setUsedHintForNode(new Set());
             setHintSquare(null);
             setExpectedArrow(null);
@@ -383,7 +387,7 @@ export function ReviewPage() {
     play,
   ]);
 
-  const handleMove = (uci: string) => {
+  const handleMove = useCallback((uci: string) => {
     if (!currentItem || !currentNode || !nextNode || !isUserNext) return;
     const rep = repertoireByCourse.get(currentItem.courseId) ?? new Map<string, Set<string>>();
     const check = checkUserMove(rep, currentNode.fen, nextNode.uci, uci);
@@ -436,7 +440,7 @@ export function ReviewPage() {
         text: `Expected ${nextNode.san}${comment ? ` — ${comment}` : ''}`,
       });
     }
-  };
+  }, [currentItem, currentNode, nextNode, isUserNext, repertoireByCourse, moveStartTime, play, mistakesByNodeId, currentLine]);
 
   const handleHint = () => {
     if (!nextNode || nextNode.uci.length < 2) return;

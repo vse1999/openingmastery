@@ -210,6 +210,7 @@ export function LearnPage() {
     setPhase(finalQueue.length > 0 ? 'show' : 'done');
     setStepIdx(0);
     setMistakesByNodeId({});
+    setElapsedByNodeId({});
     setFeedback(null);
     setExpectedArrow(null);
     setBuiltBundleVersion(courseBundleVersion);
@@ -326,6 +327,7 @@ export function LearnPage() {
             setPhase('show');
             setStepIdx(0);
             setMistakesByNodeId({});
+            setElapsedByNodeId({});
             setFeedback(null);
             setExpectedArrow(null);
           } else {
@@ -397,6 +399,7 @@ export function LearnPage() {
       setPhase('recall');
       setStepIdx(0);
       setMistakesByNodeId({});
+      setElapsedByNodeId({});
       setFeedback({ kind: 'info', text: 'Recall phase: play your side from memory!' });
       setExpectedArrow(null);
       setMoveStartTime(Date.now());
@@ -424,7 +427,7 @@ export function LearnPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [phase, handleShowPrev, handleShowNext]);
 
-  const handleRecallMove = (uci: string) => {
+  const handleRecallMove = useCallback((uci: string) => {
     if (phase !== 'recall' || !currentNode || !nextNode || !isUserNextInRecall) return;
 
     const result = checkUserMove(repertoireMap, currentNode.fen, nextNode.uci, uci);
@@ -464,7 +467,7 @@ export function LearnPage() {
         text: `Expected ${nextNode.san}${comment ? ` — ${comment}` : ''}`,
       });
     }
-  };
+  }, [phase, currentNode, nextNode, isUserNextInRecall, repertoireMap, moveStartTime, play]);
 
   const lastMove = useMemo<[string, string] | null>(
     () =>
@@ -711,6 +714,7 @@ export function LearnPage() {
                     setPhase('recall');
                     setStepIdx(0);
                     setMistakesByNodeId({});
+                    setElapsedByNodeId({});
                     setExpectedArrow(null);
                     setFeedback({ kind: 'info', text: 'Recall phase: play your side!' });
                   }}

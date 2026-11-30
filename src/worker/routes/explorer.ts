@@ -47,7 +47,7 @@ explorerRoutes.get('/', async (c) => {
   if (cached && cached.expiresAt > now) {
     try {
       return c.json(JSON.parse(cached.data) as ExplorerResponse, 200, {
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': 'private, max-age=3600',
       });
     } catch {
       // Ignore corrupted cache entry and re-fetch
@@ -114,7 +114,7 @@ explorerRoutes.get('/', async (c) => {
     }
 
     return c.json(payload, 200, {
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': 'private, max-age=3600',
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Explorer network error';

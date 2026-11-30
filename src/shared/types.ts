@@ -1,5 +1,6 @@
 export type CourseColor = 'white' | 'black' | 'both';
 export const CHAPTER_CHUNK_SIZE = 25;
+export const MAX_PGN_BYTES = 5 * 1024 * 1024; // 5 MB
 export type ArrowColor = 'green' | 'red' | 'yellow' | 'blue';
 export type BoardTheme = 'brown' | 'blue' | 'green' | 'slate';
 export type PieceTheme = 'cburnett' | 'merida' | 'alpha';

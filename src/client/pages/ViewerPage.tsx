@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { findNearestCourseNodeId, isScratchNodeId, playAnalysisMove } from '@shared/analysis';
 import { resolveChapterColor } from '@shared/colorDetect';
-import { exportChapterToPgn, exportCourseToPgn } from '@shared/pgn';
 import type {
   BoardArrow,
   BoardHighlight,
@@ -52,6 +51,14 @@ function indexTree(root: CourseNode): Map<string, NodeIndexEntry> {
   };
   walk(root, null);
   return map;
+}
+
+function treeContainsNode(root: CourseNode, targetId: string): boolean {
+  if (root.id === targetId) return true;
+  for (const child of root.children) {
+    if (treeContainsNode(child, targetId)) return true;
+  }
+  return false;
 }
 
 const EMPTY_HIGHLIGHTS: BoardHighlight[] = [];
@@ -247,8 +254,7 @@ export function ViewerPage() {
         setHasScratchMoves(false);
         setNodeEdits(res.nodeEdits);
 
-        const map = indexTree(res.chapter.root);
-        if (targetNodeId && map.has(targetNodeId)) {
+        if (targetNodeId && treeContainsNode(res.chapter.root, targetNodeId)) {
           setActiveNodeId(targetNodeId);
         } else {
           setActiveNodeId(res.chapter.root.id);
@@ -490,17 +496,23 @@ export function ViewerPage() {
     [courseId],
   );
 
-  const handleExportChapter = () => {
+  const handleExportChapter = async () => {
     if (!chapter || !courseIndex) return;
-    const title = courseIndex.chapters[chapter.idx]?.title ?? chapter.title;
-    const pgn = exportChapterToPgn(chapter, nodeEdits, title);
-    const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${title.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setActionError(null);
+    try {
+      const { exportChapterToPgn } = await import('@shared/pgn');
+      const title = courseIndex.chapters[chapter.idx]?.title ?? chapter.title;
+      const pgn = exportChapterToPgn(chapter, nodeEdits, title);
+      const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${title.replace(/[^a-z0-9_-]+/gi, '_')}.pgn`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to export chapter');
+    }
   };
 
   const handleExportFullCourse = useCallback(async () => {
@@ -508,9 +520,10 @@ export function ViewerPage() {
     setExportingCourse(true);
     setActionError(null);
     try {
-      const [chapters, editsRes] = await Promise.all([
+      const [chapters, editsRes, { exportCourseToPgn }] = await Promise.all([
         api.loadAllCourseChapters(courseIndex),
         api.getNodeEdits(courseId),
+        import('@shared/pgn'),
       ]);
       const titles: Record<number, string> = {};
       for (const meta of courseIndex.chapters) {
@@ -531,18 +544,18 @@ export function ViewerPage() {
     }
   }, [courseId, courseIndex, exportingCourse]);
 
+  const engineBestMove = engineEnabled ? (stockfish.lines[0]?.pvUci[0] ?? '') : '';
   const arrows: BoardArrow[] = useMemo(() => {
     const list: BoardArrow[] = [...(activeNode?.arrows ?? [])];
-    const engineMove = engineEnabled ? stockfish.lines[0]?.pvUci[0] : undefined;
-    if (engineMove && engineMove.length >= 4) {
+    if (engineBestMove.length >= 4) {
       list.push({
-        orig: engineMove.slice(0, 2),
-        dest: engineMove.slice(2, 4),
+        orig: engineBestMove.slice(0, 2),
+        dest: engineBestMove.slice(2, 4),
         brush: 'blue',
       });
     }
     return list;
-  }, [activeNode, engineEnabled, stockfish.lines]);
+  }, [activeNode, engineBestMove]);
 
   const lastMove = useMemo<[string, string] | null>(
     () =>
@@ -630,7 +643,7 @@ export function ViewerPage() {
           </button>
           <button
             type="button"
-            onClick={handleExportChapter}
+            onClick={() => void handleExportChapter()}
             className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
           >
             <Download className="h-3.5 w-3.5" />

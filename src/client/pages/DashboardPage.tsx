@@ -52,11 +52,15 @@ export function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (initialDashboard && api.consumeBootstrapDashboard()) {
+      api.setCachedDashboard(initialDashboard);
+      return;
+    }
     if (initialStats) {
       api.setCachedDashboard(initialStats);
     }
     void loadDashboard();
-  }, [initialStats, loadDashboard]);
+  }, [initialDashboard, initialStats, loadDashboard]);
 
   const handleRenameSave = async (courseId: string) => {
     const trimmed = editName.trim();

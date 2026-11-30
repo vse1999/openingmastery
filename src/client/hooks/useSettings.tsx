@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -137,10 +138,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     await patchSettings({ darkMode: !settingsRef.current.darkMode });
   }, [patchSettings]);
 
+  const contextValue = useMemo(
+    () => ({ settings, loaded, updateSettings, patchSettings, toggleDarkMode }),
+    [settings, loaded, updateSettings, patchSettings, toggleDarkMode],
+  );
+
   return (
-    <SettingsContext.Provider
-      value={{ settings, loaded, updateSettings, patchSettings, toggleDarkMode }}
-    >
+    <SettingsContext.Provider value={contextValue}>
       {children}
     </SettingsContext.Provider>
   );

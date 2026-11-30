@@ -3,9 +3,9 @@ import { and, eq } from 'drizzle-orm';
 import type { Env } from '../env';
 import { getDb } from '../db/client';
 import { chapters, courses, lineProgress, nodeEdits } from '../db/schema';
-import { MAX_PGN_BYTES } from '@shared/pgn';
 import {
   CHAPTER_CHUNK_SIZE,
+  MAX_PGN_BYTES,
   type ChapterData,
   type CourseBundleResponse,
   type CourseColor,
@@ -561,8 +561,8 @@ coursesRoutes.get('/:id/index', async (c) => {
   if (hasChapterIdx) {
     stmts.push(
       c.env.DB.prepare(
-        `SELECT node_id AS nodeId, comment FROM node_edits WHERE course_id = ? AND chapter_idx = ?`,
-      ).bind(courseId, requestedChapterIdx),
+        `SELECT node_id AS nodeId, comment FROM node_edits WHERE course_id = ?`,
+      ).bind(courseId),
     );
   }
 

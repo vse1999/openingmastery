@@ -19,7 +19,7 @@ import {
   pickBestOpponentBranch,
   selectDueLines,
 } from '../src/shared/training';
-import type { CardRecord } from '../src/shared/types';
+import type { CardRecord, ChapterData, CourseNode } from '../src/shared/types';
 
 describe('Training & FSRS logic', () => {
   it('merges transpositions into identical card keys by normalizing FEN', () => {
@@ -322,5 +322,107 @@ describe('Training & FSRS logic', () => {
     );
     expect(second.updatedCard.elapsedDays).toBeGreaterThanOrEqual(0);
     expect(second.updatedCard.scheduledDays).toBeGreaterThanOrEqual(0);
+  });
+
+  it('selectDueLines handles a 500-line branching repertoire fast and deterministically', () => {
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const e4Fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    const makeNode = (
+      id: string,
+      san: string,
+      uci: string,
+      fen: string,
+      ply: number,
+      turn: 'w' | 'b',
+      children: CourseNode[] = [],
+    ): CourseNode => ({
+      id,
+      san,
+      uci,
+      fen,
+      ply,
+      turn,
+      nags: [],
+      preComments: [],
+      comments: [],
+      arrows: [],
+      highlights: [],
+      tquTags: [],
+      isNullMove: false,
+      children,
+    });
+
+    const cardsById = new Map<string, CardRecord>();
+    const now = 100_000;
+    const addCard = (parentFen: string, uci: string, san: string, due: number) => {
+      const fenKey = normalizeFenKey(parentFen);
+      const id = makeCardId('c1', fenKey, uci);
+      cardsById.set(id, {
+        id,
+        courseId: 'c1',
+        fen: fenKey,
+        uci,
+        san,
+        due,
+        stability: 1,
+        difficulty: 5,
+        elapsedDays: 0,
+        scheduledDays: 1,
+        reps: 1,
+        lapses: 0,
+        state: 2,
+        lastReview: now - 86_400_000,
+      });
+    };
+
+    const opp1Nodes: CourseNode[] = [];
+    for (let a = 0; a < 10; a++) {
+      const f1 = `rnbqkbnr/ppppppp1/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 ${a + 2}`;
+      const user2Nodes: CourseNode[] = [];
+      for (let b = 0; b < 5; b++) {
+        const f2 = `rnbqkbnr/ppppppp1/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 0 ${a * 5 + b + 2}`;
+        const uci2 = `g1f${b + 1}`;
+        addCard(f1, uci2, `Nf${b + 1}`, now - 1000);
+        const opp2Nodes: CourseNode[] = [];
+        for (let c = 0; c < 10; c++) {
+          // Encode unique 4-field FEN per (a, b, c) using en-passant / castling / rank8 piece layout
+          const fileChar = String.fromCharCode(97 + (c % 8));
+          const rankNum = 1 + ((a * 5 + b) % 7);
+          const f3 = `rnbqkbnr/pppppp2/8/8/${rankNum}P${7 - rankNum}p/5N2/PPPP1PPP/RNBQKB1R w KQkq ${fileChar}6 ${a * 50 + b * 10 + c}`;
+          const f4 = `rnbqkbnr/pppppp2/8/8/${rankNum}P${7 - rankNum}p/2B2N2/PPPP1PPP/RNBQK2R b KQkq - 0 3`;
+          const uci4 = `f1c${(c % 4) + 2}`;
+          addCard(f3, uci4, `Bc${(c % 4) + 2}`, now - 500);
+          const leaf = makeNode(`n_${a}_${b}_${c}_leaf`, `Bc${(c % 4) + 2}`, uci4, f4, 5, 'b');
+          opp2Nodes.push(makeNode(`n_${a}_${b}_${c}`, `d${c}`, `d7d${c}`, f3, 4, 'w', [leaf]));
+        }
+        user2Nodes.push(makeNode(`n_${a}_${b}`, `Nf${b + 1}`, uci2, f2, 3, 'b', opp2Nodes));
+      }
+      opp1Nodes.push(makeNode(`n_${a}`, `c${a}`, `c7c${a}`, f1, 2, 'w', user2Nodes));
+    }
+    addCard(startFen, 'e2e4', 'e4', now - 5000);
+    const e4Node = makeNode('e4', 'e4', 'e2e4', e4Fen, 1, 'b', opp1Nodes);
+    const root = makeNode('root', '', '', startFen, 0, 'w', [e4Node]);
+    const chapter: ChapterData = {
+      idx: 0,
+      id: 'ch0',
+      title: 'Test',
+      headers: {},
+      detectedColor: 'white',
+      lineCount: 500,
+      isExercise: false,
+      startFen,
+      root,
+    };
+
+    const t0 = performance.now();
+    const res = selectDueLines('c1', [chapter], { 0: 'white' }, cardsById, 50, now, 'start');
+    const elapsedMs = Math.round(performance.now() - t0);
+    console.log(
+      `[Benchmark] selectDueLines 500-line branching repertoire: ${elapsedMs} ms (selected ${res.length})`,
+    );
+
+    expect(res.length).toBe(50);
+    expect(res[0]!.mostOverdueAt).toBe(now - 5000);
+    expect(elapsedMs).toBeLessThan(2000);
   });
 });

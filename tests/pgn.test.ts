@@ -5,6 +5,13 @@ import {
   parsePgnCourse,
   MAX_PGN_BYTES,
 } from '../src/shared/pgn';
+import {
+  finalizeStableHash,
+  initStableHash,
+  makeNodeId,
+  stepNodeIdHash,
+} from '../src/shared/hash';
+import type { CourseNode } from '../src/shared/types';
 
 describe('PGN decoding & parsing', () => {
   it('decodes UTF-8 with BOM, plain UTF-8, and Windows-1252 bytes', () => {
@@ -157,5 +164,26 @@ describe('PGN decoding & parsing', () => {
 
     const exported = exportChapterToPgn(res.chapters[0]!);
     expect(exported).toContain('15... d6 16. Nc3 a6');
+  });
+
+  it('produces bit-for-bit identical node IDs via streaming hash vs makeNodeId', () => {
+    const pgn = `
+[Event "Hash Parity"]
+1. e4 e5 (1... c5 2. Nf3 -- 3. d4) 2. Nf3 (2. Bc4 Nc6) 2... Nc6 3. Bb5 a6 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c-hash' });
+    const ch = res.chapters[0]!;
+    const verifyNode = (node: CourseNode, path: string[]) => {
+      expect(node.id).toBe(makeNodeId(ch.id, path));
+      for (const child of node.children) {
+        verifyNode(child, [...path, child.uci]);
+      }
+    };
+    verifyNode(ch.root, []);
+
+    const hRoot = initStableHash(`${ch.id}::`);
+    const h1 = stepNodeIdHash(hRoot, 'e2e4', true);
+    const h2 = stepNodeIdHash(h1, 'e7e5', false);
+    expect(finalizeStableHash(h2)).toBe(makeNodeId(ch.id, ['e2e4', 'e7e5']));
   });
 });

@@ -1,8 +1,5 @@
 import { Hono } from 'hono';
-import { and, desc, eq, gt, isNotNull, sql } from 'drizzle-orm';
 import type { Env } from '../env';
-import { getDb } from '../db/client';
-import { cards, reviewLog } from '../db/schema';
 import type { PuzzleStats } from '@shared/types';
 import { puzzleResultSchema } from '@shared/validation';
 
@@ -13,70 +10,93 @@ async function courseExists(d1: D1Database, courseId: string): Promise<boolean> 
   return Boolean(row);
 }
 
-async function computePuzzleStats(
-  db: ReturnType<typeof getDb>,
-  courseId?: string,
-): Promise<PuzzleStats> {
-  const modeFilter = courseId
-    ? and(eq(reviewLog.mode, 'puzzle'), eq(reviewLog.courseId, courseId))
-    : eq(reviewLog.mode, 'puzzle');
+interface TotalsRow {
+  total: number;
+  correct: number | null;
+}
 
-  const totalsPromise = db
-    .select({
-      total: sql<number>`count(*)`,
-      correct: sql<number>`sum(case when ${reviewLog.rating} >= 3 then 1 else 0 end)`,
-    })
-    .from(reviewLog)
-    .where(modeFilter);
+interface RatingRow {
+  rating: number;
+}
 
-  const logsPromise = db
-    .select({ rating: reviewLog.rating })
-    .from(reviewLog)
-    .where(modeFilter)
-    .orderBy(desc(reviewLog.timestamp))
-    .limit(500);
+interface CardLapseRow {
+  id: string;
+  lapses: number;
+}
 
-  const cardRowsPromise = courseId
-    ? db
-        .select({ id: cards.id, lapses: cards.lapses })
-        .from(cards)
-        .where(and(eq(cards.courseId, courseId), gt(cards.lapses, 0)))
-    : db
-        .select({ id: cards.id, lapses: cards.lapses })
-        .from(cards)
-        .where(gt(cards.lapses, 0));
+interface PuzzleFailRow {
+  cardId: string | null;
+  count: number;
+}
 
-  const puzzleFailFilters = [
-    eq(reviewLog.mode, 'puzzle'),
-    eq(reviewLog.rating, 1),
-    isNotNull(reviewLog.cardId),
-  ];
-  if (courseId) {
-    puzzleFailFilters.push(eq(reviewLog.courseId, courseId));
-  }
+function buildPuzzleStatsStatements(d1: D1Database, courseId?: string): D1PreparedStatement[] {
+  const totalsStmt = courseId
+    ? d1
+        .prepare(
+          `SELECT count(*) AS total, sum(case when rating >= 3 then 1 else 0 end) AS correct
+           FROM review_log
+           WHERE mode = 'puzzle' AND course_id = ?`,
+        )
+        .bind(courseId)
+    : d1.prepare(
+        `SELECT count(*) AS total, sum(case when rating >= 3 then 1 else 0 end) AS correct
+         FROM review_log
+         WHERE mode = 'puzzle'`,
+      );
 
-  const puzzleFailRowsPromise = db
-    .select({
-      cardId: reviewLog.cardId,
-      count: sql<number>`count(*)`,
-    })
-    .from(reviewLog)
-    .where(and(...puzzleFailFilters))
-    .groupBy(reviewLog.cardId);
+  const logsStmt = courseId
+    ? d1
+        .prepare(
+          `SELECT rating FROM review_log
+           WHERE mode = 'puzzle' AND course_id = ?
+           ORDER BY timestamp DESC
+           LIMIT 500`,
+        )
+        .bind(courseId)
+    : d1.prepare(
+        `SELECT rating FROM review_log
+         WHERE mode = 'puzzle'
+         ORDER BY timestamp DESC
+         LIMIT 500`,
+      );
 
-  const [totalsRows, logs, cardRows, puzzleFailRows] = await Promise.all([
-    totalsPromise,
-    logsPromise,
-    cardRowsPromise,
-    puzzleFailRowsPromise,
-  ]);
+  const cardRowsStmt = courseId
+    ? d1
+        .prepare(`SELECT id, lapses FROM cards WHERE course_id = ? AND lapses > 0`)
+        .bind(courseId)
+    : d1.prepare(`SELECT id, lapses FROM cards WHERE lapses > 0`);
+
+  const puzzleFailStmt = courseId
+    ? d1
+        .prepare(
+          `SELECT card_id AS cardId, count(*) AS count
+           FROM review_log
+           WHERE mode = 'puzzle' AND rating = 1 AND card_id IS NOT NULL AND course_id = ?
+           GROUP BY card_id`,
+        )
+        .bind(courseId)
+    : d1.prepare(
+        `SELECT card_id AS cardId, count(*) AS count
+         FROM review_log
+         WHERE mode = 'puzzle' AND rating = 1 AND card_id IS NOT NULL
+         GROUP BY card_id`,
+      );
+
+  return [totalsStmt, logsStmt, cardRowsStmt, puzzleFailStmt];
+}
+
+function parsePuzzleStatsResults(results: D1Result<unknown>[]): PuzzleStats {
+  const totalsRows = (results[0]?.results ?? []) as TotalsRow[];
+  const logs = (results[1]?.results ?? []) as RatingRow[];
+  const cardRows = (results[2]?.results ?? []) as CardLapseRow[];
+  const puzzleFailRows = (results[3]?.results ?? []) as PuzzleFailRow[];
 
   const totalSolved = Number(totalsRows[0]?.total ?? 0);
   const totalCorrect = Number(totalsRows[0]?.correct ?? 0);
 
   let streak = 0;
   for (const row of logs) {
-    if (row.rating >= 3) {
+    if (Number(row.rating) >= 3) {
       streak++;
     } else {
       break;
@@ -105,10 +125,14 @@ async function computePuzzleStats(
   };
 }
 
+async function computePuzzleStats(d1: D1Database, courseId?: string): Promise<PuzzleStats> {
+  const results = await d1.batch(buildPuzzleStatsStatements(d1, courseId));
+  return parsePuzzleStatsResults(results);
+}
+
 puzzlesRoutes.get('/stats', async (c) => {
   const courseId = c.req.query('courseId');
-  const db = getDb(c.env.DB);
-  return c.json(await computePuzzleStats(db, courseId));
+  return c.json(await computePuzzleStats(c.env.DB, courseId));
 });
 
 puzzlesRoutes.post('/result', async (c) => {
@@ -122,16 +146,20 @@ puzzlesRoutes.post('/result', async (c) => {
     return c.json({ error: 'Course not found' }, 404);
   }
 
-  const db = getDb(c.env.DB);
-  await db.insert(reviewLog).values({
-    id: crypto.randomUUID(),
-    cardId: parsed.data.cardId ?? null,
-    courseId: parsed.data.courseId,
-    rating: parsed.data.rating,
-    timestamp: Date.now(),
-    mode: 'puzzle',
-  });
+  const insertStmt = c.env.DB.prepare(
+    `INSERT INTO review_log (id, card_id, course_id, rating, timestamp, mode)
+     VALUES (?, ?, ?, ?, ?, 'puzzle')`,
+  ).bind(
+    crypto.randomUUID(),
+    parsed.data.cardId ?? null,
+    parsed.data.courseId,
+    parsed.data.rating,
+    Date.now(),
+  );
 
-  const stats = await computePuzzleStats(db, parsed.data.statsCourseId);
+  const statsStmts = buildPuzzleStatsStatements(c.env.DB, parsed.data.statsCourseId);
+  const results = await c.env.DB.batch([insertStmt, ...statsStmts]);
+  const stats = parsePuzzleStatsResults(results.slice(1));
+
   return c.json({ ok: true, stats });
 });

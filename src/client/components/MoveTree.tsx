@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { isScratchNodeId } from '@shared/analysis';
 import { formatNags } from '@shared/nags';
@@ -12,22 +12,33 @@ interface MoveTreeProps {
   onSelectNode: (nodeId: string) => void;
 }
 
-function findAncestorVariationIds(root: CourseNode, targetId: string): string[] {
-  const result: string[] = [];
-  const dfs = (node: CourseNode, activeVarIds: string[]): boolean => {
-    if (node.id === targetId) {
-      result.push(...activeVarIds);
-      return true;
-    }
+interface TreeIndexData {
+  allVariationIds: string[];
+  ancestorVariationsById: Map<string, string[]>;
+  parentById: Map<string, string | null>;
+}
+
+function buildTreeIndexData(root: CourseNode): TreeIndexData {
+  const allVariationIds: string[] = [];
+  const ancestorVariationsById = new Map<string, string[]>();
+  const parentById = new Map<string, string | null>();
+
+  const dfs = (node: CourseNode, parentId: string | null, activeVarIds: string[]) => {
+    parentById.set(node.id, parentId);
+    ancestorVariationsById.set(node.id, activeVarIds);
     for (let i = 0; i < node.children.length; i++) {
       const child = node.children[i]!;
-      const nextVars = i > 0 ? [...activeVarIds, child.id] : activeVarIds;
-      if (dfs(child, nextVars)) return true;
+      if (i > 0) {
+        allVariationIds.push(child.id);
+        dfs(child, node.id, [...activeVarIds, child.id]);
+      } else {
+        dfs(child, node.id, activeVarIds);
+      }
     }
-    return false;
   };
-  dfs(root, []);
-  return result;
+
+  dfs(root, null, []);
+  return { allVariationIds, ancestorVariationsById, parentById };
 }
 
 function getEffectiveComment(node: CourseNode, nodeEdits: Record<string, string>): string {
@@ -91,6 +102,193 @@ const MoveButton = memo(function MoveButton({
   );
 });
 
+interface LineMovesProps {
+  node: CourseNode;
+  forceNum: boolean;
+  startTurnOffset: number;
+  activeNodeId: string | null;
+  activePathIds: Set<string> | null;
+  nodeEdits: Record<string, string>;
+  collapsedIds: Set<string>;
+  onSelectNode: (nodeId: string) => void;
+  onToggleCollapse: (id: string) => void;
+}
+
+interface VariationItemProps {
+  variation: CourseNode;
+  collapsed: boolean;
+  startTurnOffset: number;
+  activeNodeId: string | null;
+  activePathIds: Set<string> | null;
+  nodeEdits: Record<string, string>;
+  collapsedIds: Set<string>;
+  onSelectNode: (nodeId: string) => void;
+  onToggleCollapse: (id: string) => void;
+}
+
+const VariationItem = memo(function VariationItem({
+  variation,
+  collapsed,
+  startTurnOffset,
+  activeNodeId,
+  activePathIds,
+  nodeEdits,
+  collapsedIds,
+  onSelectNode,
+  onToggleCollapse,
+}: VariationItemProps) {
+  const vComment = getEffectiveComment(variation, nodeEdits);
+  const vIsEdited = nodeEdits[variation.id] !== undefined;
+
+  return (
+    <div className="text-xs leading-relaxed">
+      <button
+        type="button"
+        onClick={() => onToggleCollapse(variation.id)}
+        aria-label={collapsed ? 'Expand variation' : 'Collapse variation'}
+        className="mr-1 inline-flex items-center rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 align-middle"
+      >
+        {collapsed ? (
+          <ChevronRight className="h-3 w-3" />
+        ) : (
+          <ChevronDown className="h-3 w-3" />
+        )}
+      </button>
+      {variation.preComments.length > 0 && (
+        <span className="mx-1 text-xs italic text-slate-400">
+          {variation.preComments.join(' ')}
+        </span>
+      )}
+      <MoveButton
+        nodeId={variation.id}
+        san={variation.san}
+        ply={variation.ply}
+        startTurnOffset={startTurnOffset}
+        nags={variation.nags}
+        showNumber={true}
+        isActive={variation.id === activeNodeId}
+        onSelectNode={onSelectNode}
+      />{' '}
+      {!collapsed && vComment && (
+        <span
+          className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
+            vIsEdited
+              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+              : 'text-slate-400'
+          }`}
+        >
+          {vComment}
+        </span>
+      )}
+      {!collapsed && (
+        <LineMoves
+          node={variation}
+          forceNum={Boolean(vComment)}
+          startTurnOffset={startTurnOffset}
+          activeNodeId={activeNodeId}
+          activePathIds={activePathIds}
+          nodeEdits={nodeEdits}
+          collapsedIds={collapsedIds}
+          onSelectNode={onSelectNode}
+          onToggleCollapse={onToggleCollapse}
+        />
+      )}
+    </div>
+  );
+});
+
+const LineMoves = memo(function LineMoves({
+  node,
+  forceNum,
+  startTurnOffset,
+  activeNodeId,
+  activePathIds,
+  nodeEdits,
+  collapsedIds,
+  onSelectNode,
+  onToggleCollapse,
+}: LineMovesProps) {
+  if (node.children.length === 0) return null;
+
+  const elements: React.ReactNode[] = [];
+  let current: CourseNode | undefined = node;
+  let showNum = forceNum;
+
+  while (current && current.children.length > 0) {
+    const main: CourseNode = current.children[0]!;
+    const variations = current.children.slice(1);
+    const comment = getEffectiveComment(main, nodeEdits);
+    const isEdited = nodeEdits[main.id] !== undefined;
+
+    elements.push(
+      <span key={main.id} className="inline">
+        {main.preComments.length > 0 && (
+          <span className="mx-1 text-xs italic text-slate-400">
+            {main.preComments.join(' ')}
+          </span>
+        )}
+        <MoveButton
+          nodeId={main.id}
+          san={main.san}
+          ply={main.ply}
+          startTurnOffset={startTurnOffset}
+          nags={main.nags}
+          showNumber={showNum}
+          isActive={main.id === activeNodeId}
+          onSelectNode={onSelectNode}
+        />{' '}
+        {comment && (
+          <span
+            className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
+              isEdited
+                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                : 'text-slate-400'
+            }`}
+          >
+            {comment}
+          </span>
+        )}
+      </span>,
+    );
+
+    if (variations.length > 0) {
+      const hasScratchVar = variations.some((v) => isScratchNodeId(v.id));
+      elements.push(
+        <div
+          key={`${main.id}-vars`}
+          style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 28px' }}
+          className={`my-1 ml-3 border-l-2 pl-2.5 space-y-1 ${
+            hasScratchVar ? 'border-sky-500/50' : 'border-slate-700/70'
+          }`}
+        >
+          {variations.map((v) => {
+            const inActiveBranch = activePathIds?.has(v.id) ?? false;
+            return (
+              <VariationItem
+                key={v.id}
+                variation={v}
+                collapsed={collapsedIds.has(v.id)}
+                startTurnOffset={startTurnOffset}
+                activeNodeId={inActiveBranch ? activeNodeId : null}
+                activePathIds={inActiveBranch ? activePathIds : null}
+                nodeEdits={nodeEdits}
+                collapsedIds={collapsedIds}
+                onSelectNode={onSelectNode}
+                onToggleCollapse={onToggleCollapse}
+              />
+            );
+          })}
+        </div>,
+      );
+    }
+
+    showNum = variations.length > 0 || comment.length > 0;
+    current = main;
+  }
+
+  return <>{elements}</>;
+});
+
 export const MoveTree = memo(function MoveTree({
   root,
   activeNodeId,
@@ -114,9 +312,24 @@ export const MoveTree = memo(function MoveTree({
     setCollapsedIds(new Set());
   }, [root.id]);
 
+  const { allVariationIds, ancestorVariationsById, parentById } = useMemo(
+    () => buildTreeIndexData(root),
+    [root],
+  );
+
+  const activePathIds = useMemo(() => {
+    const set = new Set<string>();
+    let curr: string | null | undefined = activeNodeId;
+    while (curr) {
+      set.add(curr);
+      curr = parentById.get(curr);
+    }
+    return set;
+  }, [parentById, activeNodeId]);
+
   useEffect(() => {
-    const ancestors = findAncestorVariationIds(root, activeNodeId);
-    if (ancestors.length > 0) {
+    const ancestors = ancestorVariationsById.get(activeNodeId);
+    if (ancestors && ancestors.length > 0) {
       setCollapsedIds((prev) => {
         let hasCollapsed = false;
         for (const id of ancestors) {
@@ -131,23 +344,7 @@ export const MoveTree = memo(function MoveTree({
         return next;
       });
     }
-  }, [root, activeNodeId]);
-
-  const allVariationIds = useMemo(() => {
-    const ids: string[] = [];
-    const collect = (node: CourseNode) => {
-      if (node.children.length > 1) {
-        for (const v of node.children.slice(1)) {
-          ids.push(v.id);
-        }
-      }
-      for (const c of node.children) {
-        collect(c);
-      }
-    };
-    collect(root);
-    return ids;
-  }, [root]);
+  }, [ancestorVariationsById, activeNodeId]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -163,16 +360,16 @@ export const MoveTree = memo(function MoveTree({
     } else if (elRect.bottom > parentRect.bottom) {
       scrollParent.scrollTop += elRect.bottom - parentRect.bottom + 8;
     }
-  }, [activeNodeId]);
+  }, [activeNodeId, collapsedIds]);
 
-  const toggleCollapse = (id: string) => {
+  const toggleCollapse = useCallback((id: string) => {
     setCollapsedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const allCollapsed =
     allVariationIds.length > 0 && allVariationIds.every((id) => collapsedIds.has(id));
@@ -183,114 +380,6 @@ export const MoveTree = memo(function MoveTree({
     } else {
       setCollapsedIds(new Set(allVariationIds));
     }
-  };
-
-  const renderMoveLabel = (node: CourseNode, showNumber: boolean) => (
-    <MoveButton
-      nodeId={node.id}
-      san={node.san}
-      ply={node.ply}
-      startTurnOffset={startTurnOffset}
-      nags={node.nags}
-      showNumber={showNumber}
-      isActive={node.id === activeNodeId}
-      onSelectNode={onSelectNode}
-    />
-  );
-
-  const renderLine = (node: CourseNode, forceNum: boolean, depth: number): React.ReactNode => {
-    if (node.children.length === 0) return null;
-
-    const elements: React.ReactNode[] = [];
-    let current: CourseNode | undefined = node;
-    let showNum = forceNum;
-
-    while (current && current.children.length > 0) {
-      const main: CourseNode = current.children[0]!;
-      const variations = current.children.slice(1);
-      const comment = getEffectiveComment(main, nodeEdits);
-      const isEdited = nodeEdits[main.id] !== undefined;
-
-      elements.push(
-        <span key={main.id} className="inline">
-          {main.preComments.length > 0 && (
-            <span className="mx-1 text-xs italic text-slate-400">
-              {main.preComments.join(' ')}
-            </span>
-          )}
-          {renderMoveLabel(main, showNum)}{' '}
-          {comment && (
-            <span
-              className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
-                isEdited
-                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                  : 'text-slate-400'
-              }`}
-            >
-              {comment}
-            </span>
-          )}
-        </span>,
-      );
-
-      if (variations.length > 0) {
-        const hasScratchVar = variations.some((v) => isScratchNodeId(v.id));
-        elements.push(
-          <div
-            key={`${main.id}-vars`}
-            style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 28px' }}
-            className={`my-1 ml-3 border-l-2 pl-2.5 space-y-1 ${
-              hasScratchVar ? 'border-sky-500/50' : 'border-slate-700/70'
-            }`}
-          >
-            {variations.map((v) => {
-              const collapsed = collapsedIds.has(v.id);
-              const vComment = getEffectiveComment(v, nodeEdits);
-              const vIsEdited = nodeEdits[v.id] !== undefined;
-              return (
-                <div key={v.id} className="text-xs leading-relaxed">
-                  <button
-                    type="button"
-                    onClick={() => toggleCollapse(v.id)}
-                    aria-label={collapsed ? 'Expand variation' : 'Collapse variation'}
-                    className="mr-1 inline-flex items-center rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 align-middle"
-                  >
-                    {collapsed ? (
-                      <ChevronRight className="h-3 w-3" />
-                    ) : (
-                      <ChevronDown className="h-3 w-3" />
-                    )}
-                  </button>
-                  {v.preComments.length > 0 && (
-                    <span className="mx-1 text-xs italic text-slate-400">
-                      {v.preComments.join(' ')}
-                    </span>
-                  )}
-                  {renderMoveLabel(v, true)}{' '}
-                  {!collapsed && vComment && (
-                    <span
-                      className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
-                        vIsEdited
-                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {vComment}
-                    </span>
-                  )}
-                  {!collapsed && renderLine(v, Boolean(vComment), depth + 1)}
-                </div>
-              );
-            })}
-          </div>,
-        );
-      }
-
-      showNum = variations.length > 0 || comment.length > 0;
-      current = main;
-    }
-
-    return elements;
   };
 
   const rootComment = getEffectiveComment(root, nodeEdits);
@@ -331,7 +420,19 @@ export const MoveTree = memo(function MoveTree({
       {root.children.length === 0 ? (
         <p className="text-xs italic text-slate-400">Text-only chapter (no moves).</p>
       ) : (
-        <div className="text-sm leading-7">{renderLine(root, true, 0)}</div>
+        <div className="text-sm leading-7">
+          <LineMoves
+            node={root}
+            forceNum={true}
+            startTurnOffset={startTurnOffset}
+            activeNodeId={activeNodeId}
+            activePathIds={activePathIds}
+            nodeEdits={nodeEdits}
+            collapsedIds={collapsedIds}
+            onSelectNode={onSelectNode}
+            onToggleCollapse={toggleCollapse}
+          />
+        </div>
       )}
     </div>
   );

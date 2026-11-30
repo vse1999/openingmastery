@@ -13,21 +13,42 @@ export interface EngineLine {
   pvSan: string[];
 }
 
-function uciLineToSan(fen: string, pvUci: string[]): string[] {
-  const setup = parseFen(fen);
-  if (setup.isErr) return pvUci;
-  const chessRes = Chess.fromSetup(setup.value);
-  if (chessRes.isErr) return pvUci;
+function uciLinesToSan(
+  fen: string,
+  items: Array<{ pvUci: string[] }>,
+  previousSanByMpv: Map<number, { pvUci: string[]; pvSan: string[] }>,
+  mpvs: number[],
+): string[][] {
+  let basePos: Chess | null = null;
+  return items.map((item, idx) => {
+    const mpv = mpvs[idx]!;
+    const prev = previousSanByMpv.get(mpv);
+    if (
+      prev &&
+      prev.pvUci.length === item.pvUci.length &&
+      prev.pvUci.every((u, i) => u === item.pvUci[i])
+    ) {
+      return prev.pvSan;
+    }
 
-  const pos = chessRes.value;
-  const sans: string[] = [];
-  for (const uci of pvUci.slice(0, 8)) {
-    const move = parseUci(uci);
-    if (!move || !pos.isLegal(move)) break;
-    sans.push(makeSan(pos, move));
-    pos.play(move);
-  }
-  return sans;
+    if (!basePos) {
+      const setup = parseFen(fen);
+      if (setup.isErr) return item.pvUci;
+      const chessRes = Chess.fromSetup(setup.value);
+      if (chessRes.isErr) return item.pvUci;
+      basePos = chessRes.value;
+    }
+
+    const pos = basePos.clone();
+    const sans: string[] = [];
+    for (const uci of item.pvUci.slice(0, 8)) {
+      const move = parseUci(uci);
+      if (!move || !pos.isLegal(move)) break;
+      sans.push(makeSan(pos, move));
+      pos.play(move);
+    }
+    return sans;
+  });
 }
 
 interface RawInfo {
@@ -47,8 +68,12 @@ export function useStockfish(
   const workerRef = useRef<Worker | null>(null);
   const fenRef = useRef(fen);
   fenRef.current = fen;
+  const isBlackTurnRef = useRef(fen.split(' ')[1] === 'b');
+  isBlackTurnRef.current = fen.split(' ')[1] === 'b';
   const multiPvRef = useRef(multiPv);
   multiPvRef.current = multiPv;
+  const appliedMultiPvRef = useRef<number | null>(null);
+  const pendingReadyCountRef = useRef(0);
   const pendingRawRef = useRef<Map<number, RawInfo>>(new Map());
   const rafIdRef = useRef<number>(0);
   const searchingActiveRef = useRef(false);
@@ -100,20 +125,29 @@ export function useStockfish(
 
           setLines((prev) => {
             const byMpv = new Map<number, EngineLine>();
+            const prevSanMap = new Map<number, { pvUci: string[]; pvSan: string[] }>();
             for (const existing of prev) {
               if (existing.multipv <= activeMultiPv) {
                 byMpv.set(existing.multipv, existing);
+                prevSanMap.set(existing.multipv, { pvUci: existing.pvUci, pvSan: existing.pvSan });
               }
             }
-            for (const item of batch) {
-              if (item.multipv > activeMultiPv) continue;
+            const validBatch = batch.filter((item) => item.multipv <= activeMultiPv);
+            const sansList = uciLinesToSan(
+              activeFen,
+              validBatch,
+              prevSanMap,
+              validBatch.map((b) => b.multipv),
+            );
+            for (let i = 0; i < validBatch.length; i++) {
+              const item = validBatch[i]!;
               byMpv.set(item.multipv, {
                 multipv: item.multipv,
                 depth: item.depth,
                 scoreCp: item.scoreCp,
                 scoreMate: item.scoreMate,
                 pvUci: item.pvUci,
-                pvSan: uciLineToSan(activeFen, item.pvUci),
+                pvSan: sansList[i]!,
               });
             }
             return Array.from(byMpv.values()).sort((a, b) => a.multipv - b.multipv);
@@ -125,17 +159,24 @@ export function useStockfish(
         if (cancelled) return;
         const msg = typeof ev.data === 'string' ? ev.data : '';
         if (msg === 'uciok') {
-          worker.postMessage(`setoption name MultiPV value ${multiPvRef.current}`);
+          const initialMultiPv = multiPvRef.current;
+          appliedMultiPvRef.current = initialMultiPv;
+          worker.postMessage(`setoption name MultiPV value ${initialMultiPv}`);
+          pendingReadyCountRef.current++;
           worker.postMessage('isready');
         } else if (msg === 'readyok') {
+          pendingReadyCountRef.current = Math.max(0, pendingReadyCountRef.current - 1);
           setReady(true);
-          const cb = onReadyOkRef.current;
-          if (cb) {
-            onReadyOkRef.current = null;
-            cb();
+          if (pendingReadyCountRef.current === 0) {
+            const cb = onReadyOkRef.current;
+            if (cb) {
+              onReadyOkRef.current = null;
+              cb();
+            }
           }
         } else if (msg.startsWith('info ') && msg.includes(' pv ')) {
           if (!searchingActiveRef.current) return;
+          if (msg.includes(' upperbound ') || msg.includes(' lowerbound ')) return;
           const depthMatch = /\bdepth (\d+)/.exec(msg);
           const multipvMatch = /\bmultipv (\d+)/.exec(msg);
           const cpMatch = /\bscore cp (-?\d+)/.exec(msg);
@@ -147,8 +188,7 @@ export function useStockfish(
           const mpv = multipvMatch ? Number(multipvMatch[1]) : 1;
           const pvUci = pvMatch[1]!.trim().split(/\s+/);
 
-          const isBlackTurn = fenRef.current.split(' ')[1] === 'b';
-          const sign = isBlackTurn ? -1 : 1;
+          const sign = isBlackTurnRef.current ? -1 : 1;
 
           pendingRawRef.current.set(mpv, {
             multipv: mpv,
@@ -172,6 +212,8 @@ export function useStockfish(
         }
       };
 
+      pendingReadyCountRef.current = 0;
+      appliedMultiPvRef.current = null;
       worker.postMessage('uci');
 
       return () => {
@@ -207,10 +249,14 @@ export function useStockfish(
       onReadyOkRef.current = () => {
         if (effectCancelled) return;
         searchingActiveRef.current = true;
-        worker.postMessage(`setoption name MultiPV value ${multiPv}`);
+        if (appliedMultiPvRef.current !== multiPv) {
+          appliedMultiPvRef.current = multiPv;
+          worker.postMessage(`setoption name MultiPV value ${multiPv}`);
+        }
         worker.postMessage(`position fen ${fen}`);
         worker.postMessage(`go depth ${depth}`);
       };
+      pendingReadyCountRef.current++;
       worker.postMessage('isready');
     }, 60);
 

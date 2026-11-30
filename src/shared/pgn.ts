@@ -4,18 +4,25 @@ import { parsePgn, startingPosition, type ChildNode, type PgnNodeData } from 'ch
 import { parseSan } from 'chessops/san';
 import { makeUci } from 'chessops/util';
 import { detectChapterColor, detectCourseColor } from './colorDetect';
-import { makeNodeId, stableHash } from './hash';
-import type {
-  ArrowColor,
-  BoardArrow,
-  BoardHighlight,
-  ChapterData,
-  ChapterMeta,
-  CourseIndex,
-  CourseNode,
+import {
+  finalizeStableHash,
+  initStableHash,
+  stableHash,
+  type StableHashState,
+  stepNodeIdHash,
+} from './hash';
+import {
+  MAX_PGN_BYTES,
+  type ArrowColor,
+  type BoardArrow,
+  type BoardHighlight,
+  type ChapterData,
+  type ChapterMeta,
+  type CourseIndex,
+  type CourseNode,
 } from './types';
 
-export const MAX_PGN_BYTES = 5 * 1024 * 1024; // 5 MB
+export { MAX_PGN_BYTES };
 
 export type PgnEncoding = 'utf-8' | 'utf-8-bom' | 'windows-1252';
 
@@ -55,7 +62,20 @@ export interface ExtractedComment {
   tquTags: string[];
 }
 
+const INITIAL_FEN_KEY = INITIAL_FEN.split(' ').slice(0, 4).join(' ');
+const EXERCISE_KEYWORD_RE = /\b(exercise|puzzle|test|quiz|tactic)\b/i;
+const MAX_TRANSITION_CACHE = 20_000;
+
 export function extractCommentAnnotations(rawComment: string): ExtractedComment {
+  if (!rawComment.includes('[%')) {
+    return {
+      cleanText: rawComment.replace(/\s+/g, ' ').trim(),
+      arrows: [],
+      highlights: [],
+      tquTags: [],
+    };
+  }
+
   const arrows: BoardArrow[] = [];
   const highlights: BoardHighlight[] = [];
   const tquTags: string[] = [];
@@ -140,12 +160,12 @@ function checkIsExercise(
   title: string,
   startFen: string,
   root: CourseNode,
+  hasTqu?: boolean,
 ): boolean {
-  if (headers.SetUp === '1' || startFen.split(' ').slice(0, 4).join(' ') !== INITIAL_FEN.split(' ').slice(0, 4).join(' ')) {
+  if (headers.SetUp === '1' || startFen.split(' ').slice(0, 4).join(' ') !== INITIAL_FEN_KEY) {
     return true;
   }
 
-  const keywordRegex = /\b(exercise|puzzle|test|quiz|tactic)\b/i;
   const textToCheck = [
     title,
     headers.Event,
@@ -155,8 +175,12 @@ function checkIsExercise(
   ]
     .filter(Boolean)
     .join(' ');
-  if (keywordRegex.test(textToCheck)) {
+  if (EXERCISE_KEYWORD_RE.test(textToCheck)) {
     return true;
+  }
+
+  if (hasTqu !== undefined) {
+    return hasTqu;
   }
 
   const stack: CourseNode[] = [root];
@@ -289,6 +313,10 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
   const chapters: ChapterData[] = [];
   const chapterMetas: ChapterMeta[] = [];
   const total = parsedGames.length;
+  const transitionCache = new Map<
+    string,
+    { uci: string; san: string; fen: string; turn: 'w' | 'b' }
+  >();
 
   for (let gameIdx = 0; gameIdx < total; gameIdx++) {
     if (options.onProgress && (gameIdx % 5 === 0 || gameIdx === total - 1)) {
@@ -301,16 +329,27 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
       headers[k] = v;
     }
 
-    // Validate starting position
-    const setupRes = startingPosition(game.headers);
-    if (setupRes.isErr) {
-      skippedGames++;
-      warnings.push(`Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}") skipped: invalid starting FEN/SetUp.`);
-      continue;
+    let startPos: Chess | null = null;
+    let startFen: string;
+    let startTurn: 'w' | 'b';
+    if (!headers.FEN && !headers.Variant && headers.SetUp !== '1') {
+      startFen = INITIAL_FEN;
+      startTurn = 'w';
+    } else {
+      // Validate starting position
+      const setupRes = startingPosition(game.headers);
+      if (setupRes.isErr) {
+        skippedGames++;
+        warnings.push(
+          `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}") skipped: invalid starting FEN/SetUp.`,
+        );
+        continue;
+      }
+      startPos = setupRes.value;
+      startFen = makeFen(startPos.toSetup());
+      startTurn = startPos.turn === 'white' ? 'w' : 'b';
     }
 
-    const startPos = setupRes.value;
-    const startFen = makeFen(startPos.toSetup());
     const chapterIdx = chapters.length;
     const chapterId = stableHash(`${courseId}:ch:${chapterIdx}`);
     const title = pickChapterTitle(headers, chapterIdx);
@@ -329,13 +368,14 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
       rootTquTags.push(...ext.tquTags);
     }
 
+    const rootHashState = initStableHash(`${chapterId}::`);
     const root: CourseNode = {
-      id: makeNodeId(chapterId, []),
+      id: finalizeStableHash(rootHashState),
       san: '',
       uci: '',
       fen: startFen,
       ply: 0,
-      turn: startPos.turn === 'white' ? 'w' : 'b',
+      turn: startTurn,
       nags: [],
       preComments: rootPreComments,
       comments: rootComments,
@@ -347,48 +387,96 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
     };
 
     let brokenGameError: string | null = null;
+    let hasTqu = rootTquTags.length > 0;
 
     const walkChildren = (
       pgnNode: { children: ChildNode<PgnNodeData>[] },
       parentCourseNode: CourseNode,
-      pos: Chess,
-      uciPath: string[],
+      posOrNull: Chess | null,
+      parentHashState: StableHashState,
       ply: number,
     ) => {
-      for (const child of pgnNode.children) {
+      let reusablePos = posOrNull;
+      const childCount = pgnNode.children.length;
+
+      for (let ci = 0; ci < childCount; ci++) {
+        const child = pgnNode.children[ci]!;
+        const isLastChild = ci === childCount - 1;
         const data = child.data;
         const isNull = data.san === '--' || data.san === 'Z0';
 
-        let nextPos: Chess | null = null;
-        let uci = '';
-        let san = data.san;
+        const cacheKey = `${parentCourseNode.fen}|${isNull ? '--' : data.san}`;
+        const cached = transitionCache.get(cacheKey);
 
-        if (isNull) {
-          nextPos = applyNullMove(pos);
-          uci = '--';
-          san = '--';
+        let nextPos: Chess | null = null;
+        let uci: string;
+        let san: string;
+        let nextFen: string;
+        let nextTurn: 'w' | 'b';
+
+        if (cached) {
+          uci = cached.uci;
+          san = cached.san;
+          nextFen = cached.fen;
+          nextTurn = cached.turn;
         } else {
-          const move = parseSan(pos, data.san);
-          if (!move) {
-            const msg = `Game ${gameIdx + 1} ("${title}"): illegal move "${data.san}" at ply ${ply + 1}`;
-            warnings.push(msg);
-            if (ply === 0 && parentCourseNode.children.length === 0) {
-              brokenGameError = msg;
+          if (!reusablePos) {
+            if (parentCourseNode.fen === INITIAL_FEN) {
+              reusablePos = Chess.default();
+            } else {
+              const setupRes = parseFen(parentCourseNode.fen);
+              if (setupRes.isErr) {
+                warnings.push(`Game ${gameIdx + 1} ("${title}"): invalid position after "${data.san}"`);
+                continue;
+              }
+              const posRes = Chess.fromSetup(setupRes.value);
+              if (posRes.isErr) {
+                warnings.push(`Game ${gameIdx + 1} ("${title}"): invalid position after "${data.san}"`);
+                continue;
+              }
+              reusablePos = posRes.value;
             }
+          }
+
+          if (isNull) {
+            nextPos = applyNullMove(reusablePos);
+            uci = '--';
+            san = '--';
+          } else {
+            const move = parseSan(reusablePos, data.san);
+            if (!move) {
+              const msg = `Game ${gameIdx + 1} ("${title}"): illegal move "${data.san}" at ply ${ply + 1}`;
+              warnings.push(msg);
+              if (ply === 0 && parentCourseNode.children.length === 0) {
+                brokenGameError = msg;
+              }
+              continue;
+            }
+            if (isLastChild) {
+              reusablePos.play(move);
+              nextPos = reusablePos;
+              reusablePos = null;
+            } else {
+              nextPos = reusablePos.clone();
+              nextPos.play(move);
+            }
+            uci = makeUci(move);
+            san = data.san;
+          }
+
+          if (!nextPos) {
+            warnings.push(`Game ${gameIdx + 1} ("${title}"): invalid position after "${data.san}"`);
             continue;
           }
-          nextPos = pos.clone();
-          nextPos.play(move);
-          uci = makeUci(move);
+
+          nextFen = makeFen(nextPos.toSetup());
+          nextTurn = nextPos.turn === 'white' ? 'w' : 'b';
+          if (transitionCache.size < MAX_TRANSITION_CACHE) {
+            transitionCache.set(cacheKey, { uci, san, fen: nextFen, turn: nextTurn });
+          }
         }
 
-        if (!nextPos) {
-          warnings.push(`Game ${gameIdx + 1} ("${title}"): invalid position after "${data.san}"`);
-          continue;
-        }
-
-        const nextPath = [...uciPath, uci];
-        const nextFen = makeFen(nextPos.toSetup());
+        const nextHashState = stepNodeIdHash(parentHashState, uci, ply === 0);
 
         const preComments: string[] = [];
         const comments: string[] = [];
@@ -414,44 +502,48 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
             tquTags.push(...ext.tquTags);
           }
         }
-
-        const courseNode: CourseNode = {
-          id: makeNodeId(chapterId, nextPath),
-          san,
-          uci,
-          fen: nextFen,
-          ply: ply + 1,
-          turn: nextPos.turn === 'white' ? 'w' : 'b',
-          nags: data.nags ? [...data.nags] : [],
-          preComments,
-          comments,
-          arrows,
-          highlights,
-          tquTags,
-          isNullMove: isNull,
-          children: [],
-        };
+        if (tquTags.length > 0) {
+          hasTqu = true;
+        }
 
         // Merge duplicate move if same UCI already exists as sibling
         const existing = parentCourseNode.children.find((c) => c.uci === uci);
         if (existing) {
           existing.comments.push(...comments);
           existing.preComments.push(...preComments);
-          for (const nag of courseNode.nags) {
-            if (!existing.nags.includes(nag)) existing.nags.push(nag);
+          if (data.nags) {
+            for (const nag of data.nags) {
+              if (!existing.nags.includes(nag)) existing.nags.push(nag);
+            }
           }
           existing.arrows.push(...arrows);
           existing.highlights.push(...highlights);
           existing.tquTags.push(...tquTags);
-          walkChildren(child, existing, nextPos, nextPath, ply + 1);
+          walkChildren(child, existing, nextPos, nextHashState, ply + 1);
         } else {
+          const courseNode: CourseNode = {
+            id: finalizeStableHash(nextHashState),
+            san,
+            uci,
+            fen: nextFen,
+            ply: ply + 1,
+            turn: nextTurn,
+            nags: data.nags ? [...data.nags] : [],
+            preComments,
+            comments,
+            arrows,
+            highlights,
+            tquTags,
+            isNullMove: isNull,
+            children: [],
+          };
           parentCourseNode.children.push(courseNode);
-          walkChildren(child, courseNode, nextPos, nextPath, ply + 1);
+          walkChildren(child, courseNode, nextPos, nextHashState, ply + 1);
         }
       }
     };
 
-    walkChildren(game.moves, root, startPos, [], 0);
+    walkChildren(game.moves, root, startPos, rootHashState, 0);
 
     if (brokenGameError && root.children.length === 0) {
       skippedGames++;
@@ -460,7 +552,7 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
 
     const counts = countLinesAndMoves(root);
     const detectedColor = detectChapterColor(headers, root);
-    const isExercise = checkIsExercise(headers, title, startFen, root);
+    const isExercise = checkIsExercise(headers, title, startFen, root, hasTqu);
 
     const chapterData: ChapterData = {
       idx: chapterIdx,

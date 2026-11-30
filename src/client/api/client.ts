@@ -63,10 +63,17 @@ const indexCache = new Map<string, CourseIndex>();
 const nodeEditsCache = new Map<string, Record<string, string>>();
 const inFlightIndex = new Map<string, Promise<CourseIndex>>();
 const inFlightChunk = new Map<string, Promise<ChapterData[]>>();
+const inFlightNodeEdits = new Map<string, Promise<{ nodeEdits: Record<string, string> }>>();
+let bootstrapDashboardFresh = false;
 
 let bootstrapPromise: Promise<BootstrapResponse> | null =
   typeof window !== 'undefined'
-    ? apiFetch<BootstrapResponse>('/api/auth/bootstrap?tzOffset=' + new Date().getTimezoneOffset())
+    ? apiFetch<BootstrapResponse>('/api/auth/bootstrap?tzOffset=' + new Date().getTimezoneOffset()).then(
+        (res) => {
+          if (res.dashboard) bootstrapDashboardFresh = true;
+          return res;
+        },
+      )
     : null;
 
 export async function runPool<T>(
@@ -100,11 +107,21 @@ export const api = {
 
   getBootstrap(forceRefresh = false): Promise<BootstrapResponse> {
     if (forceRefresh || !bootstrapPromise) {
+      bootstrapDashboardFresh = false;
       bootstrapPromise = apiFetch<BootstrapResponse>(
         '/api/auth/bootstrap?tzOffset=' + new Date().getTimezoneOffset(),
-      );
+      ).then((res) => {
+        if (res.dashboard) bootstrapDashboardFresh = true;
+        return res;
+      });
     }
     return bootstrapPromise;
+  },
+
+  consumeBootstrapDashboard(): boolean {
+    if (!bootstrapDashboardFresh) return false;
+    bootstrapDashboardFresh = false;
+    return true;
   },
 
   getCachedDashboard(): DashboardStats | null {
@@ -131,6 +148,8 @@ export const api = {
     nodeEditsCache.clear();
     inFlightIndex.clear();
     inFlightChunk.clear();
+    inFlightNodeEdits.clear();
+    bootstrapDashboardFresh = false;
     try {
       localStorage.removeItem(DASHBOARD_CACHE_KEY);
     } catch {
@@ -203,6 +222,7 @@ export const api = {
     indexCache.delete(courseId);
     inFlightIndex.delete(courseId);
     nodeEditsCache.delete(courseId);
+    inFlightNodeEdits.delete(courseId);
     for (const key of chunkCache.keys()) {
       if (key.startsWith(`${courseId}:`)) {
         chunkCache.delete(key);
@@ -238,8 +258,32 @@ export const api = {
   },
 
   getNodeEdits(courseId: string, chapterIdx?: number): Promise<{ nodeEdits: Record<string, string> }> {
-    const qs = chapterIdx !== undefined ? `?chapterIdx=${chapterIdx}` : '';
-    return apiFetch<{ nodeEdits: Record<string, string> }>(`/api/courses/${courseId}/node-edits${qs}`);
+    if (chapterIdx !== undefined) {
+      return apiFetch<{ nodeEdits: Record<string, string> }>(
+        `/api/courses/${courseId}/node-edits?chapterIdx=${chapterIdx}`,
+      );
+    }
+
+    const cached = nodeEditsCache.get(courseId);
+    if (cached) {
+      setLru(nodeEditsCache, courseId, cached, MAX_INDEX_CACHE);
+      return Promise.resolve({ nodeEdits: cached });
+    }
+    const existing = inFlightNodeEdits.get(courseId);
+    if (existing) return existing;
+
+    const promise = apiFetch<{ nodeEdits: Record<string, string> }>(
+      `/api/courses/${courseId}/node-edits`,
+    )
+      .then((res) => {
+        setLru(nodeEditsCache, courseId, res.nodeEdits, MAX_INDEX_CACHE);
+        return res;
+      })
+      .finally(() => {
+        inFlightNodeEdits.delete(courseId);
+      });
+    inFlightNodeEdits.set(courseId, promise);
+    return promise;
   },
 
   async getCourseBundle(
@@ -256,6 +300,7 @@ export const api = {
         if (chapter) {
           setLru(indexCache, courseId, cachedIdx, MAX_INDEX_CACHE);
           setLru(chunkCache, `${courseId}:${chunkIdx}`, cachedChunk, MAX_CHUNK_CACHE);
+          setLru(nodeEditsCache, courseId, cachedEdits, MAX_INDEX_CACHE);
           return { index: cachedIdx, chapter, nodeEdits: cachedEdits };
         }
       }
@@ -265,7 +310,7 @@ export const api = {
       `/api/courses/${courseId}/index?chapterIdx=${chapterIdx}`,
     );
     setLru(indexCache, courseId, res.index, MAX_INDEX_CACHE);
-    nodeEditsCache.set(courseId, res.nodeEdits);
+    setLru(nodeEditsCache, courseId, res.nodeEdits, MAX_INDEX_CACHE);
 
     if (res.chunk) {
       setLru(chunkCache, `${courseId}:${res.chunkIdx}`, res.chunk, MAX_CHUNK_CACHE);
@@ -403,13 +448,8 @@ export const api = {
     });
     const cached = nodeEditsCache.get(courseId);
     if (cached) {
-      const next = { ...cached };
-      if (comment.trim()) {
-        next[nodeId] = comment;
-      } else {
-        delete next[nodeId];
-      }
-      nodeEditsCache.set(courseId, next);
+      const next = { ...cached, [nodeId]: comment };
+      setLru(nodeEditsCache, courseId, next, MAX_INDEX_CACHE);
     }
     return res;
   },

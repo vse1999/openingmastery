@@ -21,7 +21,7 @@ import type {
   CourseSummary,
   PuzzleStats,
 } from '@shared/types';
-import { api } from '../api/client';
+import { api, runPool } from '../api/client';
 import { ChessBoard } from '../components/ChessBoard';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
@@ -92,17 +92,16 @@ export function PuzzlesPage() {
           ? courseRes.courses
           : courseRes.courses.filter((c) => c.id === selectedCourseId);
 
-      const loaded = await Promise.all(
-        targetCourses.map(async (course) => {
-          const idx = await api.getCourseIndex(course.id);
-          const [rawChapters, editsRes] = await Promise.all([
-            api.loadAllCourseChapters(idx),
-            api.getNodeEdits(course.id),
-          ]);
-          const allCourseChapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
-          return { course, idx, allCourseChapters };
-        }),
-      );
+      const loaded: LoadedPuzzleCourseBundle[] = new Array(targetCourses.length);
+      await runPool(targetCourses, 2, async (course, i) => {
+        const idx = await api.getCourseIndex(course.id);
+        const [rawChapters, editsRes] = await Promise.all([
+          api.loadAllCourseChapters(idx),
+          api.getNodeEdits(course.id),
+        ]);
+        const allCourseChapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
+        loaded[i] = { course, idx, allCourseChapters };
+      });
       if (loadSeqRef.current !== seq) return;
 
       lapsesRef.current = puzzleStats.lapsesByCardKey;
@@ -202,6 +201,7 @@ export function PuzzlesPage() {
 
   const recordResult = useCallback(
     async (courseId: string, cardId: string | null, success: boolean) => {
+      const reqSeq = loadSeqRef.current;
       try {
         setActionError(null);
         const res = await api.recordPuzzleResult({
@@ -210,6 +210,7 @@ export function PuzzlesPage() {
           rating: success ? Rating.Good : Rating.Again,
           statsCourseId: selectedCourseId === 'all' ? undefined : selectedCourseId,
         });
+        if (loadSeqRef.current !== reqSeq) return;
         lapsesRef.current = res.stats.lapsesByCardKey;
         setStats(res.stats);
         if (!success && cardId) {
@@ -226,6 +227,7 @@ export function PuzzlesPage() {
           );
         }
       } catch (err) {
+        if (loadSeqRef.current !== reqSeq) return;
         setActionError(err instanceof Error ? err.message : 'Failed to record puzzle result');
       }
     },
@@ -264,7 +266,7 @@ export function PuzzlesPage() {
     recordResult,
   ]);
 
-  const handleExerciseMove = (uci: string) => {
+  const handleExerciseMove = useCallback((uci: string) => {
     if (!activeExercise || solved || !isUserTurnInExercise) return;
     const expected = activeExercise.solutionPath[exStepIdx];
     if (!expected) return;
@@ -292,9 +294,9 @@ export function PuzzlesPage() {
         text: 'Not quite — try another move or use Hint / Show Solution.',
       });
     }
-  };
+  }, [activeExercise, solved, isUserTurnInExercise, exStepIdx, play, recordResult, failedAttempt]);
 
-  const handleFindMove = (uci: string) => {
+  const handleFindMove = useCallback((uci: string) => {
     if (!currentFind || solved) return;
     if (uci === currentFind.expectedUci) {
       play('complete');
@@ -327,7 +329,7 @@ export function PuzzlesPage() {
         text: 'Incorrect move. Try again or click Show Solution.',
       });
     }
-  };
+  }, [currentFind, solved, play, recordResult, failedAttempt]);
 
   const handleHint = () => {
     if (tab === 'exercises' && activeExercise) {
@@ -384,10 +386,19 @@ export function PuzzlesPage() {
         setExStepIdx(0);
       }
     } else {
-      const next = sampleWeightedPuzzle(findPool, Math.random, seenFindIds);
+      const poolExhausted = seenFindIds.size >= findPool.length;
+      const exclude = poolExhausted
+        ? currentFind && findPool.length > 1
+          ? new Set([currentFind.id])
+          : undefined
+        : seenFindIds;
+      const next = sampleWeightedPuzzle(findPool, Math.random, exclude);
       if (next) {
         setCurrentFind(next);
-        setSeenFindIds((prev) => new Set(prev).add(next.id));
+        setSeenFindIds((prev) => {
+          if (poolExhausted) return new Set([next.id]);
+          return new Set(prev).add(next.id);
+        });
       }
     }
   };

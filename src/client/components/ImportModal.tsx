@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AlertTriangle, FileUp, Loader2, X } from 'lucide-react';
-import { MAX_PGN_BYTES } from '@shared/pgn';
 import { enumerateChapterLines } from '@shared/training';
-import { CHAPTER_CHUNK_SIZE, type ChapterData, type CourseIndex } from '@shared/types';
+import {
+  CHAPTER_CHUNK_SIZE,
+  MAX_PGN_BYTES,
+  type ChapterData,
+  type CourseIndex,
+} from '@shared/types';
 import { api, runPool } from '../api/client';
 import type { ParseWorkerRequest, ParseWorkerResponse } from '../workers/pgnParser.worker';
 
@@ -151,6 +155,7 @@ export function ImportModal({
           label: `Creating ${parsed.courseIndex.name}...`,
         });
 
+        let createdNewCourseId: string | null = null;
         if (reimportCourseId) {
           const validLineIds = parsed.chapters.flatMap((ch) =>
             enumerateChapterLines(ch).map((l) => l.lineId),
@@ -163,6 +168,7 @@ export function ImportModal({
           );
         } else {
           await api.createCourse(parsed.courseIndex, bytesCopy.byteLength);
+          createdNewCourseId = targetId;
         }
         completedSteps++;
         setProgress({
@@ -176,19 +182,27 @@ export function ImportModal({
           ...chunks.map((chunk, chunkIdx) => () => api.uploadChapterChunk(targetId, chunkIdx, chunk)),
         ];
 
-        await runPool(uploadTasks, 6, async (task) => {
-          await task();
-          completedSteps++;
-          const chaptersDone = Math.min(
-            parsed.chapters.length,
-            Math.max(0, completedSteps - 2) * CHAPTER_CHUNK_SIZE,
-          );
-          setProgress({
-            current: completedSteps,
-            total: totalSteps,
-            label: `Uploading chapters (${chaptersDone}/${parsed.chapters.length})...`,
+        try {
+          await runPool(uploadTasks, 6, async (task) => {
+            await task();
+            completedSteps++;
+            const chaptersDone = Math.min(
+              parsed.chapters.length,
+              Math.max(0, completedSteps - 2) * CHAPTER_CHUNK_SIZE,
+            );
+            setProgress({
+              current: completedSteps,
+              total: totalSteps,
+              label: `Uploading chapters (${chaptersDone}/${parsed.chapters.length})...`,
+            });
           });
-        });
+          createdNewCourseId = null;
+        } catch (uploadErr) {
+          if (createdNewCourseId) {
+            await api.deleteCourse(createdNewCourseId).catch(() => {});
+          }
+          throw uploadErr;
+        }
 
         importedCount++;
       }

@@ -329,6 +329,7 @@ function createMockBucket(initial: Record<string, string> = {}) {
     expect(formatDateWithOffset(utcMs, 0)).toBe('2026-03-10');
     expect(formatDateWithOffset(utcMs, 300)).toBe('2026-03-09');
 
+    let batchCalls = 0;
     const insertedLogs: unknown[] = [];
     const mockDb = {
       prepare(sql: string) {
@@ -338,20 +339,20 @@ function createMockBucket(initial: Record<string, string> = {}) {
             boundArgs = args;
             return this;
           },
-          async raw() {
-            if (sql.includes('from "cards"')) {
-              return [['card-1', 2]];
+          async all() {
+            if (sql.includes('FROM cards')) {
+              return { results: [{ id: 'card-1', lapses: 2 }] };
             }
-            if (sql.includes('count(*)') && sql.includes('group by')) {
-              return [['card-1', 3]];
+            if (sql.includes('GROUP BY card_id')) {
+              return { results: [{ cardId: 'card-1', count: 3 }] };
             }
-            if (sql.includes('count(*)')) {
-              return [[2, 1]];
+            if (sql.includes('count(*) AS total')) {
+              return { results: [{ total: 2, correct: 1 }] };
             }
-            if (sql.includes('from "review_log"')) {
-              return [[1], [3]];
+            if (sql.includes('SELECT rating FROM review_log')) {
+              return { results: [{ rating: 1 }, { rating: 3 }] };
             }
-            return [];
+            return { results: [] };
           },
           async first() {
             if (sql.includes('FROM courses') && boundArgs[0] === 'c1') {
@@ -360,12 +361,21 @@ function createMockBucket(initial: Record<string, string> = {}) {
             return null;
           },
           async run() {
-            if (sql.startsWith('insert into "review_log"')) {
+            if (sql.startsWith('INSERT INTO review_log')) {
               insertedLogs.push(boundArgs);
             }
             return { success: true };
           },
         };
+      },
+      async batch(stmts: Array<{ all: () => Promise<{ results: unknown[] }>; run: () => Promise<unknown> }>) {
+        batchCalls++;
+        const out = [];
+        for (const s of stmts) {
+          await s.run();
+          out.push(await s.all());
+        }
+        return out;
       },
     } as unknown as D1Database;
 
@@ -391,6 +401,12 @@ function createMockBucket(initial: Record<string, string> = {}) {
     // 2 FSRS lapses + 3 failed puzzle attempts = 5
     expect(body.stats.lapsesByCardKey['card-1']).toBe(5);
     expect(insertedLogs.length).toBe(1);
+    expect(batchCalls).toBe(1);
+
+    // GET /api/puzzles/stats also uses a single batch() call
+    const statsRes = await app.request('/api/puzzles/stats', {}, env);
+    expect(statsRes.status).toBe(200);
+    expect(batchCalls).toBe(2);
   });
 
   it('returns 400 (not 500) on malformed JSON bodies', async () => {
@@ -543,5 +559,121 @@ function createMockBucket(initial: Record<string, string> = {}) {
       env,
     );
     expect(resEmpty.status).toBe(400);
+  });
+
+  it('GET /api/courses/:id/index?chapterIdx=0 returns nodeEdits across all chapters', async () => {
+    const { bucket } = createMockBucket({
+      'courses/c1/index.json': JSON.stringify({
+        id: 'c1',
+        name: 'Course 1',
+        color: 'white',
+        createdAt: 1000,
+        updatedAt: 1000,
+        chapters: [
+          {
+            idx: 0,
+            id: 'ch0',
+            title: 'Ch 0',
+            headers: {},
+            detectedColor: 'white',
+            colorOverride: null,
+            lineCount: 1,
+            isExercise: false,
+            startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+            moveCount: 1,
+          },
+          {
+            idx: 1,
+            id: 'ch1',
+            title: 'Ch 1',
+            headers: {},
+            detectedColor: 'white',
+            colorOverride: null,
+            lineCount: 1,
+            isExercise: false,
+            startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+            moveCount: 1,
+          },
+        ],
+      }),
+      'courses/c1/chunks/0.json': JSON.stringify([{ idx: 0, id: 'ch0' }, { idx: 1, id: 'ch1' }]),
+    });
+
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind() {
+            return this;
+          },
+          async all() {
+            if (sql.includes('FROM courses')) {
+              return { results: [{ id: 'c1', name: 'Course 1', color: 'white' }] };
+            }
+            if (sql.includes('FROM chapters')) {
+              return {
+                results: [
+                  { idx: 0, title: 'Ch 0', colorOverride: null },
+                  { idx: 1, title: 'Ch 1', colorOverride: null },
+                ],
+              };
+            }
+            if (sql.includes('FROM node_edits')) {
+              expect(sql).not.toContain('chapter_idx = ?');
+              return {
+                results: [
+                  { nodeId: 'n-ch0', comment: 'Note ch0' },
+                  { nodeId: 'n-ch1', comment: 'Note ch1' },
+                ],
+              };
+            }
+            return { results: [] };
+          },
+        };
+      },
+      async batch(stmts: Array<{ all: () => Promise<{ results: unknown[] }> }>) {
+        return Promise.all(stmts.map((s) => s.all()));
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb, BUCKET: bucket });
+    const res = await app.request('/api/courses/c1/index?chapterIdx=0', {}, env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { nodeEdits: Record<string, string> };
+    expect(body.nodeEdits).toEqual({
+      'n-ch0': 'Note ch0',
+      'n-ch1': 'Note ch1',
+    });
+  });
+
+  it('GET /api/explorer returns private Cache-Control header', async () => {
+    const cachedData = {
+      db: 'masters',
+      fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      white: 10,
+      draws: 5,
+      black: 5,
+      moves: [],
+    };
+    const mockDb = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          async raw() {
+            return [['masters:rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -', JSON.stringify(cachedData), Date.now() + 60_000]];
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb });
+    const res = await app.request(
+      `/api/explorer?db=masters&fen=${encodeURIComponent(cachedData.fen)}`,
+      {},
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('private, max-age=3600');
   });
 });

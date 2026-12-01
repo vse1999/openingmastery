@@ -11,6 +11,7 @@ interface EnginePanelProps {
   searching: boolean;
   lines: EngineLine[];
   error: string | null;
+  onSelectUci?: (uci: string) => void;
 }
 
 function formatScore(line: EngineLine): string {
@@ -34,6 +35,7 @@ export function EnginePanel({
   searching,
   lines,
   error,
+  onSelectUci,
 }: EnginePanelProps) {
   return (
     <div className="space-y-3">
@@ -96,13 +98,21 @@ export function EnginePanel({
 
       {enabled && lines.length > 0 && (
         <div className="space-y-1.5">
+          {onSelectUci && (
+            <p className="text-[11px] text-slate-400">Click any line to play its move</p>
+          )}
           {lines.map((line) => {
             const isWhiteAdv =
               line.scoreMate !== null ? line.scoreMate > 0 : (line.scoreCp ?? 0) >= 0;
+            const topUci = line.pvUci[0];
             return (
-              <div
+              <button
                 key={line.multipv}
-                className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2 text-xs"
+                type="button"
+                disabled={!onSelectUci || !topUci}
+                onClick={() => topUci && onSelectUci?.(topUci)}
+                title={onSelectUci && topUci ? 'Play top move on board' : undefined}
+                className="flex w-full items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-2 text-left text-xs transition cursor-pointer hover:border-emerald-500/50 hover:bg-slate-800/70 disabled:cursor-default"
               >
                 <span
                   className={`shrink-0 rounded px-1.5 py-0.5 font-mono font-bold ${
@@ -116,7 +126,7 @@ export function EnginePanel({
                 <span className="font-mono text-slate-300 leading-relaxed break-words">
                   {line.pvSan.join(' ')}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>

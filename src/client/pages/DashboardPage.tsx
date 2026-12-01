@@ -34,6 +34,7 @@ export function DashboardPage() {
   const [reimportTarget, setReimportTarget] = useState<CourseSummary | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CourseSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -62,9 +63,21 @@ export function DashboardPage() {
     void loadDashboard();
   }, [initialDashboard, initialStats, loadDashboard]);
 
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleting) {
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteTarget, deleting]);
+
   const handleRenameSave = async (courseId: string) => {
     const trimmed = editName.trim();
-    if (!trimmed) return;
+    if (!trimmed || renamingId) return;
+    setRenamingId(courseId);
     try {
       setError(null);
       await api.updateCourse(courseId, { name: trimmed });
@@ -72,6 +85,8 @@ export function DashboardPage() {
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to rename course');
+    } finally {
+      setRenamingId(null);
     }
   };
 
@@ -263,20 +278,30 @@ export function DashboardPage() {
                           <input
                             type="text"
                             value={editName}
+                            disabled={renamingId === course.id}
                             onChange={(e) => setEditName(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') void handleRenameSave(course.id);
-                              if (e.key === 'Escape') setEditingId(null);
+                              if (e.key === 'Escape' && renamingId !== course.id) setEditingId(null);
                             }}
                             autoFocus
-                            className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:outline-none"
+                            className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:outline-none disabled:opacity-50"
                           />
                           <button
                             type="button"
+                            disabled={renamingId === course.id || !editName.trim()}
                             onClick={() => void handleRenameSave(course.id)}
-                            className="rounded bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950"
+                            className="rounded bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950 disabled:opacity-50"
                           >
-                            Save
+                            {renamingId === course.id ? 'Saving...' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={renamingId === course.id}
+                            onClick={() => setEditingId(null)}
+                            className="rounded bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            Cancel
                           </button>
                         </div>
                       ) : (
@@ -293,6 +318,7 @@ export function DashboardPage() {
                               setEditingId(course.id);
                               setEditName(course.name);
                             }}
+                            title="Rename course"
                             aria-label={`Rename ${course.name}`}
                             className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
                           >
@@ -301,9 +327,13 @@ export function DashboardPage() {
                         </div>
                       )}
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                        <span>{course.chapterCount} chapters</span>
+                        <span>
+                          {course.chapterCount === 1 ? '1 chapter' : `${course.chapterCount} chapters`}
+                        </span>
                         <span>•</span>
-                        <span>{course.lineCount} lines</span>
+                        <span>
+                          {course.lineCount === 1 ? '1 line' : `${course.lineCount} lines`}
+                        </span>
                         {course.accuracy !== null && (
                           <>
                             <span>•</span>
@@ -315,13 +345,14 @@ export function DashboardPage() {
 
                     <select
                       aria-label={`Color for ${course.name}`}
+                      title="Repertoire side for this course"
                       value={course.color}
                       onChange={(e) => void handleColorChange(course.id, e.target.value as CourseColor)}
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200"
+                      className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
                     >
-                      <option value="white">White</option>
-                      <option value="black">Black</option>
-                      <option value="both">Both</option>
+                      <option value="white">Play as White</option>
+                      <option value="black">Play as Black</option>
+                      <option value="both">Play Both Sides</option>
                     </select>
                   </div>
 
@@ -437,8 +468,19 @@ export function DashboardPage() {
       )}
 
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl space-y-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delete course"
+          onClick={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl space-y-4"
+          >
             <h3 className="text-lg font-semibold">Delete Course?</h3>
             <p className="text-sm text-slate-400">
               Delete <strong className="text-slate-200">{deleteTarget.name}</strong> and all its

@@ -225,7 +225,7 @@ export const ChessBoard = memo(function ChessBoard({
 
   return (
     <div
-      className={`relative w-full aspect-square max-w-[min(82vh,640px)] mx-auto select-none ${
+      className={`relative w-full aspect-square max-w-[min(68vh,560px)] mx-auto select-none ${
         interactive ? 'touch-none' : 'touch-pan-y'
       } ${themeClass} ${pieceClass} ${coordsClass}`}
       onClick={() => {

@@ -24,7 +24,7 @@ export function EvalBar({ topLine, orientation = 'white', enabled }: EvalBarProp
     }
   }
 
-  const flexDir = orientation === 'white' ? 'flex-col-reverse' : 'flex-col';
+  const fillEdgeClass = orientation === 'white' ? 'bottom-0' : 'top-0';
   const labelPosClass =
     orientation === 'white'
       ? whitePct >= 50
@@ -36,15 +36,17 @@ export function EvalBar({ topLine, orientation = 'white', enabled }: EvalBarProp
 
   return (
     <div
-      className={`eval-bar-bg relative flex ${flexDir} h-full w-6 shrink-0 overflow-hidden rounded-md border border-slate-700 bg-slate-900 select-none`}
+      role="meter"
+      aria-label={`Position evaluation ${label}`}
+      className="eval-bar-bg relative w-7 shrink-0 self-stretch overflow-hidden rounded-md border border-slate-700 bg-slate-900 select-none"
       title={`Evaluation: ${label}`}
     >
       <div
-        className="w-full bg-slate-100 transition-all duration-300"
+        className={`absolute inset-x-0 ${fillEdgeClass} bg-slate-100 transition-all duration-300`}
         style={{ height: `${whitePct}%` }}
       />
       <span
-        className={`absolute inset-x-0 text-center text-[9px] font-bold leading-none py-1 ${labelPosClass}`}
+        className={`absolute inset-x-0 z-10 text-center text-[9px] font-bold leading-none py-1 ${labelPosClass}`}
       >
         {label}
       </span>

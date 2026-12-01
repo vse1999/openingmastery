@@ -376,6 +376,7 @@ export function PuzzlesPage() {
   const handleNextPuzzle = () => {
     setSolved(false);
     setFailedAttempt(false);
+    setBoardFlipped(false);
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
@@ -481,9 +482,9 @@ export function PuzzlesPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-end gap-2">
           {stats && (
-            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
+            <div className="flex min-h-[36px] items-center gap-3 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
               <span className="flex items-center gap-1 text-amber-400 font-semibold">
                 <Flame className="h-3.5 w-3.5" />
                 {stats.currentStreak} streak
@@ -494,49 +495,73 @@ export function PuzzlesPage() {
             </div>
           )}
 
-          <select
-            aria-label="Filter course for puzzles"
-            value={selectedCourseId}
-            onChange={(e) => {
-              setSelectedCourseId(e.target.value);
-              setSelectedChapterIdx('all');
-            }}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-          >
-            <option value="all">All courses</option>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          {selectedCourseId !== 'all' && chapterOptions.length > 0 && (
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-medium text-slate-400">Course</span>
             <select
-              aria-label="Filter chapter for puzzles"
-              value={selectedChapterIdx}
-              onChange={(e) => setSelectedChapterIdx(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[180px]"
+              aria-label="Filter course for puzzles"
+              value={selectedCourseId}
+              onChange={(e) => {
+                setSelectedCourseId(e.target.value);
+                setSelectedChapterIdx('all');
+                setBoardFlipped(false);
+              }}
+              className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
             >
-              <option value="all">All chapters</option>
-              {chapterOptions.map((ch) => (
-                <option key={ch.idx} value={String(ch.idx)}>
-                  {ch.idx + 1}. {ch.title}
+              <option value="all">All courses</option>
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
                 </option>
               ))}
             </select>
+          </label>
+
+          {courses.length > 0 && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-medium text-slate-400">Chapter</span>
+              <select
+                aria-label="Filter chapter for puzzles"
+                disabled={selectedCourseId === 'all' || chapterOptions.length === 0}
+                value={selectedCourseId === 'all' ? 'all' : selectedChapterIdx}
+                onChange={(e) => {
+                  setSelectedChapterIdx(e.target.value);
+                  setBoardFlipped(false);
+                }}
+                className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[180px] disabled:opacity-50 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              >
+                {selectedCourseId === 'all' ? (
+                  <option value="all">Pick a course first</option>
+                ) : (
+                  <>
+                    <option value="all">All chapters</option>
+                    {chapterOptions.map((ch) => (
+                      <option key={ch.idx} value={String(ch.idx)}>
+                        {ch.idx + 1}. {ch.title}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </select>
+            </label>
           )}
         </div>
       </div>
 
       {/* Mode Tabs */}
-      <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs font-medium">
+      <div
+        role="tablist"
+        aria-label="Puzzle mode"
+        className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs font-medium"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'exercises'}
           onClick={() => {
             setTab('exercises');
             setSolved(false);
             setFailedAttempt(false);
+            setBoardFlipped(false);
             setExStepIdx(0);
             setHintSquare(null);
             setSolutionArrow(null);
@@ -550,10 +575,13 @@ export function PuzzlesPage() {
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'find'}
           onClick={() => {
             setTab('find');
             setSolved(false);
             setFailedAttempt(false);
+            setBoardFlipped(false);
             setExStepIdx(0);
             setHintSquare(null);
             setSolutionArrow(null);
@@ -582,8 +610,8 @@ export function PuzzlesPage() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-7 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+          <div className="md:col-span-7 space-y-3">
             <ChessBoard
               fen={boardFen}
               orientation={(() => {
@@ -639,10 +667,17 @@ export function PuzzlesPage() {
             </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-            <h2 className="text-sm font-semibold">
-              {tab === 'exercises' ? activeExercise!.chapterTitle : currentFind!.chapterTitle}
-            </h2>
+          <div className="md:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">
+                {tab === 'exercises' ? activeExercise!.chapterTitle : currentFind!.chapterTitle}
+              </h2>
+              <span className="shrink-0 text-xs text-slate-400">
+                {tab === 'exercises'
+                  ? `Exercise ${exerciseIdx + 1} / ${exercises.length}`
+                  : `Position ${seenFindIds.size} / ${findPool.length}`}
+              </span>
+            </div>
             <p className="text-xs text-slate-400">
               {tab === 'find' && currentFind?.lastMoveSan
                 ? `Opponent played ${currentFind.lastMoveSan}. `

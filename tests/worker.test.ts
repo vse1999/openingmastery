@@ -676,4 +676,35 @@ function createMockBucket(initial: Record<string, string> = {}) {
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe('private, max-age=3600');
   });
+
+  it('GET /api/explorer?db=lichess returns helpful LICHESS_TOKEN message on upstream 401', async () => {
+    const mockDb = {
+      prepare() {
+        return {
+          bind() {
+            return this;
+          },
+          async raw() {
+            return [];
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response('Unauthorized', { status: 401 });
+    try {
+      const env = createMockEnv({ DB: mockDb, LICHESS_TOKEN: '' });
+      const res = await app.request(
+        `/api/explorer?db=lichess&fen=${encodeURIComponent('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')}`,
+        {},
+        env,
+      );
+      expect(res.status).toBe(502);
+      const body = (await res.json()) as { error: string };
+      expect(body.error).toContain('LICHESS_TOKEN');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

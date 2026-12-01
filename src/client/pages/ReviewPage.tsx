@@ -150,11 +150,13 @@ export function ReviewPage() {
           const targetCh = chapters.find((c) => c.idx === Number(paramChapterIdx));
           if (targetCh) {
             const lines = enumerateChapterLines(targetCh);
-            const matched = paramNodeId
-              ? lines.filter((l) => l.nodes.some((n) => n.id === paramNodeId))
-              : lines;
+            const matched =
+              paramNodeId && paramNodeId !== targetCh.root.id
+                ? lines.filter((l) => l.nodes.some((n) => n.id === paramNodeId))
+                : lines;
+            const drillLines = matched.length > 0 ? matched : lines;
             const effColor = chapterColors[targetCh.idx] ?? idx.color;
-            for (const l of matched.slice(0, 5)) {
+            for (const l of drillLines.slice(0, 5)) {
               allQueue.push({
                 courseId: course.id,
                 line: l,
@@ -512,49 +514,70 @@ export function ReviewPage() {
           </p>
         </div>
 
-        <select
-          aria-label="Filter course for review"
-          value={selectedCourseId}
-          onChange={(e) => {
-            const nextId = e.target.value;
-            setSelectedCourseId(nextId);
-            if (isDrillMode) {
-              setSearchParams(nextId === 'all' ? {} : { courseId: nextId });
-            }
-          }}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-        >
-          <option value="all">All courses</option>
-          {courses.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-medium text-slate-400">Course</span>
+          <select
+            aria-label="Filter course for review"
+            value={selectedCourseId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              setSelectedCourseId(nextId);
+              if (isDrillMode) {
+                setSearchParams(nextId === 'all' ? {} : { courseId: nextId });
+              }
+            }}
+            className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+          >
+            <option value="all">All courses</option>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {queue.length === 0 ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center space-y-3">
-          <Brain className="mx-auto h-10 w-10 text-emerald-400" />
-          <h2 className="text-lg font-bold">No reviews due 🎉</h2>
-          <p className="text-sm text-slate-400">
-            You&apos;re caught up on all scheduled reviews. Learn new lines or solve puzzles!
-          </p>
-          <div className="flex justify-center gap-2 pt-2">
-            <Link
-              to="/learn"
-              className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-            >
-              Learn New Lines
-            </Link>
-            <Link
-              to="/puzzles"
-              className="rounded-xl bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
-            >
-              Solve Puzzles
-            </Link>
+        isDrillMode ? (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center space-y-3">
+            <Brain className="mx-auto h-10 w-10 text-amber-400" />
+            <h2 className="text-lg font-bold">No playable moves to drill</h2>
+            <p className="text-sm text-slate-400">
+              This chapter has no moves to practice yet.
+            </p>
+            <div className="flex justify-center gap-2 pt-2">
+              <Link
+                to={`/viewer/${paramCourseId}?chapterIdx=${paramChapterIdx ?? 0}`}
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                Back to Viewer
+              </Link>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center space-y-3">
+            <Brain className="mx-auto h-10 w-10 text-emerald-400" />
+            <h2 className="text-lg font-bold">No reviews due 🎉</h2>
+            <p className="text-sm text-slate-400">
+              You&apos;re caught up on all scheduled reviews. Learn new lines or solve puzzles!
+            </p>
+            <div className="flex justify-center gap-2 pt-2">
+              <Link
+                to="/learn"
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                Learn New Lines
+              </Link>
+              <Link
+                to="/puzzles"
+                className="rounded-xl bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
+              >
+                Solve Puzzles
+              </Link>
+            </div>
+          </div>
+        )
       ) : finished ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
           <div className="text-center space-y-2">
@@ -618,8 +641,8 @@ export function ReviewPage() {
         currentItem &&
         currentLine &&
         currentNode && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-7 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+            <div className="md:col-span-7 space-y-3">
               <ChessBoard
                 fen={currentNode.fen}
                 orientation={
@@ -645,15 +668,21 @@ export function ReviewPage() {
                   type="button"
                   disabled={!isUserNext}
                   onClick={handleHint}
+                  title={
+                    isDrillMode
+                      ? 'Highlight the piece to move'
+                      : 'Highlight the piece to move (rates this move as Hard)'
+                  }
                   className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm font-medium text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
                 >
                   <Lightbulb className="h-4 w-4" />
-                  <span>Hint (Hard)</span>
+                  <span>{isDrillMode ? 'Hint' : 'Hint (Hard)'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setBoardFlipped((v) => !v)}
                   aria-label="Flip board"
+                  title="Flip board (F)"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
                 >
                   <Repeat className="h-4 w-4" />
@@ -662,17 +691,30 @@ export function ReviewPage() {
               </div>
             </div>
 
-            <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>
-                  Line {queueIdx + 1} / {queue.length}
+            <div className="md:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    isUserNext
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {isUserNext
+                    ? `Your turn (${currentItem.effectiveColor === 'black' ? 'Black' : currentItem.effectiveColor === 'white' ? 'White' : currentNode.turn === 'b' ? 'Black' : 'White'})`
+                    : 'Opponent moving...'}
                 </span>
                 <span>
-                  Move {stepIdx} / {currentLine.nodes.length}
+                  Line {queueIdx + 1} / {queue.length} • Move {stepIdx} / {currentLine.nodes.length}
                 </span>
               </div>
 
               <div>
+                {selectedCourseId === 'all' && (
+                  <p className="text-[11px] font-medium text-emerald-400 mb-0.5">
+                    {courses.find((c) => c.id === currentItem.courseId)?.name}
+                  </p>
+                )}
                 <h2 className="text-sm font-semibold">{currentLine.chapterTitle}</h2>
                 <p className="mt-1 text-xs text-slate-400 font-mono">
                   {currentLine.nodes

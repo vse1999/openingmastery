@@ -47,10 +47,18 @@ export function SettingsPage() {
     );
   }, [settings.darkMode]);
 
+  const showSavedToast = () => {
+    dirtyRef.current = false;
+    setSavedToast(true);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setSavedToast(false), 2000);
+  };
+
   const handlePatch = async (patch: Partial<AppSettings>) => {
     setError(null);
     try {
       await patchSettings(patch);
+      showSavedToast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update setting');
     }
@@ -67,10 +75,7 @@ export function SettingsPage() {
     setError(null);
     try {
       await updateSettings(nextDraft);
-      dirtyRef.current = false;
-      setSavedToast(true);
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = setTimeout(() => setSavedToast(false), 2000);
+      showSavedToast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save settings');
     } finally {
@@ -80,11 +85,11 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
           <p className="text-sm text-slate-400">
-            Configure training limits, board appearance, and audio.
+            Changes save automatically. Configure training limits, board appearance, and audio.
           </p>
         </div>
 
@@ -92,7 +97,7 @@ export function SettingsPage() {
           type="button"
           disabled={saving}
           onClick={() => void handleSave()}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+          className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
         >
           {savedToast ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
           <span>{savedToast ? 'Saved' : saving ? 'Saving...' : 'Save Settings'}</span>
@@ -125,10 +130,16 @@ export function SettingsPage() {
               onBlur={() => {
                 const clamped = clampInt(dailyReviewLimitInput, 1, 500, draft.dailyReviewLimit);
                 setDailyReviewLimitInput(String(clamped));
-                setDraft((prev) => ({ ...prev, dailyReviewLimit: clamped }));
+                if (clamped !== draft.dailyReviewLimit || clamped !== settings.dailyReviewLimit) {
+                  setDraft((prev) => ({ ...prev, dailyReviewLimit: clamped }));
+                  void handlePatch({ dailyReviewLimit: clamped });
+                }
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
             />
+            <span className="block text-xs text-slate-400">
+              Maximum due lines queued per Review session (1–500).
+            </span>
           </label>
 
           <label className="block space-y-1">
@@ -145,10 +156,16 @@ export function SettingsPage() {
               onBlur={() => {
                 const clamped = clampInt(newLinesPerDayInput, 1, 100, draft.newLinesPerDay);
                 setNewLinesPerDayInput(String(clamped));
-                setDraft((prev) => ({ ...prev, newLinesPerDay: clamped }));
+                if (clamped !== draft.newLinesPerDay || clamped !== settings.newLinesPerDay) {
+                  setDraft((prev) => ({ ...prev, newLinesPerDay: clamped }));
+                  void handlePatch({ newLinesPerDay: clamped });
+                }
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
             />
+            <span className="block text-xs text-slate-400">
+              Number of unlearned lines queued per Learn session (1–100).
+            </span>
           </label>
 
           <label className="block space-y-1">
@@ -165,6 +182,12 @@ export function SettingsPage() {
                 dirtyRef.current = true;
                 setDraft({ ...draft, autoPlayDelayMs: Number(e.target.value) });
               }}
+              onPointerUp={() => {
+                void handlePatch({ autoPlayDelayMs: draft.autoPlayDelayMs });
+              }}
+              onKeyUp={() => {
+                void handlePatch({ autoPlayDelayMs: draft.autoPlayDelayMs });
+              }}
               className="w-full accent-emerald-500"
             />
           </label>
@@ -174,39 +197,58 @@ export function SettingsPage() {
             <select
               value={draft.reviewStartMode}
               onChange={(e) => {
+                const reviewStartMode = e.target.value as ReviewStartMode;
                 dirtyRef.current = true;
-                setDraft({ ...draft, reviewStartMode: e.target.value as ReviewStartMode });
+                setDraft((prev) => ({ ...prev, reviewStartMode }));
+                void handlePatch({ reviewStartMode });
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
+              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
             >
               <option value="start">From start of line</option>
               <option value="near-due">Near due move (~3 moves before)</option>
             </select>
+            <span className="block text-xs text-slate-400">
+              Start each review from move 1 or jump ~3 moves before the first due move.
+            </span>
           </label>
 
-          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
-            <span className="text-sm">Auto-play known prefix in Learn mode</span>
+          <label className="flex items-start justify-between gap-3 py-1 cursor-pointer">
+            <span className="space-y-0.5">
+              <span className="block text-sm">Auto-play known prefix in Learn mode</span>
+              <span className="block text-xs text-slate-400">
+                Fast-forward through opening moves you already have FSRS cards for.
+              </span>
+            </span>
             <input
               type="checkbox"
               checked={draft.autoPlayKnownPrefix}
               onChange={(e) => {
+                const autoPlayKnownPrefix = e.target.checked;
                 dirtyRef.current = true;
-                setDraft({ ...draft, autoPlayKnownPrefix: e.target.checked });
+                setDraft((prev) => ({ ...prev, autoPlayKnownPrefix }));
+                void handlePatch({ autoPlayKnownPrefix });
               }}
-              className="h-4 w-4 accent-emerald-500"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500"
             />
           </label>
 
-          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
-            <span className="text-sm">Rate fast answers (&le;2.5s) as Easy</span>
+          <label className="flex items-start justify-between gap-3 py-1 cursor-pointer">
+            <span className="space-y-0.5">
+              <span className="block text-sm">Rate fast answers (&le;2.5s) as Easy</span>
+              <span className="block text-xs text-slate-400">
+                Automatically schedule quick, mistake-free recalls with a longer Easy interval.
+              </span>
+            </span>
             <input
               type="checkbox"
               checked={draft.fastEasyEnabled}
               onChange={(e) => {
+                const fastEasyEnabled = e.target.checked;
                 dirtyRef.current = true;
-                setDraft({ ...draft, fastEasyEnabled: e.target.checked });
+                setDraft((prev) => ({ ...prev, fastEasyEnabled }));
+                void handlePatch({ fastEasyEnabled });
               }}
-              className="h-4 w-4 accent-emerald-500"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500"
             />
           </label>
         </div>
@@ -261,8 +303,10 @@ export function SettingsPage() {
               type="checkbox"
               checked={draft.soundEnabled}
               onChange={(e) => {
+                const soundEnabled = e.target.checked;
                 dirtyRef.current = true;
-                setDraft({ ...draft, soundEnabled: e.target.checked });
+                setDraft((prev) => ({ ...prev, soundEnabled }));
+                void handlePatch({ soundEnabled });
               }}
               className="h-4 w-4 accent-emerald-500"
             />

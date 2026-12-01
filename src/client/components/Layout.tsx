@@ -100,6 +100,7 @@ export function Layout({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => void toggleDarkMode().catch(() => {})}
               aria-label="Toggle dark or light mode"
+              title={settings.darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
               className={`rounded-lg p-2 transition ${
                 settings.darkMode
                   ? 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { AlertTriangle, FileUp, Loader2, X } from 'lucide-react';
 import { enumerateChapterLines } from '@shared/training';
 import {
@@ -30,6 +37,7 @@ export function ImportModal({
   const [progress, setProgress] = useState({ current: 0, total: 0, label: '' });
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const busy = status === 'parsing' || status === 'uploading';
 
@@ -241,6 +249,33 @@ export function ImportModal({
     }
   };
 
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!busy && !isDragging) setIsDragging(true);
+  };
+
+  const onDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!busy) setIsDragging(true);
+  };
+
+  const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragging(false);
+    }
+  };
+
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (busy) return;
+    const dropped = Array.from(e.dataTransfer.files);
+    if (dropped.length > 0) {
+      void handleFiles(reimportCourseId ? dropped.slice(0, 1) : dropped);
+    }
+  };
+
   const pct = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
   return (
@@ -248,9 +283,15 @@ export function ImportModal({
       role="dialog"
       aria-modal="true"
       aria-label={reimportCourseId ? `Re-import ${reimportCourseName}` : 'Import PGN Course'}
+      onClick={() => {
+        if (!busy) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+      >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">
             {reimportCourseId ? `Re-import "${reimportCourseName}"` : 'Import PGN Course'}
@@ -291,10 +332,18 @@ export function ImportModal({
           tabIndex={0}
           onClick={triggerFilePicker}
           onKeyDown={onDropzoneKeyDown}
-          className="cursor-pointer rounded-xl border-2 border-dashed border-slate-700 bg-slate-800/40 p-6 text-center transition hover:border-emerald-500/60 hover:bg-slate-800/70 focus:border-emerald-500 focus:outline-none"
+          onDragOver={onDragOver}
+          onDragEnter={onDragEnter}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+          className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition focus:border-emerald-500 focus:outline-none ${
+            isDragging
+              ? 'border-emerald-500 bg-emerald-500/10'
+              : 'border-slate-700 bg-slate-800/40 hover:border-emerald-500/60 hover:bg-slate-800/70'
+          }`}
         >
           <FileUp className="mx-auto h-8 w-8 text-emerald-400 mb-2" />
-          <p className="text-sm font-medium">Click to choose .pgn file(s)</p>
+          <p className="text-sm font-medium">Click or drag &amp; drop .pgn file(s)</p>
           <p className="mt-1 text-xs text-slate-400">
             UTF-8 or Windows-1252 • Max 5 MB per file • Parsed in browser
           </p>

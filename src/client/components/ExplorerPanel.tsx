@@ -102,9 +102,20 @@ export const ExplorerPanel = memo(function ExplorerPanel({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-300 flex items-center gap-2">
-          <Globe className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-300 space-y-2">
+          <div className="flex items-start gap-2">
+            <Globe className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+          {db === 'lichess' && (
+            <button
+              type="button"
+              onClick={() => setDb('masters')}
+              className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+            >
+              Switch to Masters
+            </button>
+          )}
         </div>
       )}
 
@@ -147,6 +158,11 @@ export const ExplorerPanel = memo(function ExplorerPanel({
                   <div className="bg-slate-100" style={{ width: `${wPct}%` }} title={`White: ${wPct}%`} />
                   <div className="bg-slate-400" style={{ width: `${dPct}%` }} title={`Draws: ${dPct}%`} />
                   <div className="bg-slate-700" style={{ width: `${bPct}%` }} title={`Black: ${bPct}%`} />
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                  <span>W {wPct}%</span>
+                  <span>D {dPct}%</span>
+                  <span>B {bPct}%</span>
                 </div>
               </button>
             );

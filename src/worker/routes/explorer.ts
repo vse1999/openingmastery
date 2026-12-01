@@ -71,8 +71,12 @@ explorerRoutes.get('/', async (c) => {
   try {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
     if (!res.ok) {
+      const errorMsg =
+        res.status === 401 && !c.env.LICHESS_TOKEN
+          ? 'Lichess database requires a LICHESS_TOKEN secret. Try the Masters database or configure LICHESS_TOKEN.'
+          : `Lichess Explorer returned ${res.status}`;
       return c.json(
-        { error: `Lichess Explorer returned ${res.status}`, db: dbType, fen, white: 0, draws: 0, black: 0, moves: [] },
+        { error: errorMsg, db: dbType, fen, white: 0, draws: 0, black: 0, moves: [] },
         res.status === 429 ? 429 : 502,
       );
     }

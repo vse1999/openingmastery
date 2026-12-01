@@ -85,7 +85,8 @@ html.light .text-slate-400 {
 
 /* High-contrast semantic badge/alert text in light mode */
 html.light .text-emerald-300,
-html.light .text-emerald-400 {
+html.light .text-emerald-400,
+html.light .text-emerald-500 {
   color: #047857 !important;
 }
 

@@ -555,76 +555,94 @@ export function LearnPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Select course"
-            value={selectedCourseId}
-            onChange={(e) => {
-              setSelectedCourseId(e.target.value);
-              setSelectedChapterIdx('all');
-              setSelectedLineId('auto');
-              setPracticeLearned(false);
-            }}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-          >
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          {courseIndex && (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] font-medium text-slate-400">Course</span>
             <select
-              aria-label="Select chapter"
-              value={selectedChapterIdx}
+              aria-label="Select course"
+              value={selectedCourseId}
               onChange={(e) => {
-                setSelectedChapterIdx(e.target.value);
+                setSelectedCourseId(e.target.value);
+                setSelectedChapterIdx('all');
                 setSelectedLineId('auto');
                 setPracticeLearned(false);
               }}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[220px]"
+              className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
             >
-              <option value="all">All chapters</option>
-              {courseIndex.chapters.map((ch) => {
-                const prog = chapterProgressMap.get(ch.idx);
-                const countsLabel = prog ? ` (${prog.learned}/${prog.total})` : '';
-                return (
-                  <option key={ch.id} value={String(ch.idx)}>
-                    {ch.idx + 1}. {ch.title}
-                    {countsLabel}
-                  </option>
-                );
-              })}
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
             </select>
+          </label>
+
+          {courseIndex && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-medium text-slate-400">Chapter</span>
+              <select
+                aria-label="Select chapter"
+                value={selectedChapterIdx}
+                onChange={(e) => {
+                  setSelectedChapterIdx(e.target.value);
+                  setSelectedLineId('auto');
+                  setPracticeLearned(false);
+                }}
+                className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[220px] focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              >
+                <option value="all">All chapters</option>
+                {courseIndex.chapters.map((ch) => {
+                  const prog = chapterProgressMap.get(ch.idx);
+                  const countsLabel = prog ? ` (${prog.learned}/${prog.total})` : '';
+                  return (
+                    <option key={ch.id} value={String(ch.idx)}>
+                      {ch.idx + 1}. {ch.title}
+                      {countsLabel}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
           )}
 
-          {selectedChapterIdx !== 'all' && selectedChapterLines.length > 0 && (
-            <select
-              aria-label="Select line"
-              value={selectedLineId}
-              onChange={(e) => {
-                setSelectedLineId(e.target.value);
-                setPracticeLearned(false);
-              }}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[220px]"
-            >
-              <option value="auto">Auto (next unlearned)</option>
-              {selectedChapterLines.map((line, i) => {
-                const preview = line.nodes
-                  .slice(0, 4)
-                  .map((n) => n.san)
-                  .join(' ');
-                const doneMark = learnedLineIds.has(line.lineId) ? ' ✓' : '';
-                return (
-                  <option key={line.lineId} value={line.lineId}>
-                    Line {i + 1}: {preview}
-                    {line.nodes.length > 4 ? '…' : ''}
-                    {doneMark}
-                  </option>
-                );
-              })}
-            </select>
+          {courseIndex && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-medium text-slate-400">Line</span>
+              <select
+                aria-label="Select line"
+                disabled={selectedChapterIdx === 'all' || selectedChapterLines.length === 0}
+                value={selectedChapterIdx === 'all' ? 'auto' : selectedLineId}
+                onChange={(e) => {
+                  setSelectedLineId(e.target.value);
+                  setPracticeLearned(false);
+                }}
+                className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[220px] disabled:opacity-50 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+              >
+                {selectedChapterIdx === 'all' ? (
+                  <option value="auto">Pick a chapter first</option>
+                ) : selectedChapterLines.length === 0 ? (
+                  <option value="auto">No lines in chapter</option>
+                ) : (
+                  <>
+                    <option value="auto">Auto (next unlearned)</option>
+                    {selectedChapterLines.map((line, i) => {
+                      const preview = line.nodes
+                        .slice(0, 4)
+                        .map((n) => n.san)
+                        .join(' ');
+                      const doneMark = learnedLineIds.has(line.lineId) ? ' ✓' : '';
+                      return (
+                        <option key={line.lineId} value={line.lineId}>
+                          Line {i + 1}: {preview}
+                          {line.nodes.length > 4 ? '…' : ''}
+                          {doneMark}
+                        </option>
+                      );
+                    })}
+                  </>
+                )}
+              </select>
+            </label>
           )}
         </div>
       </div>
@@ -636,7 +654,7 @@ export function LearnPage() {
             {queue.length === 0 ? 'All lines in this selection are learned! 🎉' : 'Learn session complete! 🎉'}
           </h2>
           <p className="text-sm text-slate-400">
-            Learned {learnedLineIds.size} lines in this course.
+            Learned {learnedLineIds.size} {learnedLineIds.size === 1 ? 'line' : 'lines'} in this course.
           </p>
           <div className="flex flex-wrap justify-center gap-2 pt-2">
             {queue.length === 0 && !practiceLearned && (
@@ -663,8 +681,8 @@ export function LearnPage() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-7 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+          <div className="md:col-span-7 space-y-3">
             <ChessBoard
               fen={currentNode.fen}
               orientation={
@@ -693,6 +711,7 @@ export function LearnPage() {
                   disabled={stepIdx === 0}
                   onClick={handleShowPrev}
                   aria-label="Previous move"
+                  title="Previous move (←)"
                   className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40 active:scale-95"
                 >
                   <ArrowLeft className="h-4 w-4" />
@@ -701,6 +720,7 @@ export function LearnPage() {
                 <button
                   type="button"
                   onClick={handleShowNext}
+                  title="Next move (→)"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 active:scale-95"
                 >
                   <span>
@@ -708,36 +728,53 @@ export function LearnPage() {
                   </span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhase('recall');
-                    setStepIdx(0);
-                    setMistakesByNodeId({});
-                    setElapsedByNodeId({});
-                    setExpectedArrow(null);
-                    setFeedback({ kind: 'info', text: 'Recall phase: play your side!' });
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  <span>Skip to Recall</span>
-                </button>
+                {stepIdx < currentLine.nodes.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhase('recall');
+                      setStepIdx(0);
+                      setMistakesByNodeId({});
+                      setElapsedByNodeId({});
+                      setExpectedArrow(null);
+                      setFeedback({ kind: 'info', text: 'Recall phase: play your side!' });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Skip to Recall</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setBoardFlipped((v) => !v)}
                   aria-label="Flip board"
+                  title="Flip board (F)"
                   className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700"
                 >
                   <Repeat className="h-4 w-4" />
                 </button>
               </div>
             ) : (
-              <div className="flex items-center justify-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhase('show');
+                    setStepIdx(0);
+                    setExpectedArrow(null);
+                    setFeedback(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  <Eye className="h-4 w-4" />
+                  <span>Review Line (Show)</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setBoardFlipped((v) => !v)}
                   aria-label="Flip board"
+                  title="Flip board (F)"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
                 >
                   <Repeat className="h-4 w-4" />
@@ -747,18 +784,33 @@ export function LearnPage() {
             )}
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
-            <div className="flex items-center justify-between">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                  phase === 'show'
-                    ? 'bg-sky-500/15 text-sky-400'
-                    : 'bg-emerald-500/15 text-emerald-400'
-                }`}
-              >
-                {phase === 'show' ? <Eye className="h-3.5 w-3.5" /> : <GraduationCap className="h-3.5 w-3.5" />}
-                <span>{phase === 'show' ? 'Phase 1: Show' : 'Phase 2: Recall'}</span>
-              </span>
+          <div className="md:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    phase === 'show'
+                      ? 'bg-sky-500/15 text-sky-400'
+                      : 'bg-emerald-500/15 text-emerald-400'
+                  }`}
+                >
+                  {phase === 'show' ? <Eye className="h-3.5 w-3.5" /> : <GraduationCap className="h-3.5 w-3.5" />}
+                  <span>{phase === 'show' ? 'Phase 1: Show' : 'Phase 2: Recall'}</span>
+                </span>
+                {phase === 'recall' && (
+                  <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      isUserNextInRecall
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {isUserNextInRecall
+                      ? `Your turn (${currentItem?.effectiveColor === 'black' ? 'Black' : currentItem?.effectiveColor === 'white' ? 'White' : currentNode.turn === 'b' ? 'Black' : 'White'})`
+                      : 'Opponent moving...'}
+                  </span>
+                )}
+              </div>
               <span className="text-xs text-slate-400">
                 Line {queueIdx + 1} / {queue.length} • Move {stepIdx} / {currentLine.nodes.length}
               </span>

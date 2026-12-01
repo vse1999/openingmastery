@@ -84,6 +84,17 @@ const ChapterSidebar = memo(function ChapterSidebar({
 }: ChapterSidebarProps) {
   const [editingChapterIdx, setEditingChapterIdx] = useState<number | null>(null);
   const [chapterTitleDraft, setChapterTitleDraft] = useState('');
+  const [filter, setFilter] = useState('');
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const container = listRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector(`[data-chapter-idx="${activeChapterIdx}"]`);
+    if (activeEl instanceof HTMLElement) {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeChapterIdx]);
 
   const submitRename = async (idx: number) => {
     const trimmed = chapterTitleDraft.trim();
@@ -91,6 +102,17 @@ const ChapterSidebar = memo(function ChapterSidebar({
     await onRenameChapter(idx, trimmed);
     setEditingChapterIdx(null);
   };
+
+  const normalizedFilter = filter.trim().toLowerCase();
+  const visibleChapters = normalizedFilter
+    ? courseIndex.chapters.filter(
+        (ch) =>
+          ch.title.toLowerCase().includes(normalizedFilter) ||
+          String(ch.idx + 1).includes(normalizedFilter),
+      )
+    : courseIndex.chapters;
+
+  const capColor = courseIndex.color.charAt(0).toUpperCase() + courseIndex.color.slice(1);
 
   return (
     <div className="space-y-2">
@@ -110,83 +132,145 @@ const ChapterSidebar = memo(function ChapterSidebar({
         </button>
       </div>
 
-      <div className="space-y-1 max-h-[68vh] overflow-y-auto pr-1">
-        {courseIndex.chapters.map((ch) => {
-          const active = ch.idx === activeChapterIdx;
-          const isEditingTitle = editingChapterIdx === ch.idx;
-          return (
-            <div
-              key={ch.id}
-              className={`rounded-xl border p-2.5 transition ${
-                active
-                  ? 'border-emerald-500/60 bg-emerald-500/10'
-                  : 'border-slate-800 bg-slate-900/50 hover:border-slate-700'
-              }`}
+      {courseIndex.chapters.length > 5 && (
+        <div className="relative">
+          <input
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter chapters..."
+            aria-label="Filter chapters"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-1.5 pr-7 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
+          {filter && (
+            <button
+              type="button"
+              onClick={() => setFilter('')}
+              aria-label="Clear chapter filter"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-200"
             >
-              {isEditingTitle ? (
-                <div className="flex items-center gap-1">
-                  <input
-                    type="text"
-                    value={chapterTitleDraft}
-                    onChange={(e) => setChapterTitleDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void submitRename(ch.idx);
-                      if (e.key === 'Escape') setEditingChapterIdx(null);
-                    }}
-                    className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-0.5 text-xs text-slate-100"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void submitRename(ch.idx)}
-                    className="rounded bg-emerald-500 px-2 py-0.5 text-xs font-semibold text-slate-950"
-                  >
-                    Save
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-start justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onSelectChapter(ch.idx)}
-                    className="flex-1 text-left text-xs font-medium leading-snug"
-                  >
-                    <span className="text-slate-400 mr-1">{ch.idx + 1}.</span>
-                    <span>{ch.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingChapterIdx(ch.idx);
-                      setChapterTitleDraft(ch.title);
-                    }}
-                    aria-label={`Rename chapter ${ch.idx + 1}`}
-                    className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
-              <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                <span>
-                  {ch.lineCount} lines {ch.isExercise ? '• Exercise' : ''}
-                </span>
-                <select
-                  aria-label={`Color override for chapter ${ch.idx + 1}`}
-                  value={ch.colorOverride ?? 'inherit'}
-                  onChange={(e) => void onColorOverride(ch.idx, e.target.value)}
-                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
-                >
-                  <option value="inherit">Course ({courseIndex.color})</option>
-                  <option value="white">White</option>
-                  <option value="black">Black</option>
-                  <option value="both">Both</option>
-                </select>
+      <div ref={listRef} className="space-y-1.5 max-h-[68vh] overflow-y-auto pr-1">
+        {visibleChapters.length === 0 ? (
+          <p className="py-4 text-center text-xs text-slate-400">No chapters match &ldquo;{filter}&rdquo;.</p>
+        ) : (
+          visibleChapters.map((ch) => {
+            const active = ch.idx === activeChapterIdx;
+            const isEditingTitle = editingChapterIdx === ch.idx;
+            return (
+              <div
+                key={ch.id}
+                data-chapter-idx={ch.idx}
+                aria-current={active ? 'true' : undefined}
+                onClick={() => {
+                  if (!isEditingTitle) onSelectChapter(ch.idx);
+                }}
+                className={`rounded-xl border p-2.5 transition ${
+                  isEditingTitle ? '' : 'cursor-pointer'
+                } ${
+                  active
+                    ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/30'
+                    : 'border-slate-800 bg-slate-900/50 hover:border-slate-700 hover:bg-slate-800/40'
+                }`}
+              >
+                {isEditingTitle ? (
+                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="text"
+                      value={chapterTitleDraft}
+                      onChange={(e) => setChapterTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void submitRename(ch.idx);
+                        if (e.key === 'Escape') setEditingChapterIdx(null);
+                      }}
+                      className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-0.5 text-xs text-slate-100 focus:outline-none"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void submitRename(ch.idx)}
+                      className="rounded bg-emerald-500 px-2 py-0.5 text-xs font-semibold text-slate-950"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingChapterIdx(null)}
+                      aria-label="Cancel rename"
+                      title="Cancel"
+                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-start justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectChapter(ch.idx);
+                      }}
+                      className="flex-1 text-left text-xs font-medium leading-snug"
+                    >
+                      <span className="text-slate-400 mr-1">{ch.idx + 1}.</span>
+                      <span>{ch.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingChapterIdx(ch.idx);
+                        setChapterTitleDraft(ch.title);
+                      }}
+                      title="Rename chapter"
+                      aria-label={`Rename chapter ${ch.idx + 1}`}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span>
+                      {ch.lineCount === 1 ? '1 line' : `${ch.lineCount} lines`}
+                    </span>
+                    {ch.isExercise && (
+                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
+                        Exercise
+                      </span>
+                    )}
+                  </div>
+                  <label
+                    className="flex items-center gap-1 shrink-0"
+                    title="Side to study and train in this chapter"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span className="text-[10px] text-slate-400">Side:</span>
+                    <select
+                      aria-label={`Color override for chapter ${ch.idx + 1}`}
+                      value={ch.colorOverride ?? 'inherit'}
+                      onChange={(e) => void onColorOverride(ch.idx, e.target.value)}
+                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 focus:border-emerald-500 focus:outline-none"
+                    >
+                      <option value="inherit">Auto ({capColor})</option>
+                      <option value="white">White</option>
+                      <option value="black">Black</option>
+                      <option value="both">Both</option>
+                    </select>
+                  </label>
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     </div>
   );
@@ -360,6 +444,10 @@ export function ViewerPage() {
   // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && drawerOpen) {
+        setDrawerOpen(false);
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -388,7 +476,7 @@ export function ViewerPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [goPrev, goNext, goSibling, goStart, goEnd]);
+  }, [drawerOpen, goPrev, goNext, goSibling, goStart, goEnd]);
 
   const handleSelectMoveNode = useCallback(
     (id: string) => {
@@ -601,6 +689,9 @@ export function ViewerPage() {
   }
 
   const currentMeta = courseIndex.chapters[chapter.idx];
+  const atStart = !activeEntry?.parent;
+  const atEnd = !activeNode || activeNode.children.length === 0;
+  const hasMoves = chapter.root.children.length > 0;
 
   return (
     <div className="space-y-3">
@@ -636,10 +727,12 @@ export function ViewerPage() {
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="lg:hidden inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200"
+            className="lg:hidden inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
           >
             <List className="h-3.5 w-3.5" />
-            <span>Chapters</span>
+            <span>
+              Chapters ({chapter.idx + 1}/{courseIndex.chapters.length})
+            </span>
           </button>
           <button
             type="button"
@@ -651,24 +744,28 @@ export function ViewerPage() {
           </button>
           <button
             type="button"
+            disabled={!hasMoves}
+            title={!hasMoves ? 'No moves in this chapter' : undefined}
             onClick={() =>
               navigate(
                 `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
               )
             }
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <GraduationCap className="h-3.5 w-3.5" />
             <span>Start learning from here</span>
           </button>
           <button
             type="button"
+            disabled={!hasMoves}
+            title={!hasMoves ? 'No moves in this chapter' : undefined}
             onClick={() =>
               navigate(
                 `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
               )
             }
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Swords className="h-3.5 w-3.5" />
             <span>Drill this line</span>
@@ -676,8 +773,8 @@ export function ViewerPage() {
         </div>
       </div>
 
-      {/* 3-column Desktop / Stacked Mobile layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      {/* 3-column Desktop / 2-column Tablet / Stacked Mobile layout */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
         {/* Left Sidebar (Desktop) */}
         <aside className="hidden lg:block lg:col-span-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-3">
           <ChapterSidebar
@@ -692,8 +789,8 @@ export function ViewerPage() {
         </aside>
 
         {/* Center Board + EvalBar + Thumb Controls */}
-        <section className="lg:col-span-5 space-y-2.5">
-          <div className="flex items-stretch gap-2 justify-center">
+        <section className="md:col-span-7 lg:col-span-5 space-y-2.5">
+          <div className="flex items-stretch gap-2 w-full max-w-[min(68vh,560px)] mx-auto">
             <EvalBar
               enabled={engineEnabled}
               topLine={stockfish.lines[0]}
@@ -713,20 +810,27 @@ export function ViewerPage() {
           </div>
 
           {/* Thumb-friendly Navigation Controls */}
-          <div className="grid grid-cols-5 gap-1.5 max-w-[640px] mx-auto" {...swipeHandlers}>
+          <div
+            className="grid grid-cols-5 gap-1.5 w-full max-w-[min(68vh,560px)] mx-auto"
+            {...swipeHandlers}
+          >
             <button
               type="button"
+              disabled={atStart}
               onClick={goStart}
               aria-label="Start of chapter"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95"
+              title="Start of chapter (Home)"
+              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <ChevronsLeft className="h-5 w-5" />
             </button>
             <button
               type="button"
+              disabled={atStart}
               onClick={goPrev}
               aria-label="Previous move"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95"
+              title="Previous move (←)"
+              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <ChevronLeft className="h-5 w-5" />
             </button>
@@ -734,34 +838,48 @@ export function ViewerPage() {
               type="button"
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
               aria-label="Flip board"
+              title="Flip board (F)"
               className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95"
             >
               <Repeat className="h-4 w-4" />
             </button>
             <button
               type="button"
+              disabled={atEnd}
               onClick={goNext}
               aria-label="Next move"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95"
+              title="Next move (→)"
+              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <ChevronRight className="h-5 w-5" />
             </button>
             <button
               type="button"
+              disabled={atEnd}
               onClick={goEnd}
               aria-label="End of mainline"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95"
+              title="End of mainline (End)"
+              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <ChevronsRight className="h-5 w-5" />
             </button>
           </div>
+          <p className="hidden sm:block text-center text-[11px] text-slate-400">
+            Shortcuts: ←/→ moves · ↑/↓ variations · F flip
+          </p>
         </section>
 
         {/* Right Panel: Tabs (Moves | Engine | Explorer) + Comment Editor */}
-        <section className="lg:col-span-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-3 space-y-3">
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-medium">
+        <section className="md:col-span-5 lg:col-span-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-3 space-y-3">
+          <div
+            role="tablist"
+            aria-label="Study tools"
+            className="grid grid-cols-3 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-medium"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={rightTab === 'moves'}
               onClick={() => setRightTab('moves')}
               className={`rounded-lg py-1.5 transition ${
                 rightTab === 'moves'
@@ -773,6 +891,8 @@ export function ViewerPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={rightTab === 'engine'}
               onClick={() => setRightTab('engine')}
               className={`rounded-lg py-1.5 transition ${
                 rightTab === 'engine'
@@ -784,6 +904,8 @@ export function ViewerPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={rightTab === 'explorer'}
               onClick={() => setRightTab('explorer')}
               className={`rounded-lg py-1.5 transition ${
                 rightTab === 'explorer'
@@ -908,6 +1030,7 @@ export function ViewerPage() {
               searching={stockfish.searching}
               lines={stockfish.lines}
               error={stockfish.error}
+              onSelectUci={handleBoardMove}
             />
           )}
 
@@ -924,6 +1047,9 @@ export function ViewerPage() {
       {/* Mobile Chapters Drawer */}
       {drawerOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chapters"
           className="fixed inset-0 z-50 flex bg-black/70 backdrop-blur-xs lg:hidden"
           onClick={() => setDrawerOpen(false)}
         >

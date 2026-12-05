@@ -12,12 +12,23 @@ import {
   type ExplorerResponse,
   type PuzzleStats,
 } from '@shared/types';
+import { courseCache, makeChunkCacheKey } from './courseCache';
 
 const DASHBOARD_CACHE_KEY = 'om_dashboard_v1';
 const MAX_INDEX_CACHE = 20;
 const MAX_CHUNK_CACHE = 60;
 
 const unauthorizedListeners = new Set<() => void>();
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -38,7 +49,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // ignore non-json
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return (await res.json()) as T;
 }
@@ -155,6 +166,7 @@ export const api = {
     } catch {
       // ignore
     }
+    void courseCache.clearAll();
   },
 
   getAuthStatus(): Promise<{
@@ -233,10 +245,16 @@ export const api = {
         inFlightChunk.delete(key);
       }
     }
+    void courseCache.deleteCourse(courseId);
   },
 
-  async getChapterChunk(courseId: string, chunkIdx: number): Promise<ChapterData[]> {
-    const cacheKey = `${courseId}:${chunkIdx}`;
+  async getChapterChunk(
+    courseId: string,
+    chunkIdx: number,
+    contentVersion?: number,
+  ): Promise<ChapterData[]> {
+    const version = contentVersion ?? indexCache.get(courseId)?.contentVersion ?? 1;
+    const cacheKey = makeChunkCacheKey(courseId, version, chunkIdx);
     const cached = chunkCache.get(cacheKey);
     if (cached) {
       setLru(chunkCache, cacheKey, cached, MAX_CHUNK_CACHE);
@@ -245,14 +263,22 @@ export const api = {
     const existing = inFlightChunk.get(cacheKey);
     if (existing) return existing;
 
-    const promise = apiFetch<ChapterData[]>(`/api/courses/${courseId}/chunks/${chunkIdx}`)
-      .then((data) => {
-        setLru(chunkCache, cacheKey, data, MAX_CHUNK_CACHE);
-        return data;
-      })
-      .finally(() => {
-        inFlightChunk.delete(cacheKey);
-      });
+    const versionQuery = contentVersion !== undefined ? `?v=${contentVersion}` : '';
+    const promise = (async () => {
+      const idbCached = await courseCache.getChunk(courseId, version, chunkIdx);
+      if (idbCached) {
+        setLru(chunkCache, cacheKey, idbCached, MAX_CHUNK_CACHE);
+        return idbCached;
+      }
+      const data = await apiFetch<ChapterData[]>(
+        `/api/courses/${courseId}/chunks/${chunkIdx}${versionQuery}`,
+      );
+      setLru(chunkCache, cacheKey, data, MAX_CHUNK_CACHE);
+      void courseCache.putChunk(courseId, version, chunkIdx, data);
+      return data;
+    })().finally(() => {
+      inFlightChunk.delete(cacheKey);
+    });
     inFlightChunk.set(cacheKey, promise);
     return promise;
   },
@@ -292,14 +318,16 @@ export const api = {
   ): Promise<{ index: CourseIndex; chapter: ChapterData; nodeEdits: Record<string, string> }> {
     const cachedIdx = indexCache.get(courseId);
     if (cachedIdx) {
+      const version = cachedIdx.contentVersion ?? 1;
       const chunkIdx = Math.floor(chapterIdx / (cachedIdx.chunkSize ?? CHAPTER_CHUNK_SIZE));
-      const cachedChunk = chunkCache.get(`${courseId}:${chunkIdx}`);
+      const chunkKey = makeChunkCacheKey(courseId, version, chunkIdx);
+      const cachedChunk = chunkCache.get(chunkKey);
       const cachedEdits = nodeEditsCache.get(courseId);
       if (cachedChunk && cachedEdits) {
         const chapter = cachedChunk.find((ch) => ch.idx === chapterIdx);
         if (chapter) {
           setLru(indexCache, courseId, cachedIdx, MAX_INDEX_CACHE);
-          setLru(chunkCache, `${courseId}:${chunkIdx}`, cachedChunk, MAX_CHUNK_CACHE);
+          setLru(chunkCache, chunkKey, cachedChunk, MAX_CHUNK_CACHE);
           setLru(nodeEditsCache, courseId, cachedEdits, MAX_INDEX_CACHE);
           return { index: cachedIdx, chapter, nodeEdits: cachedEdits };
         }
@@ -309,11 +337,14 @@ export const api = {
     const res = await apiFetch<CourseBundleResponse>(
       `/api/courses/${courseId}/index?chapterIdx=${chapterIdx}`,
     );
+    const version = res.index.contentVersion ?? 1;
     setLru(indexCache, courseId, res.index, MAX_INDEX_CACHE);
     setLru(nodeEditsCache, courseId, res.nodeEdits, MAX_INDEX_CACHE);
 
     if (res.chunk) {
-      setLru(chunkCache, `${courseId}:${res.chunkIdx}`, res.chunk, MAX_CHUNK_CACHE);
+      const chunkKey = makeChunkCacheKey(courseId, version, res.chunkIdx);
+      setLru(chunkCache, chunkKey, res.chunk, MAX_CHUNK_CACHE);
+      void courseCache.putChunk(courseId, version, res.chunkIdx, res.chunk);
       const chapter = res.chunk.find((ch) => ch.idx === chapterIdx);
       if (chapter) {
         return { index: res.index, chapter, nodeEdits: res.nodeEdits };
@@ -330,9 +361,10 @@ export const api = {
   ): Promise<{ chapter: ChapterData; nodeEdits: Record<string, string> }> {
     if (courseIndex.chunkSize) {
       const chunkIdx = Math.floor(idx / courseIndex.chunkSize);
+      const contentVersion = courseIndex.contentVersion ?? 1;
       const cachedEdits = nodeEditsCache.get(courseIndex.id);
       const [chunk, nodeEdits] = await Promise.all([
-        this.getChapterChunk(courseIndex.id, chunkIdx),
+        this.getChapterChunk(courseIndex.id, chunkIdx, contentVersion),
         cachedEdits
           ? Promise.resolve(cachedEdits)
           : this.getNodeEdits(courseIndex.id).then((r) => {
@@ -351,10 +383,11 @@ export const api = {
   async loadAllCourseChapters(courseIndex: CourseIndex): Promise<ChapterData[]> {
     if (courseIndex.chunkSize && courseIndex.chapters.length > 0) {
       const totalChunks = Math.ceil(courseIndex.chapters.length / courseIndex.chunkSize);
+      const contentVersion = courseIndex.contentVersion ?? 1;
       const chunkIndices = Array.from({ length: totalChunks }, (_, i) => i);
       const results: ChapterData[][] = new Array(totalChunks);
       await runPool(chunkIndices, 6, async (cIdx) => {
-        results[cIdx] = await this.getChapterChunk(courseIndex.id, cIdx);
+        results[cIdx] = await this.getChapterChunk(courseIndex.id, cIdx, contentVersion);
       });
       return results.flat().sort((a, b) => a.idx - b.idx);
     }
@@ -469,7 +502,7 @@ export const api = {
     courseId: string;
     chapterIdx: number;
     lineId: string;
-    cards: Array<CardRecord & { rating: number }>;
+    cards: Array<CardRecord & { rating: number; logId?: string }>;
   }) {
     return apiFetch<{ ok: boolean; savedCards: number }>('/api/training/complete-line', {
       method: 'POST',
@@ -480,7 +513,7 @@ export const api = {
 
   completeReview(payload: {
     courseId: string;
-    cards: Array<CardRecord & { rating: number }>;
+    cards: Array<CardRecord & { rating: number; logId?: string }>;
   }) {
     return apiFetch<{ ok: boolean; savedCards: number }>('/api/training/complete-review', {
       method: 'POST',
@@ -499,6 +532,7 @@ export const api = {
     cardId?: string | null;
     rating: number;
     statsCourseId?: string;
+    logId?: string;
   }) {
     return apiFetch<{ ok: boolean; stats: PuzzleStats }>('/api/puzzles/result', {
       method: 'POST',

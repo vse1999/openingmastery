@@ -36,10 +36,10 @@ export function PromotionModal({ color, onSelect, onCancel }: PromotionModalProp
       }}
     >
       <div
-        className="rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl"
+        className="rounded-xl border border-border-strong bg-surface p-4 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <p className="mb-3 text-center text-sm font-medium text-slate-300">Promote pawn to</p>
+        <p className="mb-3 text-center text-sm font-medium text-fg-secondary">Promote pawn to</p>
         <div className="grid grid-cols-4 gap-2">
           {PROMO_PIECES.map((p) => (
             <button
@@ -47,10 +47,10 @@ export function PromotionModal({ color, onSelect, onCancel }: PromotionModalProp
               type="button"
               onClick={() => onSelect(p.role)}
               aria-label={`Promote to ${p.label}`}
-              className="flex h-16 w-16 flex-col items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-3xl text-slate-100 transition hover:border-emerald-500 hover:bg-slate-700 active:scale-95"
+              className="flex h-16 w-16 flex-col items-center justify-center rounded-lg border border-border-strong bg-surface-control text-3xl text-fg transition cursor-pointer hover:border-accent hover:bg-surface-control-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface"
             >
-              <span>{color === 'white' ? p.wGlyph : p.bGlyph}</span>
-              <span className="text-[10px] font-medium text-slate-400">{p.label}</span>
+              <span aria-hidden="true">{color === 'white' ? p.wGlyph : p.bGlyph}</span>
+              <span className="text-xs font-medium text-fg-muted">{p.label}</span>
             </button>
           ))}
         </div>

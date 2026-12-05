@@ -125,6 +125,7 @@ interface CourseListRow {
   color: string;
   chapterCount: number;
   lineCount: number;
+  contentVersion?: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -145,7 +146,7 @@ coursesRoutes.get('/', async (c) => {
 
   const [coursesRes, learnedRes, dueRes, accRes] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, created_at AS createdAt, updated_at AS updatedAt
+      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, content_version AS contentVersion, created_at AS createdAt, updated_at AS updatedAt
        FROM courses
        ORDER BY updated_at DESC`,
     ),
@@ -186,6 +187,7 @@ coursesRoutes.get('/', async (c) => {
       learnedLines: learnedMap.get(row.id) ?? 0,
       dueToday: dueMap.get(row.id) ?? 0,
       accuracy: accMap.get(row.id) ?? null,
+      contentVersion: Number(row.contentVersion ?? 1),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })),
@@ -232,7 +234,12 @@ coursesRoutes.post('/', async (c) => {
     throw err;
   }
 
-  await c.env.BUCKET.put(`courses/${courseIndex.id}/index.json`, JSON.stringify(courseIndex), {
+  const storedIndex: CourseIndex = {
+    ...courseIndex,
+    contentVersion: 1,
+  };
+
+  await c.env.BUCKET.put(`courses/${courseIndex.id}/index.json`, JSON.stringify(storedIndex), {
     httpMetadata: { contentType: 'application/json' },
   });
 
@@ -244,6 +251,7 @@ coursesRoutes.post('/', async (c) => {
         color: courseIndex.color,
         chapterCount: courseIndex.chapters.length,
         lineCount: totalLines,
+        contentVersion: 1,
         createdAt: now,
         updatedAt: now,
       },
@@ -346,9 +354,12 @@ coursesRoutes.get('/:id/chunks/:chunkIdx', async (c) => {
     return c.json({ error: 'Chunk not found' }, 404);
   }
 
+  const hasVersion = Boolean(c.req.query('v'));
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'Cache-Control': 'private, max-age=300',
+    'Cache-Control': hasVersion
+      ? 'private, max-age=31536000, immutable'
+      : 'private, max-age=300',
   };
   if (obj.httpEtag) {
     headers.ETag = obj.httpEtag;
@@ -410,10 +421,12 @@ coursesRoutes.post('/:id/reimport', async (c) => {
   }
 
   // Preserve user colorOverride by chapter idx
+  const nextContentVersion = Number(existing.contentVersion ?? 1) + 1;
   const overrideByIdx = new Map(existingChapters.map((ch) => [ch.idx, ch.colorOverride]));
   const courseIndex: CourseIndex = {
     ...parsed.data.courseIndex,
     id: courseId,
+    contentVersion: nextContentVersion,
     chapters: parsed.data.courseIndex.chapters.map((ch) => {
       const savedOverride = overrideByIdx.get(ch.idx);
       if (savedOverride !== undefined && savedOverride !== null) {
@@ -443,7 +456,7 @@ coursesRoutes.post('/:id/reimport', async (c) => {
   // Replace chapters metadata while preserving cards, matching line_progress, review_log, node_edits
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `UPDATE courses SET name = ?, color = ?, chapter_count = ?, line_count = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE courses SET name = ?, color = ?, chapter_count = ?, line_count = ?, content_version = content_version + 1, updated_at = ? WHERE id = ?`,
     ).bind(
       courseIndex.name,
       courseIndex.color,
@@ -477,7 +490,7 @@ coursesRoutes.post('/:id/reimport', async (c) => {
     await c.env.DB.batch(stmts.slice(i, i + 50));
   }
 
-  return c.json({ ok: true });
+  return c.json({ ok: true, contentVersion: nextContentVersion });
 });
 
 coursesRoutes.patch('/:id', async (c) => {
@@ -525,6 +538,7 @@ interface CourseIndexRow {
   id: string;
   name: string;
   color: string;
+  contentVersion?: number | null;
 }
 
 interface ChapterMetaRow {
@@ -553,7 +567,7 @@ coursesRoutes.get('/:id/index', async (c) => {
   const chunkIdx = hasChapterIdx ? Math.floor(requestedChapterIdx / CHAPTER_CHUNK_SIZE) : 0;
 
   const stmts: D1PreparedStatement[] = [
-    c.env.DB.prepare(`SELECT id, name, color FROM courses WHERE id = ?`).bind(courseId),
+    c.env.DB.prepare(`SELECT id, name, color, content_version AS contentVersion FROM courses WHERE id = ?`).bind(courseId),
     c.env.DB.prepare(
       `SELECT idx, title, color_override AS colorOverride FROM chapters WHERE course_id = ?`,
     ).bind(courseId),
@@ -587,6 +601,7 @@ coursesRoutes.get('/:id/index', async (c) => {
 
   indexData.name = courseRow.name;
   indexData.color = courseRow.color as CourseColor;
+  indexData.contentVersion = Number(courseRow.contentVersion ?? indexData.contentVersion ?? 1);
   indexData.chapters = indexData.chapters.map((ch) => {
     const row = rowMap.get(ch.idx);
     if (!row) return ch;

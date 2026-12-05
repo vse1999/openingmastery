@@ -26,6 +26,7 @@ export const courseIndexSchema = z.object({
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
   chunkSize: z.number().int().min(1).max(200).optional(),
+  contentVersion: z.number().int().min(1).optional(),
   chapters: z.array(chapterMetaSchema).min(1),
 });
 
@@ -70,6 +71,7 @@ export const cardUpdatePayloadSchema = z.object({
   state: z.number().int().min(0).max(3),
   lastReview: z.number().int().nullable(),
   rating: z.number().int().min(1).max(4),
+  logId: z.string().min(1).max(128).optional(),
 });
 
 export const completeLineSchema = z.object({
@@ -89,6 +91,7 @@ export const puzzleResultSchema = z.object({
   cardId: z.string().nullable().optional(),
   rating: z.number().int().min(1).max(4),
   statsCourseId: z.string().min(1).optional(),
+  logId: z.string().min(1).max(128).optional(),
 });
 
 export const settingsSchema = z.object({

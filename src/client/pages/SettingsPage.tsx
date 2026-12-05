@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Save } from 'lucide-react';
 import type { AppSettings, BoardTheme, PieceTheme, ReviewStartMode } from '@shared/types';
 import { ChessBoard } from '../components/ChessBoard';
+import { Button, Card, FeedbackBanner, Select } from '../components/ui';
 import { useSettings } from '../hooks/useSettings';
 
 function clampInt(raw: string, min: number, max: number, fallback: number): number {
@@ -88,31 +89,32 @@ export function SettingsPage() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-fg-muted">
             Changes save automatically. Configure training limits, board appearance, and audio.
           </p>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="md"
           disabled={saving}
           onClick={() => void handleSave()}
-          className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+          className="shrink-0 whitespace-nowrap"
         >
-          {savedToast ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+          {savedToast ? (
+            <Check className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Save className="h-4 w-4" aria-hidden="true" />
+          )}
           <span>{savedToast ? 'Saved' : saving ? 'Saving...' : 'Save Settings'}</span>
-        </button>
+        </Button>
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
-          {error}
-        </div>
-      )}
+      {error && <FeedbackBanner kind="error">{error}</FeedbackBanner>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+        <Card padding="md" className="space-y-4">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
             Training & Spaced Repetition
           </h2>
 
@@ -135,9 +137,9 @@ export function SettingsPage() {
                   void handlePatch({ dailyReviewLimit: clamped });
                 }
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-xl border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
-            <span className="block text-xs text-slate-400">
+            <span className="block text-xs text-fg-muted">
               Maximum due lines queued per Review session (1–500).
             </span>
           </label>
@@ -161,9 +163,9 @@ export function SettingsPage() {
                   void handlePatch({ newLinesPerDay: clamped });
                 }
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-xl border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
-            <span className="block text-xs text-slate-400">
+            <span className="block text-xs text-fg-muted">
               Number of unlearned lines queued per Learn session (1–100).
             </span>
           </label>
@@ -188,13 +190,13 @@ export function SettingsPage() {
               onKeyUp={() => {
                 void handlePatch({ autoPlayDelayMs: draft.autoPlayDelayMs });
               }}
-              className="w-full accent-emerald-500"
+              className="w-full rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
           </label>
 
-          <label className="block space-y-1">
-            <span className="text-sm font-medium">Review start position</span>
-            <select
+          <div className="space-y-1">
+            <Select
+              label="Review start position"
               value={draft.reviewStartMode}
               onChange={(e) => {
                 const reviewStartMode = e.target.value as ReviewStartMode;
@@ -202,20 +204,19 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, reviewStartMode }));
                 void handlePatch({ reviewStartMode });
               }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
             >
               <option value="start">From start of line</option>
               <option value="near-due">Near due move (~3 moves before)</option>
-            </select>
-            <span className="block text-xs text-slate-400">
+            </Select>
+            <span className="block text-xs text-fg-muted">
               Start each review from move 1 or jump ~3 moves before the first due move.
             </span>
-          </label>
+          </div>
 
           <label className="flex items-start justify-between gap-3 py-1 cursor-pointer">
             <span className="space-y-0.5">
               <span className="block text-sm">Auto-play known prefix in Learn mode</span>
-              <span className="block text-xs text-slate-400">
+              <span className="block text-xs text-fg-muted">
                 Fast-forward through opening moves you already have FSRS cards for.
               </span>
             </span>
@@ -228,14 +229,14 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, autoPlayKnownPrefix }));
                 void handlePatch({ autoPlayKnownPrefix });
               }}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
           </label>
 
           <label className="flex items-start justify-between gap-3 py-1 cursor-pointer">
             <span className="space-y-0.5">
               <span className="block text-sm">Rate fast answers (&le;2.5s) as Easy</span>
-              <span className="block text-xs text-slate-400">
+              <span className="block text-xs text-fg-muted">
                 Automatically schedule quick, mistake-free recalls with a longer Easy interval.
               </span>
             </span>
@@ -248,53 +249,47 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, fastEasyEnabled }));
                 void handlePatch({ fastEasyEnabled });
               }}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
           </label>
-        </div>
+        </Card>
 
-        <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+        <Card padding="md" className="space-y-4">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
             Board & Interface
           </h2>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-sm font-medium">Board theme</span>
-              <select
-                value={draft.boardTheme}
-                onChange={(e) => {
-                  const boardTheme = e.target.value as BoardTheme;
-                  dirtyRef.current = true;
-                  setDraft((prev) => ({ ...prev, boardTheme }));
-                  void handlePatch({ boardTheme });
-                }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
-              >
-                <option value="brown">Brown</option>
-                <option value="blue">Blue</option>
-                <option value="green">Green</option>
-                <option value="slate">Slate</option>
-              </select>
-            </label>
+            <Select
+              label="Board theme"
+              value={draft.boardTheme}
+              onChange={(e) => {
+                const boardTheme = e.target.value as BoardTheme;
+                dirtyRef.current = true;
+                setDraft((prev) => ({ ...prev, boardTheme }));
+                void handlePatch({ boardTheme });
+              }}
+            >
+              <option value="brown">Brown</option>
+              <option value="blue">Blue</option>
+              <option value="green">Green</option>
+              <option value="slate">Slate</option>
+            </Select>
 
-            <label className="block space-y-1">
-              <span className="text-sm font-medium">Piece theme</span>
-              <select
-                value={draft.pieceTheme}
-                onChange={(e) => {
-                  const pieceTheme = e.target.value as PieceTheme;
-                  dirtyRef.current = true;
-                  setDraft((prev) => ({ ...prev, pieceTheme }));
-                  void handlePatch({ pieceTheme });
-                }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100"
-              >
-                <option value="cburnett">CBurnett</option>
-                <option value="merida">Merida</option>
-                <option value="alpha">Alpha</option>
-              </select>
-            </label>
+            <Select
+              label="Piece theme"
+              value={draft.pieceTheme}
+              onChange={(e) => {
+                const pieceTheme = e.target.value as PieceTheme;
+                dirtyRef.current = true;
+                setDraft((prev) => ({ ...prev, pieceTheme }));
+                void handlePatch({ pieceTheme });
+              }}
+            >
+              <option value="cburnett">CBurnett</option>
+              <option value="merida">Merida</option>
+              <option value="alpha">Alpha</option>
+            </Select>
           </div>
 
           <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
@@ -308,7 +303,7 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, soundEnabled }));
                 void handlePatch({ soundEnabled });
               }}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
           </label>
 
@@ -323,7 +318,7 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, showCoordinates }));
                 void handlePatch({ showCoordinates });
               }}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
           </label>
 
@@ -338,12 +333,12 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, darkMode }));
                 void handlePatch({ darkMode });
               }}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             />
           </label>
 
           <div className="pt-2">
-            <p className="text-xs text-slate-400 mb-2">Live Board Preview</p>
+            <p className="text-xs text-fg-muted mb-2">Live Board Preview</p>
             <div className="max-w-[220px] mx-auto">
               <ChessBoard
                 fen="r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
@@ -351,7 +346,7 @@ export function SettingsPage() {
               />
             </div>
           </div>
-        </div>
+        </Card>
       </div>
     </div>
   );

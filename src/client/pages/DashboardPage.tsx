@@ -17,6 +17,7 @@ import type { CourseColor, CourseSummary, DashboardStats } from '@shared/types';
 import { api } from '../api/client';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
 import { useAuth } from '../components/AuthGate';
+import { Button, buttonClasses, Card, FeedbackBanner, Select } from '../components/ui';
 
 const ImportModal = lazy(() =>
   import('../components/ImportModal').then((m) => ({ default: m.ImportModal })),
@@ -150,7 +151,7 @@ export function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="py-16 text-center text-sm text-slate-400">
+      <div className="py-16 text-center text-sm text-fg-muted">
         Loading your opening library...
       </div>
     );
@@ -162,7 +163,7 @@ export function DashboardPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Library</h1>
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-fg-muted">
             Study, learn, and review your chess opening courses.
           </p>
         </div>
@@ -171,90 +172,86 @@ export function DashboardPage() {
           {stats && stats.dueToday > 0 && (
             <Link
               to="/review"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 shadow-sm hover:bg-amber-400 transition"
+              className={buttonClasses({ variant: 'warn', size: 'md' })}
             >
-              <Brain className="h-4 w-4" />
+              <Brain className="h-4 w-4" aria-hidden="true" />
               <span>Review Due ({stats.dueToday})</span>
             </Link>
           )}
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="md"
             onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 shadow-sm hover:bg-emerald-400 transition"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Import PGN</span>
-          </button>
+          </Button>
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
-          {error}
-        </div>
-      )}
+      {error && <FeedbackBanner kind="error">{error}</FeedbackBanner>}
 
       {/* Global Stats */}
       {stats && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
-              <div className="text-xs text-slate-400">Due Today</div>
+            <Card padding="sm" className="rounded-xl p-3.5">
+              <div className="text-xs text-fg-muted">Due Today</div>
               <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
                 <span>{stats.dueToday}</span>
                 {stats.dueToday === 0 && (
-                  <span className="text-xs font-medium text-emerald-400">No reviews due 🎉</span>
+                  <span className="text-xs font-medium text-accent-text">No reviews due 🎉</span>
                 )}
               </div>
-            </div>
+            </Card>
 
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
-              <div className="text-xs text-slate-400">Reviews Today</div>
+            <Card padding="sm" className="rounded-xl p-3.5">
+              <div className="text-xs text-fg-muted">Reviews Today</div>
               <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
-                <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                <CheckCircle2 className="h-5 w-5 text-accent-text" aria-hidden="true" />
                 <span>{stats.reviewsToday}</span>
               </div>
-            </div>
+            </Card>
 
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
-              <div className="text-xs text-slate-400">Daily Streak</div>
+            <Card padding="sm" className="rounded-xl p-3.5">
+              <div className="text-xs text-fg-muted">Daily Streak</div>
               <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
-                <Flame className="h-5 w-5 text-amber-400" />
+                <Flame className="h-5 w-5 text-warn-text" aria-hidden="true" />
                 <span>{stats.currentStreak}d</span>
               </div>
-            </div>
+            </Card>
 
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
-              <div className="text-xs text-slate-400">30d Accuracy</div>
+            <Card padding="sm" className="rounded-xl p-3.5">
+              <div className="text-xs text-fg-muted">30d Accuracy</div>
               <div className="mt-1 text-2xl font-bold">
                 {stats.overallAccuracy !== null ? `${stats.overallAccuracy}%` : '—'}
               </div>
-            </div>
+            </Card>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+          <Card padding="md" className="rounded-xl">
             <ActivityHeatmap days={stats.heatmap} />
-          </div>
+          </Card>
         </div>
       )}
 
       {/* Courses List */}
       {stats && stats.courses.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-700 bg-slate-900/30 p-10 text-center space-y-3">
-          <BookOpen className="mx-auto h-10 w-10 text-emerald-400" />
+        <div className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle p-10 text-center space-y-3">
+          <BookOpen className="mx-auto h-10 w-10 text-accent-text" aria-hidden="true" />
           <h2 className="text-lg font-semibold">Import your first course</h2>
-          <p className="mx-auto max-w-md text-sm text-slate-400">
+          <p className="mx-auto max-w-md text-sm text-fg-muted">
             Upload any ChessBase, Lichess, or Chessable-style PGN file (up to 5 MB) to study lines,
             train with spaced repetition, and solve puzzles.
           </p>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="md"
             onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Import PGN</span>
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -266,9 +263,10 @@ export function DashboardPage() {
             const isEditing = editingId === course.id;
 
             return (
-              <div
+              <Card
                 key={course.id}
-                className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 flex flex-col justify-between gap-4"
+                padding="md"
+                className="flex flex-col justify-between gap-4"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
@@ -285,48 +283,50 @@ export function DashboardPage() {
                               if (e.key === 'Escape' && renamingId !== course.id) setEditingId(null);
                             }}
                             autoFocus
-                            className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-1 text-sm text-slate-100 focus:outline-none disabled:opacity-50"
+                            aria-label="Course name"
+                            className="w-full rounded-lg border border-emerald-500 bg-surface-control px-2 py-1 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 disabled:opacity-50"
                           />
-                          <button
-                            type="button"
+                          <Button
+                            variant="primary"
+                            size="xs"
                             disabled={renamingId === course.id || !editName.trim()}
                             onClick={() => void handleRenameSave(course.id)}
-                            className="rounded bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950 disabled:opacity-50"
                           >
                             {renamingId === course.id ? 'Saving...' : 'Save'}
-                          </button>
-                          <button
-                            type="button"
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="xs"
                             disabled={renamingId === course.id}
                             onClick={() => setEditingId(null)}
-                            className="rounded bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700 disabled:opacity-50"
                           >
                             Cancel
-                          </button>
+                          </Button>
                         </div>
                       ) : (
                         <div className="flex items-center gap-2">
                           <Link
                             to={`/viewer/${course.id}`}
-                            className="truncate text-lg font-semibold hover:text-emerald-400 transition"
+                            className="truncate rounded text-lg font-semibold text-fg hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
                           >
                             {course.name}
                           </Link>
-                          <button
-                            type="button"
+                          <Button
+                            variant="ghost"
+                            size="xs"
                             onClick={() => {
                               setEditingId(course.id);
                               setEditName(course.name);
                             }}
                             title="Rename course"
                             aria-label={`Rename ${course.name}`}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                            className="min-h-0 p-1 text-fg-muted"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
                         </div>
                       )}
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                         <span>
                           {course.chapterCount === 1 ? '1 chapter' : `${course.chapterCount} chapters`}
                         </span>
@@ -343,34 +343,34 @@ export function DashboardPage() {
                       </div>
                     </div>
 
-                    <select
+                    <Select
                       aria-label={`Color for ${course.name}`}
                       title="Repertoire side for this course"
                       value={course.color}
                       onChange={(e) => void handleColorChange(course.id, e.target.value as CourseColor)}
-                      className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
+                      className="min-h-[32px] rounded-lg py-1 pl-2.5 pr-8 text-xs font-medium"
                     >
                       <option value="white">Play as White</option>
                       <option value="black">Play as Black</option>
                       <option value="both">Play Both Sides</option>
-                    </select>
+                    </Select>
                   </div>
 
                   {/* Progress bar */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-400">
+                      <span className="text-fg-muted">
                         Learned {course.learnedLines} / {course.lineCount} lines ({pct}%)
                       </span>
                       {course.dueToday > 0 && (
-                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-400">
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-warn-text">
                           {course.dueToday} due
                         </span>
                       )}
                     </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-surface-control">
                       <div
-                        className="h-full bg-emerald-500 transition-all"
+                        className="h-full bg-accent transition-all"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -378,70 +378,81 @@ export function DashboardPage() {
                 </div>
 
                 {/* Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Link
                       to={`/viewer/${course.id}`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                      className={buttonClasses({ variant: 'secondary', size: 'xs' })}
                     >
-                      <BookOpen className="h-3.5 w-3.5" />
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Study</span>
                     </Link>
                     <Link
                       to={`/learn?courseId=${course.id}`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-400 hover:bg-emerald-500/25"
+                      className={buttonClasses({
+                        variant: 'ghost',
+                        size: 'xs',
+                        className: 'bg-emerald-500/15 text-accent-text hover:bg-emerald-500/25',
+                      })}
                     >
-                      <GraduationCap className="h-3.5 w-3.5" />
+                      <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Learn</span>
                     </Link>
                     <Link
                       to={`/review?courseId=${course.id}`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-400 hover:bg-amber-500/25"
+                      className={buttonClasses({ variant: 'warn', size: 'xs' })}
                     >
-                      <Brain className="h-3.5 w-3.5" />
+                      <Brain className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Review</span>
                     </Link>
                     <Link
                       to={`/puzzles?courseId=${course.id}`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-2.5 py-1.5 text-xs font-medium text-indigo-400 hover:bg-indigo-500/25"
+                      className={buttonClasses({
+                        variant: 'ghost',
+                        size: 'xs',
+                        className: 'bg-sky-500/15 text-info-text hover:bg-sky-500/25',
+                      })}
                     >
-                      <Puzzle className="h-3.5 w-3.5" />
+                      <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Puzzles</span>
                     </Link>
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       onClick={() => setReimportTarget(course)}
                       title="Re-import PGN (keep progress)"
                       aria-label={`Re-import ${course.name}`}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                      className="min-h-0 p-1.5 text-fg-muted"
                     >
-                      <RefreshCw className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
+                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       onClick={() => void handleExportCourse(course)}
                       disabled={exportingId === course.id}
                       title="Export Course PGN"
                       aria-label={`Export ${course.name}`}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-50"
+                      className="min-h-0 p-1.5 text-fg-muted"
                     >
-                      <Download className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       onClick={() => setDeleteTarget(course)}
                       title="Delete Course"
                       aria-label={`Delete ${course.name}`}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/15 hover:text-red-400"
+                      className="min-h-0 p-1.5 text-fg-muted hover:bg-red-500/15 hover:text-danger-text"
                     >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </Button>
                   </div>
                 </div>
-              </div>
+              </Card>
             );
           })}
         </div>
@@ -477,34 +488,35 @@ export function DashboardPage() {
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
         >
-          <div
+          <Card
+            padding="lg"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl space-y-4"
+            className="w-full max-w-sm border-border-strong shadow-2xl space-y-4"
           >
             <h3 className="text-lg font-semibold">Delete Course?</h3>
-            <p className="text-sm text-slate-400">
-              Delete <strong className="text-slate-200">{deleteTarget.name}</strong> and all its
+            <p className="text-sm text-fg-muted">
+              Delete <strong className="text-fg">{deleteTarget.name}</strong> and all its
               review progress? This cannot be undone.
             </p>
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-700 disabled:opacity-50"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
                 disabled={deleting}
                 onClick={() => void handleDeleteConfirm()}
-                className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
               >
                 {deleting ? 'Deleting...' : 'Delete'}
-              </button>
+              </Button>
             </div>
-          </div>
+          </Card>
         </div>
       )}
     </div>

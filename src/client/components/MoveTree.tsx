@@ -79,22 +79,22 @@ const MoveButton = memo(function MoveButton({
       type="button"
       data-node-id={nodeId}
       onClick={() => onSelectNode(nodeId)}
-      className={`inline-flex items-baseline rounded px-1.5 py-0.5 text-sm font-medium transition ${
+      className={`inline-flex items-baseline rounded px-1.5 py-0.5 text-sm font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
         isActive
           ? isScratch
-            ? 'bg-sky-400 text-slate-950 font-semibold shadow-xs italic'
-            : 'bg-emerald-500 text-slate-950 font-semibold shadow-xs'
+            ? 'bg-sky-500 text-white font-semibold shadow-xs italic'
+            : 'bg-accent text-accent-fg font-semibold shadow-xs'
           : isScratch
-            ? 'hover:bg-slate-700/60 text-sky-300 italic'
-            : 'hover:bg-slate-700/60 text-inherit'
+            ? 'hover:bg-surface-control text-info-text italic'
+            : 'hover:bg-surface-control text-fg'
       }`}
     >
-      <span className={isActive ? 'text-slate-900 mr-0.5' : 'text-slate-400 mr-0.5'}>
+      <span className={isActive ? 'opacity-80 mr-0.5' : 'text-fg-muted mr-0.5'}>
         {numPrefix}
       </span>
       <span>{san}</span>
       {nagStr && (
-        <span className={`ml-0.5 text-xs ${isActive ? 'text-slate-900' : 'text-amber-400'}`}>
+        <span className={`ml-0.5 text-xs ${isActive ? 'opacity-90' : 'text-warn-text'}`}>
           {nagStr}
         </span>
       )}
@@ -146,7 +146,7 @@ const VariationItem = memo(function VariationItem({
         type="button"
         onClick={() => onToggleCollapse(variation.id)}
         aria-label={collapsed ? 'Expand variation' : 'Collapse variation'}
-        className="mr-1 inline-flex items-center rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 align-middle"
+        className="mr-1 inline-flex items-center rounded p-0.5 text-fg-muted hover:bg-surface-control hover:text-fg align-middle cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
       >
         {collapsed ? (
           <ChevronRight className="h-3 w-3" />
@@ -155,7 +155,7 @@ const VariationItem = memo(function VariationItem({
         )}
       </button>
       {variation.preComments.length > 0 && (
-        <span className="mx-1 text-xs italic text-slate-400">
+        <span className="mx-1 text-xs italic text-fg-muted">
           {variation.preComments.join(' ')}
         </span>
       )}
@@ -173,8 +173,8 @@ const VariationItem = memo(function VariationItem({
         <span
           className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
             vIsEdited
-              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-              : 'text-slate-400'
+              ? 'bg-accent/15 text-accent-text border border-accent/30'
+              : 'text-fg-muted'
           }`}
         >
           {vComment}
@@ -223,7 +223,7 @@ const LineMoves = memo(function LineMoves({
     elements.push(
       <span key={main.id} className="inline">
         {main.preComments.length > 0 && (
-          <span className="mx-1 text-xs italic text-slate-400">
+          <span className="mx-1 text-xs italic text-fg-muted">
             {main.preComments.join(' ')}
           </span>
         )}
@@ -241,8 +241,8 @@ const LineMoves = memo(function LineMoves({
           <span
             className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
               isEdited
-                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                : 'text-slate-400'
+                ? 'bg-accent/15 text-accent-text border border-accent/30'
+                : 'text-fg-muted'
             }`}
           >
             {comment}
@@ -257,7 +257,7 @@ const LineMoves = memo(function LineMoves({
         <div
           key={`${main.id}-vars`}
           className={`my-1 ml-3 border-l-2 pl-2.5 space-y-1 ${
-            hasScratchVar ? 'border-sky-500/50' : 'border-slate-700/70'
+            hasScratchVar ? 'border-sky-500/50' : 'border-border-strong'
           }`}
         >
           {variations.map((v) => {
@@ -390,10 +390,10 @@ export const MoveTree = memo(function MoveTree({
           type="button"
           data-node-id={root.id}
           onClick={() => onSelectNode(root.id)}
-          className={`rounded px-2 py-0.5 text-xs font-medium ${
+          className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
             activeNodeId === root.id
-              ? 'bg-emerald-500 text-slate-950'
-              : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
+              ? 'bg-accent text-accent-fg'
+              : 'bg-surface-control text-fg-muted hover:bg-surface-control-hover hover:text-fg'
           }`}
         >
           Start Position
@@ -403,7 +403,7 @@ export const MoveTree = memo(function MoveTree({
           <button
             type="button"
             onClick={toggleAllVariations}
-            className="rounded px-2 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className="rounded-md px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
           >
             {allCollapsed ? 'Expand all' : 'Collapse all'}
           </button>
@@ -411,13 +411,13 @@ export const MoveTree = memo(function MoveTree({
       </div>
 
       {rootComment && (
-        <p className="rounded-lg bg-slate-800/40 px-2.5 py-1.5 text-xs text-slate-300">
+        <p className="rounded-lg border border-border bg-surface-subtle px-2.5 py-1.5 text-xs text-fg-secondary">
           {rootComment}
         </p>
       )}
 
       {root.children.length === 0 ? (
-        <p className="text-xs italic text-slate-400">Text-only chapter (no moves).</p>
+        <p className="text-xs italic text-fg-muted">Text-only chapter (no moves).</p>
       ) : (
         <div className="text-sm leading-7">
           <LineMoves

@@ -77,7 +77,8 @@ trainingRoutes.post('/complete-line', async (c) => {
            reps = excluded.reps,
            lapses = excluded.lapses,
            state = excluded.state,
-           last_review = excluded.last_review`,
+           last_review = excluded.last_review
+         WHERE cards.last_review IS NULL OR excluded.last_review >= cards.last_review`,
       ).bind(
         card.id,
         courseId,
@@ -98,9 +99,9 @@ trainingRoutes.post('/complete-line', async (c) => {
 
     stmts.push(
       c.env.DB.prepare(
-        `INSERT INTO review_log (id, card_id, course_id, rating, timestamp, mode)
+        `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
          VALUES (?, ?, ?, ?, ?, 'learn')`,
-      ).bind(crypto.randomUUID(), card.id, courseId, card.rating, now),
+      ).bind(card.logId ?? crypto.randomUUID(), card.id, courseId, card.rating, now),
     );
   }
 
@@ -147,7 +148,8 @@ trainingRoutes.post('/complete-review', async (c) => {
            reps = excluded.reps,
            lapses = excluded.lapses,
            state = excluded.state,
-           last_review = excluded.last_review`,
+           last_review = excluded.last_review
+         WHERE cards.last_review IS NULL OR excluded.last_review >= cards.last_review`,
       ).bind(
         card.id,
         courseId,
@@ -168,9 +170,9 @@ trainingRoutes.post('/complete-review', async (c) => {
 
     stmts.push(
       c.env.DB.prepare(
-        `INSERT INTO review_log (id, card_id, course_id, rating, timestamp, mode)
+        `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
          VALUES (?, ?, ?, ?, ?, 'review')`,
-      ).bind(crypto.randomUUID(), card.id, courseId, card.rating, now),
+      ).bind(card.logId ?? crypto.randomUUID(), card.id, courseId, card.rating, now),
     );
   }
 

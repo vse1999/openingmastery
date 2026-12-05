@@ -147,10 +147,10 @@ puzzlesRoutes.post('/result', async (c) => {
   }
 
   const insertStmt = c.env.DB.prepare(
-    `INSERT INTO review_log (id, card_id, course_id, rating, timestamp, mode)
+    `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
      VALUES (?, ?, ?, ?, ?, 'puzzle')`,
   ).bind(
-    crypto.randomUUID(),
+    parsed.data.logId ?? crypto.randomUUID(),
     parsed.data.cardId ?? null,
     parsed.data.courseId,
     parsed.data.rating,

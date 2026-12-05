@@ -8,6 +8,7 @@ export const courses = sqliteTable('courses', {
   lineCount: integer('line_count').notNull().default(0),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
+  contentVersion: integer('content_version').notNull().default(1),
 });
 
 export const chapters = sqliteTable(

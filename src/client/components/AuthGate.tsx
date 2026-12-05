@@ -12,6 +12,7 @@ import {
 import { BookOpen, Loader2, Lock } from 'lucide-react';
 import type { AppSettings, DashboardStats } from '@shared/types';
 import { api } from '../api/client';
+import { Button, Card, FeedbackBanner } from './ui';
 
 type AuthMode = 'bypass' | 'password' | 'access';
 
@@ -125,25 +126,28 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (checking) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-emerald-500" />
+      <div className="min-h-screen bg-canvas text-fg-secondary flex items-center justify-center">
+        <Loader2
+          className="h-6 w-6 animate-spin text-accent-text"
+          aria-label="Checking authentication"
+        />
       </div>
     );
   }
 
   if (mode === 'password' && !authenticated) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-canvas text-fg flex items-center justify-center p-4">
         <form
           onSubmit={(e) => void handleSubmit(e)}
-          className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl space-y-5"
+          className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-2xl space-y-5"
         >
           <div className="text-center space-y-2">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-              <BookOpen className="h-6 w-6" />
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/15 text-accent-text">
+              <BookOpen className="h-6 w-6" aria-hidden="true" />
             </div>
             <h1 className="text-xl font-bold tracking-tight">Opening Mastery</h1>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-fg-muted">
               Enter your personal passphrase to unlock your courses.
             </p>
           </div>
@@ -158,31 +162,33 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Passphrase"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-border-strong bg-canvas px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
               />
             </label>
 
             {(error || statusError) && (
-              <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              <FeedbackBanner kind="error" compact>
                 {error || statusError}
-              </p>
+              </FeedbackBanner>
             )}
           </div>
 
-          <button
+          <Button
             type="submit"
+            variant="primary"
+            size="md"
+            fullWidth
             disabled={submitting || !password.trim()}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition"
           >
             {submitting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Lock className="h-4 w-4" />
+              <Lock className="h-4 w-4" aria-hidden="true" />
             )}
             <span>{submitting ? 'Unlocking...' : 'Unlock'}</span>
-          </button>
+          </Button>
 
-          <p className="text-center text-[11px] text-slate-500">
+          <p className="text-center text-xs text-fg-muted">
             Stays unlocked for 30 days on this browser.
           </p>
         </form>
@@ -192,32 +198,33 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (!authenticated) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl space-y-4 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
-            <Lock className="h-6 w-6" />
+      <div className="min-h-screen bg-canvas text-fg flex items-center justify-center p-4">
+        <Card padding="lg" className="w-full max-w-sm p-6 shadow-2xl space-y-4 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/15 text-warn-text">
+            <Lock className="h-6 w-6" aria-hidden="true" />
           </div>
           <div className="space-y-1">
             <h1 className="text-lg font-bold tracking-tight">Authentication Required</h1>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-fg-muted">
               {mode === 'access'
                 ? 'Sign in through Cloudflare Access or check your server Access configuration.'
                 : 'Could not reach the authentication service.'}
             </p>
           </div>
           {statusError && (
-            <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300 text-left">
+            <FeedbackBanner kind="error" compact className="text-left">
               {statusError}
-            </p>
+            </FeedbackBanner>
           )}
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="md"
+            fullWidth
             onClick={() => void checkStatus()}
-            className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition"
           >
             Retry
-          </button>
-        </div>
+          </Button>
+        </Card>
       </div>
     );
   }

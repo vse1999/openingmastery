@@ -198,7 +198,15 @@ function createMockBucket(initial: Record<string, string> = {}) {
 
     const getRes = await app.request('/api/courses/c-chunk/chunks/0', {}, env);
     expect(getRes.status).toBe(200);
+    expect(getRes.headers.get('Cache-Control')).toBe('private, max-age=300');
     expect(await getRes.json()).toEqual(sampleChunk);
+
+    const versionedRes = await app.request('/api/courses/c-chunk/chunks/0?v=2', {}, env);
+    expect(versionedRes.status).toBe(200);
+    expect(versionedRes.headers.get('Cache-Control')).toBe(
+      'private, max-age=31536000, immutable',
+    );
+    expect(await versionedRes.json()).toEqual(sampleChunk);
   });
 
   it('returns authenticated: false in access mode when Access config or JWT is missing', async () => {
@@ -237,6 +245,7 @@ function createMockBucket(initial: Record<string, string> = {}) {
     });
 
     const deletedProgressIds: string[] = [];
+    const executedSql: string[] = [];
     const mockDb = {
       prepare(sql: string) {
         let boundArgs: unknown[] = [];
@@ -247,7 +256,7 @@ function createMockBucket(initial: Record<string, string> = {}) {
           },
           async raw() {
             if (sql.includes('from "courses"') || sql.includes('FROM courses')) {
-              return [['c1', 'Course 1', 'white', 1, 1, 1000, 1000]];
+              return [['c1', 'Course 1', 'white', 1, 1, 1000, 1000, 2]];
             }
             if (sql.includes('from "line_progress"') || sql.includes('FROM line_progress')) {
               return [
@@ -264,6 +273,7 @@ function createMockBucket(initial: Record<string, string> = {}) {
             return null;
           },
           async run() {
+            executedSql.push(sql);
             if (sql.startsWith('DELETE FROM line_progress')) {
               deletedProgressIds.push(String(boundArgs[0]));
             }
@@ -316,11 +326,21 @@ function createMockBucket(initial: Record<string, string> = {}) {
     );
 
     expect(res.status).toBe(200);
+    const reimportBody = (await res.json()) as { ok: boolean; contentVersion: number };
+    expect(reimportBody).toEqual({ ok: true, contentVersion: 3 });
     expect(deletedProgressIds).toEqual(['c1:stale-line']);
     expect(store.has('courses/c1/chunks/0.json')).toBe(false);
     expect(store.has('courses/c1/chunks/1.json')).toBe(false);
     expect(store.has('courses/c1/chapters/0.json')).toBe(false);
     expect(store.has('courses/c1/index.json')).toBe(true);
+
+    const savedIndex = JSON.parse(
+      new TextDecoder().decode(store.get('courses/c1/index.json')!),
+    ) as { contentVersion?: number };
+    expect(savedIndex.contentVersion).toBe(3);
+    expect(
+      executedSql.some((s) => s.includes('content_version = content_version + 1')),
+    ).toBe(true);
   });
 
   it('buckets timestamps by local timezone offset and returns updated puzzle stats with lapses', async () => {
@@ -361,7 +381,7 @@ function createMockBucket(initial: Record<string, string> = {}) {
             return null;
           },
           async run() {
-            if (sql.startsWith('INSERT INTO review_log')) {
+            if (sql.includes('INTO review_log')) {
               insertedLogs.push(boundArgs);
             }
             return { success: true };
@@ -706,5 +726,283 @@ function createMockBucket(initial: Record<string, string> = {}) {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('POST /api/training/complete-line and /complete-review are idempotent with logId and guard stale card updates', async () => {
+    const cardsTable = new Map<
+      string,
+      { id: string; reps: number; lastReview: number | null; due: number }
+    >();
+    const reviewLogTable = new Map<string, { cardId: string; rating: number; mode: string }>();
+    const lineProgressTable = new Set<string>();
+    const executedSql: string[] = [];
+
+    const mockDb = {
+      prepare(sql: string) {
+        let boundArgs: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            boundArgs = args;
+            return this;
+          },
+          async first() {
+            if (sql.includes('FROM courses') && boundArgs[0] === 'c1') {
+              return { id: 'c1' };
+            }
+            return null;
+          },
+          async run() {
+            executedSql.push(sql);
+            if (sql.includes('INSERT INTO cards')) {
+              expect(sql).toContain(
+                'WHERE cards.last_review IS NULL OR excluded.last_review >= cards.last_review',
+              );
+              const [id, courseId, fen, uci, , due, , , , , reps, , , lastReview] = boundArgs as [
+                string,
+                string,
+                string,
+                string,
+                string,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number,
+                number | null,
+              ];
+              const key = `${courseId}|${fen}|${uci}`;
+              const existing = cardsTable.get(key);
+              if (
+                !existing ||
+                existing.lastReview === null ||
+                (lastReview !== null && lastReview >= existing.lastReview)
+              ) {
+                cardsTable.set(key, { id, reps, lastReview, due });
+              }
+            } else if (sql.includes('INSERT OR IGNORE INTO review_log')) {
+              const [logId, cardId, , rating] = boundArgs as [string, string, string, number];
+              const mode = sql.includes("'learn'") ? 'learn' : 'review';
+              if (!reviewLogTable.has(logId)) {
+                reviewLogTable.set(logId, { cardId, rating, mode });
+              }
+            } else if (sql.includes('INSERT INTO line_progress')) {
+              lineProgressTable.add(String(boundArgs[0]));
+            }
+            return { success: true };
+          },
+        };
+      },
+      async batch(stmts: Array<{ run: () => Promise<unknown> }>) {
+        for (const s of stmts) {
+          await s.run();
+        }
+        return [];
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb });
+    const baseCard = {
+      id: 'card-1',
+      fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -',
+      uci: 'e2e4',
+      san: 'e4',
+      due: 2000,
+      stability: 1.5,
+      difficulty: 5.0,
+      elapsedDays: 0,
+      scheduledDays: 1,
+      reps: 1,
+      lapses: 0,
+      state: 1,
+      lastReview: 1000,
+      rating: 3,
+      logId: 'log-learn-1',
+    };
+
+    // 1. First complete-line call
+    const res1 = await app.request(
+      '/api/training/complete-line',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          courseId: 'c1',
+          chapterIdx: 0,
+          lineId: 'line-1',
+          cards: [baseCard],
+        }),
+      },
+      env,
+    );
+    expect(res1.status).toBe(200);
+    expect(reviewLogTable.size).toBe(1);
+    expect(lineProgressTable.has('c1:line-1')).toBe(true);
+
+    // 2. Retry exact same complete-line payload -> no duplicate review_log
+    const res1Retry = await app.request(
+      '/api/training/complete-line',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          courseId: 'c1',
+          chapterIdx: 0,
+          lineId: 'line-1',
+          cards: [baseCard],
+        }),
+      },
+      env,
+    );
+    expect(res1Retry.status).toBe(200);
+    expect(reviewLogTable.size).toBe(1);
+
+    // 3. Newer complete-review updates card (lastReview 2000 > 1000)
+    const newerCard = {
+      ...baseCard,
+      reps: 2,
+      due: 5000,
+      lastReview: 2000,
+      rating: 4,
+      logId: 'log-review-2',
+    };
+    const res2 = await app.request(
+      '/api/training/complete-review',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: 'c1', cards: [newerCard] }),
+      },
+      env,
+    );
+    expect(res2.status).toBe(200);
+    expect(reviewLogTable.size).toBe(2);
+    const cardKey = `c1|${baseCard.fen}|e2e4`;
+    expect(cardsTable.get(cardKey)).toMatchObject({ reps: 2, lastReview: 2000, due: 5000 });
+
+    // 4. Stale out-of-order complete-review (lastReview 1500 < 2000) does NOT overwrite card
+    const staleCard = {
+      ...baseCard,
+      reps: 1,
+      due: 3000,
+      lastReview: 1500,
+      rating: 2,
+      logId: 'log-review-stale',
+    };
+    const resStale = await app.request(
+      '/api/training/complete-review',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: 'c1', cards: [staleCard] }),
+      },
+      env,
+    );
+    expect(resStale.status).toBe(200);
+    expect(cardsTable.get(cardKey)).toMatchObject({ reps: 2, lastReview: 2000, due: 5000 });
+
+    // 5. Retry newerCard with same logId -> still 3 logs total (no duplicate)
+    const res2Retry = await app.request(
+      '/api/training/complete-review',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: 'c1', cards: [newerCard] }),
+      },
+      env,
+    );
+    expect(res2Retry.status).toBe(200);
+    expect(reviewLogTable.size).toBe(3);
+  });
+
+  it('POST /api/puzzles/result is idempotent when retried with the same logId', async () => {
+    const puzzleLogs = new Map<string, { cardId: string | null; rating: number }>();
+
+    const mockDb = {
+      prepare(sql: string) {
+        let boundArgs: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            boundArgs = args;
+            return this;
+          },
+          async first() {
+            if (sql.includes('FROM courses') && boundArgs[0] === 'c1') {
+              return { id: 'c1' };
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes('INSERT OR IGNORE INTO review_log')) {
+              const [logId, cardId, , rating] = boundArgs as [string, string | null, string, number];
+              if (!puzzleLogs.has(logId)) {
+                puzzleLogs.set(logId, { cardId, rating });
+              }
+            }
+            return { success: true };
+          },
+          async all() {
+            if (sql.includes('count(*) AS total')) {
+              const total = puzzleLogs.size;
+              const correct = Array.from(puzzleLogs.values()).filter((l) => l.rating >= 3).length;
+              return { results: [{ total, correct }] };
+            }
+            if (sql.includes('SELECT rating FROM review_log')) {
+              return {
+                results: Array.from(puzzleLogs.values())
+                  .reverse()
+                  .map((l) => ({ rating: l.rating })),
+              };
+            }
+            return { results: [] };
+          },
+        };
+      },
+      async batch(
+        stmts: Array<{ all: () => Promise<{ results: unknown[] }>; run: () => Promise<unknown> }>,
+      ) {
+        const out = [];
+        for (const s of stmts) {
+          await s.run();
+          out.push(await s.all());
+        }
+        return out;
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb });
+    const payload = { courseId: 'c1', cardId: 'card-1', rating: 3, logId: 'puzzle-log-1' };
+
+    const res1 = await app.request(
+      '/api/puzzles/result',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      env,
+    );
+    expect(res1.status).toBe(200);
+    const body1 = (await res1.json()) as { ok: boolean; stats: { totalSolved: number; currentStreak: number } };
+    expect(body1.stats.totalSolved).toBe(1);
+    expect(body1.stats.currentStreak).toBe(1);
+
+    // Retry with identical logId -> count remains 1
+    const res2 = await app.request(
+      '/api/puzzles/result',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      env,
+    );
+    expect(res2.status).toBe(200);
+    const body2 = (await res2.json()) as { ok: boolean; stats: { totalSolved: number; currentStreak: number } };
+    expect(body2.stats.totalSolved).toBe(1);
+    expect(body2.stats.currentStreak).toBe(1);
+    expect(puzzleLogs.size).toBe(1);
   });
 });

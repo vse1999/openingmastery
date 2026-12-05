@@ -1,36 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Eye, Flame, Lightbulb, Puzzle, Repeat } from 'lucide-react';
-import { resolveChapterColor } from '@shared/colorDetect';
+import { ArrowRight, Eye, Flame, Lightbulb, Loader2, Puzzle, Repeat } from 'lucide-react';
 import { Rating } from '@shared/fsrs';
 import { formatNags } from '@shared/nags';
 import {
-  buildFindTheMovePool,
   computeFindMoveWeight,
-  extractExercisePuzzle,
   sampleWeightedPuzzle,
   type ExercisePuzzle,
   type FindTheMovePuzzle,
 } from '@shared/puzzles';
-import { applyNodeEditsToChapters } from '@shared/training';
 import type {
   BoardArrow,
-  ChapterData,
-  CourseColor,
   CourseIndex,
   CourseSummary,
   PuzzleStats,
 } from '@shared/types';
 import { api, runPool } from '../api/client';
+import { trainingOutbox } from '../api/outbox';
+import { trainingWorkerClient } from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
+import { SyncStatusPill } from '../components/SyncStatusPill';
+import { TrainerLayout } from '../components/TrainerLayout';
+import {
+  Button,
+  buttonClasses,
+  Card,
+  FeedbackBanner,
+  Select,
+  TrainerSkeleton,
+} from '../components/ui';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
-
-interface LoadedPuzzleCourseBundle {
-  course: CourseSummary;
-  idx: CourseIndex;
-  allCourseChapters: ChapterData[];
-}
 
 export function PuzzlesPage() {
   const [searchParams] = useSearchParams();
@@ -43,13 +43,14 @@ export function PuzzlesPage() {
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>('all');
-  const [courseBundles, setCourseBundles] = useState<LoadedPuzzleCourseBundle[]>([]);
+  const [selectedCourseIndex, setSelectedCourseIndex] = useState<CourseIndex | null>(null);
+  const [allExercises, setAllExercises] = useState<ExercisePuzzle[]>([]);
+  const [allFindPool, setAllFindPool] = useState<FindTheMovePuzzle[]>([]);
   const [stats, setStats] = useState<PuzzleStats | null>(null);
 
   const [exerciseIdx, setExerciseIdx] = useState(0);
   const [exStepIdx, setExStepIdx] = useState(0);
 
-  const [findPool, setFindPool] = useState<FindTheMovePuzzle[]>([]);
   const [currentFind, setCurrentFind] = useState<FindTheMovePuzzle | null>(null);
   const [seenFindIds, setSeenFindIds] = useState<Set<string>>(new Set());
 
@@ -65,6 +66,7 @@ export function PuzzlesPage() {
   } | null>(null);
   const [boardFlipped, setBoardFlipped] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
@@ -78,8 +80,22 @@ export function PuzzlesPage() {
   const loadData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
+    setBackgroundLoading(false);
     setError(null);
     setActionError(null);
+    setSelectedCourseIndex(null);
+    setAllExercises([]);
+    setAllFindPool([]);
+    setExerciseIdx(0);
+    setExStepIdx(0);
+    setCurrentFind(null);
+    setSeenFindIds(new Set());
+    setSolved(false);
+    setFailedAttempt(false);
+    setHintSquare(null);
+    setSolutionArrow(null);
+    setFeedback(null);
+
     try {
       const [courseRes, puzzleStats] = await Promise.all([
         api.getCourses(),
@@ -87,34 +103,80 @@ export function PuzzlesPage() {
       ]);
       if (loadSeqRef.current !== seq) return;
 
+      lapsesRef.current = puzzleStats.lapsesByCardKey;
+      setCourses(courseRes.courses);
+      setStats(puzzleStats);
+
       const targetCourses =
         selectedCourseId === 'all'
           ? courseRes.courses
           : courseRes.courses.filter((c) => c.id === selectedCourseId);
 
-      const loaded: LoadedPuzzleCourseBundle[] = new Array(targetCourses.length);
-      await runPool(targetCourses, 2, async (course, i) => {
+      if (targetCourses.length === 0) {
+        setLoading(false);
+        return;
+      }
+
+      const isMultiCourse = selectedCourseId === 'all' && targetCourses.length > 1;
+      let hasShownFirst = false;
+      let hasPickedFind = false;
+      let completedCount = 0;
+
+      await runPool(targetCourses, 2, async (course) => {
         const idx = await api.getCourseIndex(course.id);
+        if (loadSeqRef.current !== seq) return;
         const [rawChapters, editsRes] = await Promise.all([
           api.loadAllCourseChapters(idx),
           api.getNodeEdits(course.id),
         ]);
-        const allCourseChapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
-        loaded[i] = { course, idx, allCourseChapters };
+        if (loadSeqRef.current !== seq) return;
+
+        const prepared = await trainingWorkerClient.preparePuzzlesCourse({
+          courseId: course.id,
+          courseIndex: idx,
+          chapters: rawChapters,
+          nodeEdits: editsRes.nodeEdits,
+          lapsesByCardKey: puzzleStats.lapsesByCardKey,
+        });
+        if (loadSeqRef.current !== seq) return;
+
+        completedCount++;
+        if (selectedCourseId !== 'all') {
+          setSelectedCourseIndex(idx);
+        }
+
+        if (prepared.exercises.length > 0) {
+          setAllExercises((prev) => [...prev, ...prepared.exercises]);
+        }
+        if (prepared.findPool.length > 0) {
+          setAllFindPool((prev) => [...prev, ...prepared.findPool]);
+          if (!hasPickedFind) {
+            const firstFind = sampleWeightedPuzzle(prepared.findPool);
+            if (firstFind) {
+              hasPickedFind = true;
+              setCurrentFind(firstFind);
+              setSeenFindIds(new Set([firstFind.id]));
+            }
+          }
+        }
+
+        if (!hasShownFirst && (prepared.exercises.length > 0 || prepared.findPool.length > 0)) {
+          hasShownFirst = true;
+          setLoading(false);
+          if (isMultiCourse && completedCount < targetCourses.length) {
+            setBackgroundLoading(true);
+          }
+        }
       });
       if (loadSeqRef.current !== seq) return;
 
-      lapsesRef.current = puzzleStats.lapsesByCardKey;
-      setCourses(courseRes.courses);
-      setStats(puzzleStats);
-      setCourseBundles(loaded);
+      setBackgroundLoading(false);
+      setLoading(false);
     } catch (err) {
       if (loadSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Failed to load puzzles');
-    } finally {
-      if (loadSeqRef.current === seq) {
-        setLoading(false);
-      }
+      setBackgroundLoading(false);
+      setLoading(false);
     }
   }, [selectedCourseId]);
 
@@ -123,63 +185,21 @@ export function PuzzlesPage() {
   }, [loadData]);
 
   const chapterOptions = useMemo(() => {
-    if (selectedCourseId === 'all') return [];
-    const bundle = courseBundles.find((b) => b.course.id === selectedCourseId);
-    return bundle ? bundle.idx.chapters.map((m) => ({ idx: m.idx, title: m.title })) : [];
-  }, [courseBundles, selectedCourseId]);
+    if (selectedCourseId === 'all' || !selectedCourseIndex) return [];
+    return selectedCourseIndex.chapters.map((m) => ({ idx: m.idx, title: m.title }));
+  }, [selectedCourseId, selectedCourseIndex]);
 
-  const { exercises, initialFindPool } = useMemo(() => {
-    const exList: ExercisePuzzle[] = [];
-    const ftmList: FindTheMovePuzzle[] = [];
-    const lapses = lapsesRef.current;
+  const exercises = useMemo(() => {
+    if (selectedChapterIdx === 'all') return allExercises;
+    const chNum = Number(selectedChapterIdx);
+    return allExercises.filter((ex) => ex.chapterIdx === chNum);
+  }, [allExercises, selectedChapterIdx]);
 
-    for (const { course, idx, allCourseChapters } of courseBundles) {
-      const chapters: ChapterData[] = [];
-      const colors: Record<number, CourseColor> = {};
-
-      for (const ch of allCourseChapters) {
-        if (selectedChapterIdx !== 'all' && Number(selectedChapterIdx) !== ch.idx) continue;
-        const meta = idx.chapters[ch.idx];
-        chapters.push(ch);
-        const effColor = resolveChapterColor(idx.color, meta?.colorOverride, meta?.detectedColor);
-        colors[ch.idx] = effColor;
-
-        const ex = extractExercisePuzzle(course.id, ch, effColor);
-        if (ex) exList.push(ex);
-      }
-
-      ftmList.push(...buildFindTheMovePool(course.id, chapters, colors, lapses));
-    }
-
-    return { exercises: exList, initialFindPool: ftmList };
-  }, [courseBundles, selectedChapterIdx]);
-
-  useEffect(() => {
-    setExerciseIdx(0);
-    setExStepIdx(0);
-    setFindPool(initialFindPool);
-    const firstFind = sampleWeightedPuzzle(initialFindPool);
-    setCurrentFind(firstFind);
-    setSeenFindIds(firstFind ? new Set([firstFind.id]) : new Set());
-    setSolved(false);
-    setFailedAttempt(false);
-    setHintSquare(null);
-    setSolutionArrow(null);
-    setFeedback(null);
-  }, [initialFindPool]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'f' || e.key === 'F') {
-        setBoardFlipped((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  const findPool = useMemo(() => {
+    if (selectedChapterIdx === 'all') return allFindPool;
+    const chNum = Number(selectedChapterIdx);
+    return allFindPool.filter((p) => p.chapterIdx === chNum);
+  }, [allFindPool, selectedChapterIdx]);
 
   const activeExercise = exercises[exerciseIdx] ?? null;
 
@@ -200,36 +220,70 @@ export function PuzzlesPage() {
   }, [activeExercise, exStepIdx, solved]);
 
   const recordResult = useCallback(
-    async (courseId: string, cardId: string | null, success: boolean) => {
+    (courseId: string, cardId: string | null, success: boolean) => {
       const reqSeq = loadSeqRef.current;
-      try {
-        setActionError(null);
-        const res = await api.recordPuzzleResult({
+      setActionError(null);
+
+      // Optimistic local stats + lapses update
+      setStats((prev) => {
+        if (!prev) return prev;
+        const nextTotal = prev.totalSolved + 1;
+        const prevCorrect =
+          prev.accuracy !== null ? Math.round((prev.accuracy / 100) * prev.totalSolved) : 0;
+        const nextCorrect = prevCorrect + (success ? 1 : 0);
+        const nextLapsesByCardKey = { ...prev.lapsesByCardKey };
+        if (!success && cardId) {
+          nextLapsesByCardKey[cardId] = (nextLapsesByCardKey[cardId] ?? 0) + 1;
+        }
+        lapsesRef.current = nextLapsesByCardKey;
+        return {
+          totalSolved: nextTotal,
+          accuracy: Math.round((nextCorrect / nextTotal) * 100),
+          currentStreak: success ? prev.currentStreak + 1 : 0,
+          lapsesByCardKey: nextLapsesByCardKey,
+        };
+      });
+
+      if (!success && cardId) {
+        setAllFindPool((prev) =>
+          prev.map((item) => {
+            if (item.cardId !== cardId) return item;
+            const nextLapses = item.lapses + 1;
+            return {
+              ...item,
+              lapses: nextLapses,
+              weight: computeFindMoveWeight(item.nags, nextLapses),
+            };
+          }),
+        );
+      }
+
+      void trainingOutbox.enqueuePuzzleResult(
+        {
           courseId,
           cardId,
           rating: success ? Rating.Good : Rating.Again,
           statsCourseId: selectedCourseId === 'all' ? undefined : selectedCourseId,
-        });
-        if (loadSeqRef.current !== reqSeq) return;
-        lapsesRef.current = res.stats.lapsesByCardKey;
-        setStats(res.stats);
-        if (!success && cardId) {
-          setFindPool((prev) =>
-            prev.map((item) => {
-              if (item.cardId !== cardId) return item;
-              const nextLapses = res.stats.lapsesByCardKey[cardId] ?? item.lapses + 1;
-              return {
-                ...item,
-                lapses: nextLapses,
-                weight: computeFindMoveWeight(item.nags, nextLapses),
-              };
-            }),
-          );
-        }
-      } catch (err) {
-        if (loadSeqRef.current !== reqSeq) return;
-        setActionError(err instanceof Error ? err.message : 'Failed to record puzzle result');
-      }
+        },
+        (res) => {
+          if (loadSeqRef.current !== reqSeq) return;
+          lapsesRef.current = res.stats.lapsesByCardKey;
+          setStats(res.stats);
+          if (!success && cardId) {
+            setAllFindPool((prev) =>
+              prev.map((item) => {
+                if (item.cardId !== cardId) return item;
+                const nextLapses = res.stats.lapsesByCardKey[cardId] ?? item.lapses;
+                return {
+                  ...item,
+                  lapses: nextLapses,
+                  weight: computeFindMoveWeight(item.nags, nextLapses),
+                };
+              }),
+            );
+          }
+        },
+      );
     },
     [selectedCourseId],
   );
@@ -331,14 +385,30 @@ export function PuzzlesPage() {
     }
   }, [currentFind, solved, play, recordResult, failedAttempt]);
 
-  const handleHint = () => {
+  const handleHint = useCallback(() => {
+    if (solved) return;
     if (tab === 'exercises' && activeExercise) {
       const expected = activeExercise.solutionPath[exStepIdx];
       if (expected) setHintSquare(expected.uci.slice(0, 2));
     } else if (tab === 'find' && currentFind) {
       setHintSquare(currentFind.expectedUci.slice(0, 2));
     }
-  };
+  }, [solved, tab, activeExercise, exStepIdx, currentFind]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'f' || e.key === 'F') {
+        setBoardFlipped((v) => !v);
+      } else if ((e.key === 'h' || e.key === 'H') && !solved) {
+        handleHint();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleHint, solved]);
 
   const handleShowSolution = () => {
     if (solved) return;
@@ -436,298 +506,389 @@ export function PuzzlesPage() {
     [solutionArrow],
   );
 
+  const handleCourseChange = (courseId: string) => {
+    setSelectedCourseId(courseId);
+    setSelectedChapterIdx('all');
+    setBoardFlipped(false);
+  };
+
+  const handleChapterChange = (chapterIdx: string) => {
+    setSelectedChapterIdx(chapterIdx);
+    setBoardFlipped(false);
+    setExerciseIdx(0);
+    setExStepIdx(0);
+    setSolved(false);
+    setFailedAttempt(false);
+    setHintSquare(null);
+    setSolutionArrow(null);
+    setFeedback(null);
+    const nextPool =
+      chapterIdx === 'all'
+        ? allFindPool
+        : allFindPool.filter((p) => p.chapterIdx === Number(chapterIdx));
+    const firstFind = sampleWeightedPuzzle(nextPool);
+    setCurrentFind(firstFind);
+    setSeenFindIds(firstFind ? new Set([firstFind.id]) : new Set());
+  };
+
+  const handleTabChange = (nextTab: 'exercises' | 'find') => {
+    setTab(nextTab);
+    setSolved(false);
+    setFailedAttempt(false);
+    setBoardFlipped(false);
+    setExStepIdx(0);
+    setHintSquare(null);
+    setSolutionArrow(null);
+    setFeedback(null);
+  };
+
   if (loading) {
-    return <div className="py-16 text-center text-sm text-slate-400">Loading puzzles...</div>;
+    return <TrainerSkeleton label="Loading puzzles..." />;
   }
 
   if (error) {
     return (
-      <div className="py-16 text-center space-y-3">
-        <p className="text-sm text-red-400">{error}</p>
-        <div className="flex justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-          >
-            Retry
-          </button>
-          <Link to="/" className="rounded-xl bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700">
-            Back to Library
-          </Link>
-        </div>
+      <div className="mx-auto max-w-md py-12">
+        <Card padding="lg" className="space-y-4 text-center">
+          <FeedbackBanner kind="error">{error}</FeedbackBanner>
+          <div className="flex justify-center gap-3">
+            <Button variant="primary" onClick={() => void loadData()}>
+              Retry
+            </Button>
+            <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'md' })}>
+              Back to Library
+            </Link>
+          </div>
+        </Card>
       </div>
     );
   }
 
-  return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      {actionError && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-          <span>{actionError}</span>
-          <button
-            type="button"
-            onClick={() => setActionError(null)}
-            className="rounded-lg bg-red-500/20 px-2.5 py-1 font-semibold text-red-200 hover:bg-red-500/30"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">Puzzles</h1>
-          <p className="text-xs text-slate-400">
-            Course exercises and weighted &ldquo;Find the Move&rdquo; drills
-          </p>
-        </div>
+  const courseSelect = (compact?: boolean) => (
+    <Select
+      label="Course"
+      aria-label="Filter course for puzzles"
+      value={selectedCourseId}
+      onChange={(e) => handleCourseChange(e.target.value)}
+      wrapperClassName={compact ? 'min-w-[180px]' : undefined}
+      className={compact ? 'min-h-[34px] py-1 text-xs' : undefined}
+    >
+      <option value="all">All courses</option>
+      {courses.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name}
+        </option>
+      ))}
+    </Select>
+  );
 
-        <div className="flex flex-wrap items-end gap-2">
-          {stats && (
-            <div className="flex min-h-[36px] items-center gap-3 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
-              <span className="flex items-center gap-1 text-amber-400 font-semibold">
-                <Flame className="h-3.5 w-3.5" />
-                {stats.currentStreak} streak
-              </span>
-              <span className="text-slate-400">
-                {stats.accuracy !== null ? `${stats.accuracy}% acc` : 'No attempts yet'}
-              </span>
-            </div>
-          )}
-
-          <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-medium text-slate-400">Course</span>
-            <select
-              aria-label="Filter course for puzzles"
-              value={selectedCourseId}
-              onChange={(e) => {
-                setSelectedCourseId(e.target.value);
-                setSelectedChapterIdx('all');
-                setBoardFlipped(false);
-              }}
-              className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
-            >
-              <option value="all">All courses</option>
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {courses.length > 0 && (
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-slate-400">Chapter</span>
-              <select
-                aria-label="Filter chapter for puzzles"
-                disabled={selectedCourseId === 'all' || chapterOptions.length === 0}
-                value={selectedCourseId === 'all' ? 'all' : selectedChapterIdx}
-                onChange={(e) => {
-                  setSelectedChapterIdx(e.target.value);
-                  setBoardFlipped(false);
-                }}
-                className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 max-w-[180px] disabled:opacity-50 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
-              >
-                {selectedCourseId === 'all' ? (
-                  <option value="all">Pick a course first</option>
-                ) : (
-                  <>
-                    <option value="all">All chapters</option>
-                    {chapterOptions.map((ch) => (
-                      <option key={ch.idx} value={String(ch.idx)}>
-                        {ch.idx + 1}. {ch.title}
-                      </option>
-                    ))}
-                  </>
-                )}
-              </select>
-            </label>
-          )}
-        </div>
-      </div>
-
-      {/* Mode Tabs */}
-      <div
-        role="tablist"
-        aria-label="Puzzle mode"
-        className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs font-medium"
+  const chapterSelect = (compact?: boolean) =>
+    courses.length > 0 ? (
+      <Select
+        label="Chapter"
+        aria-label="Filter chapter for puzzles"
+        disabled={selectedCourseId === 'all' || chapterOptions.length === 0}
+        value={selectedCourseId === 'all' ? 'all' : selectedChapterIdx}
+        onChange={(e) => handleChapterChange(e.target.value)}
+        wrapperClassName={compact ? 'min-w-[180px] max-w-[240px]' : undefined}
+        className={compact ? 'min-h-[34px] py-1 text-xs' : undefined}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'exercises'}
-          onClick={() => {
-            setTab('exercises');
-            setSolved(false);
-            setFailedAttempt(false);
-            setBoardFlipped(false);
-            setExStepIdx(0);
-            setHintSquare(null);
-            setSolutionArrow(null);
-            setFeedback(null);
-          }}
-          className={`rounded-lg px-3 py-1.5 transition ${
-            tab === 'exercises' ? 'bg-emerald-500 text-slate-950 font-semibold' : 'text-slate-400'
-          }`}
-        >
-          Course Exercises ({exercises.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'find'}
-          onClick={() => {
-            setTab('find');
-            setSolved(false);
-            setFailedAttempt(false);
-            setBoardFlipped(false);
-            setExStepIdx(0);
-            setHintSquare(null);
-            setSolutionArrow(null);
-            setFeedback(null);
-          }}
-          className={`rounded-lg px-3 py-1.5 transition ${
-            tab === 'find' ? 'bg-emerald-500 text-slate-950 font-semibold' : 'text-slate-400'
-          }`}
-        >
-          Find the Move ({findPool.length})
-        </button>
-      </div>
+        {selectedCourseId === 'all' ? (
+          <option value="all">Pick a course first</option>
+        ) : (
+          <>
+            <option value="all">All chapters</option>
+            {chapterOptions.map((ch) => (
+              <option key={ch.idx} value={String(ch.idx)}>
+                {ch.idx + 1}. {ch.title}
+              </option>
+            ))}
+          </>
+        )}
+      </Select>
+    ) : null;
 
-      {(tab === 'exercises' && !activeExercise) || (tab === 'find' && !currentFind) ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center space-y-2">
-          <Puzzle className="mx-auto h-10 w-10 text-slate-500" />
-          <p className="text-sm font-medium text-slate-300">
+  const statsBadge = stats ? (
+    <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs">
+      <span className="flex items-center gap-1 font-semibold text-warn-text">
+        <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>{stats.currentStreak}</span>
+        <span className="hidden sm:inline">streak</span>
+      </span>
+      <span className="hidden sm:inline text-fg-muted">
+        {stats.accuracy !== null ? `${stats.accuracy}% acc` : 'No attempts'}
+      </span>
+    </div>
+  ) : null;
+
+  const modeTabs = (
+    <div
+      role="tablist"
+      aria-label="Puzzle mode"
+      className="inline-flex rounded-xl border border-border bg-surface p-1 text-xs font-medium"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'exercises'}
+        onClick={() => handleTabChange('exercises')}
+        className={`rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+          tab === 'exercises'
+            ? 'bg-accent text-accent-fg font-semibold'
+            : 'text-fg-muted hover:text-fg'
+        }`}
+      >
+        Course Exercises ({exercises.length})
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'find'}
+        onClick={() => handleTabChange('find')}
+        className={`rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+          tab === 'find'
+            ? 'bg-accent text-accent-fg font-semibold'
+            : 'text-fg-muted hover:text-fg'
+        }`}
+      >
+        Find the Move ({findPool.length})
+      </button>
+    </div>
+  );
+
+  const topBannerContent = (
+    <div className="space-y-2.5">
+      {actionError && (
+        <FeedbackBanner
+          kind="error"
+          compact
+          action={
+            <Button variant="danger" size="xs" onClick={() => setActionError(null)}>
+              Dismiss
+            </Button>
+          }
+        >
+          {actionError}
+        </FeedbackBanner>
+      )}
+      {modeTabs}
+    </div>
+  );
+
+  const hasActivePuzzle =
+    (tab === 'exercises' && Boolean(activeExercise)) || (tab === 'find' && Boolean(currentFind));
+
+  if (!hasActivePuzzle) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-fg">Puzzles</h1>
+            <p className="text-xs text-fg-muted">
+              Course exercises and weighted &ldquo;Find the Move&rdquo; drills
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            {statsBadge}
+            {courseSelect(true)}
+            {chapterSelect(true)}
+          </div>
+        </div>
+
+        {topBannerContent}
+
+        <Card padding="lg" className="py-10 text-center space-y-2">
+          <Puzzle className="mx-auto h-10 w-10 text-fg-muted" aria-hidden="true" />
+          <p className="text-sm font-medium text-fg">
             {tab === 'exercises'
               ? 'No exercise chapters detected in the selected course(s).'
               : 'No positions available for Find the Move.'}
           </p>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-fg-muted">
             {tab === 'exercises'
               ? 'Try the "Find the Move" tab or import a PGN with SetUp/FEN or Exercise headers.'
               : 'Import a course with moves to practice Find the Move.'}
           </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-          <div className="md:col-span-7 space-y-3">
-            <ChessBoard
-              fen={boardFen}
-              orientation={(() => {
-                const base =
-                  tab === 'exercises' ? activeExercise!.userColor : currentFind!.userColor;
-                return boardFlipped ? (base === 'white' ? 'black' : 'white') : base;
-              })()}
-              interactive={!solved && (tab !== 'exercises' || isUserTurnInExercise)}
-              lastMove={boardLastMove}
-              arrows={boardArrows}
-              hintSquare={hintSquare}
-              wrongFlashKey={wrongFlashKey}
-              snapbackKey={snapbackKey}
-              onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
-            />
+        </Card>
+      </div>
+    );
+  }
 
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                disabled={solved}
-                onClick={handleHint}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
-              >
-                <Lightbulb className="h-4 w-4" />
-                <span>Hint</span>
-              </button>
-              <button
-                type="button"
-                disabled={solved}
-                onClick={handleShowSolution}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
-              >
-                <Eye className="h-4 w-4" />
-                <span>Show Solution</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setBoardFlipped((v) => !v)}
-                aria-label="Flip board"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
-              >
-                <Repeat className="h-4 w-4" />
-                <span>Flip</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleNextPuzzle}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
-              >
-                <span>Next Puzzle</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
+  const activeChapterTitle =
+    tab === 'exercises' ? activeExercise!.chapterTitle : currentFind!.chapterTitle;
+  const activeUserColor =
+    tab === 'exercises' ? activeExercise!.userColor : currentFind!.userColor;
+  const activeSideLabel = activeUserColor === 'white' ? 'White' : 'Black';
+  const progressText =
+    tab === 'exercises'
+      ? `Exercise ${exerciseIdx + 1} / ${exercises.length}`
+      : `Position ${seenFindIds.size} / ${findPool.length}`;
+
+  const promptContent = (
+    <>
+      {tab === 'find' && currentFind?.lastMoveSan
+        ? `Opponent played ${currentFind.lastMoveSan}. `
+        : ''}
+      Find the best move for <strong className="font-semibold text-fg">{activeSideLabel}</strong>.
+    </>
+  );
+
+  const feedbackStripContent =
+    solved || feedback ? (
+      <div className="space-y-2">
+        {solved && (
+          <FeedbackBanner kind="success" compact>
+            <span className="font-semibold">Puzzle complete!</span>
+          </FeedbackBanner>
+        )}
+        {feedback && (
+          <FeedbackBanner kind={feedback.kind} compact>
+            <span className="font-medium">{feedback.text}</span>
+          </FeedbackBanner>
+        )}
+      </div>
+    ) : (
+      <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-secondary">
+        {promptContent}
+      </div>
+    );
+
+  const orientation = boardFlipped
+    ? activeUserColor === 'white'
+      ? 'black'
+      : 'white'
+    : activeUserColor;
+
+  return (
+    <TrainerLayout
+      title="Puzzles"
+      subtitle={activeChapterTitle}
+      progressText={progressText}
+      statusBadge={statsBadge}
+      syncStatus={<SyncStatusPill />}
+      filterTriggerLabel="Filter"
+      focusMode={true}
+      filterContent={
+        <div className="space-y-3">
+          {courseSelect(false)}
+          {chapterSelect(false)}
+        </div>
+      }
+      desktopFilters={
+        <div className="flex flex-wrap items-end gap-3">
+          {courseSelect(true)}
+          {chapterSelect(true)}
+        </div>
+      }
+      topBanner={topBannerContent}
+      board={
+        <ChessBoard
+          fen={boardFen}
+          orientation={orientation}
+          interactive={!solved && (tab !== 'exercises' || isUserTurnInExercise)}
+          lastMove={boardLastMove}
+          arrows={boardArrows}
+          hintSquare={hintSquare}
+          wrongFlashKey={wrongFlashKey}
+          snapbackKey={snapbackKey}
+          onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
+        />
+      }
+      feedbackStrip={feedbackStripContent}
+      actionBar={
+        <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-2">
+          <Button
+            variant="warn"
+            size="sm"
+            disabled={solved}
+            onClick={handleHint}
+            aria-label="Hint (H)"
+            title="Hint (H)"
+          >
+            <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Hint</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={solved}
+            onClick={handleShowSolution}
+            aria-label="Show Solution"
+          >
+            <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">Solution</span>
+            <span className="hidden sm:inline">Show Solution</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setBoardFlipped((v) => !v)}
+            aria-label="Flip board (F)"
+            title="Flip board (F)"
+          >
+            <Repeat className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Flip</span>
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={handleNextPuzzle}
+            aria-label="Next Puzzle"
+          >
+            <span className="sm:hidden">Next</span>
+            <span className="hidden sm:inline">Next Puzzle</span>
+            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </Button>
+        </div>
+      }
+      sidePanel={
+        <Card padding="md" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-fg">{activeChapterTitle}</h2>
+            <span className="shrink-0 text-xs text-fg-muted">{progressText}</span>
           </div>
 
-          <div className="md:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">
-                {tab === 'exercises' ? activeExercise!.chapterTitle : currentFind!.chapterTitle}
-              </h2>
-              <span className="shrink-0 text-xs text-slate-400">
-                {tab === 'exercises'
-                  ? `Exercise ${exerciseIdx + 1} / ${exercises.length}`
-                  : `Position ${seenFindIds.size} / ${findPool.length}`}
+          <p className="text-xs text-fg-secondary">{promptContent}</p>
+
+          {stats && (
+            <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-surface-subtle p-2.5 text-center">
+              <div>
+                <div className="text-xs font-semibold text-warn-text">{stats.currentStreak}</div>
+                <div className="text-xs text-fg-muted">Streak</div>
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-fg">
+                  {stats.accuracy !== null ? `${stats.accuracy}%` : '—'}
+                </div>
+                <div className="text-xs text-fg-muted">Accuracy</div>
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-accent-text">{stats.totalSolved}</div>
+                <div className="text-xs text-fg-muted">Solved</div>
+              </div>
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-border flex items-center justify-between gap-2 text-xs">
+            <Link
+              to={
+                tab === 'exercises'
+                  ? `/viewer/${activeExercise!.courseId}?chapterIdx=${activeExercise!.chapterIdx}`
+                  : `/viewer/${currentFind!.courseId}?chapterIdx=${currentFind!.chapterIdx}&nodeId=${encodeURIComponent(currentFind!.nodeId)}`
+              }
+              className="inline-flex items-center rounded-md text-fg-muted hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+            >
+              Open in Viewer →
+            </Link>
+            {backgroundLoading && (
+              <span className="inline-flex items-center gap-1 text-fg-muted">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                <span>Loading more…</span>
               </span>
-            </div>
-            <p className="text-xs text-slate-400">
-              {tab === 'find' && currentFind?.lastMoveSan
-                ? `Opponent played ${currentFind.lastMoveSan}. `
-                : ''}
-              Find the best move for{' '}
-              <strong className="text-slate-200">
-                {(tab === 'exercises' ? activeExercise!.userColor : currentFind!.userColor) ===
-                'white'
-                  ? 'White'
-                  : 'Black'}
-              </strong>
-              .
-            </p>
-
-            {solved && (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs font-semibold text-emerald-300">
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Puzzle complete!</span>
-              </div>
             )}
-
-            {feedback && (
-              <div
-                className={`rounded-xl border p-3 text-xs font-medium ${
-                  feedback.kind === 'error'
-                    ? 'border-red-500/40 bg-red-500/10 text-red-300'
-                    : feedback.kind === 'warn'
-                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                      : 'border-slate-700 bg-slate-950/70 text-slate-200'
-                }`}
-              >
-                {feedback.text}
-              </div>
-            )}
-
-            <div className="pt-2 border-t border-slate-800 text-xs">
-              <Link
-                to={
-                  tab === 'exercises'
-                    ? `/viewer/${activeExercise!.courseId}?chapterIdx=${activeExercise!.chapterIdx}`
-                    : `/viewer/${currentFind!.courseId}?chapterIdx=${currentFind!.chapterIdx}&nodeId=${encodeURIComponent(currentFind!.nodeId)}`
-                }
-                className="text-slate-400 hover:text-emerald-400"
-              >
-                Open in Viewer →
-              </Link>
-            </div>
           </div>
-        </div>
-      )}
-    </div>
+        </Card>
+      }
+    />
   );
 }

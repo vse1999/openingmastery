@@ -1,36 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Brain, CheckCircle2, Lightbulb, Repeat, RotateCcw } from 'lucide-react';
-import { resolveChapterColor } from '@shared/colorDetect';
-import { rateCardAttempt, scheduleCardReview } from '@shared/fsrs';
-import { makeCardId, normalizeFenKey } from '@shared/hash';
-import {
-  applyNodeEditsToChapters,
-  buildPositionRepertoireMap,
-  checkUserMove,
-  enumerateChapterLines,
-  isUserTurn,
-  selectDueLines,
-  type DueLineItem,
-} from '@shared/training';
-import type { BoardArrow, CardRecord, CourseColor, CourseSummary } from '@shared/types';
+import { ArrowLeft, Brain, CheckCircle2, Lightbulb, Loader2, Repeat, RotateCcw } from 'lucide-react';
+import type { CardRecord, CourseSummary } from '@shared/types';
 import { api, runPool } from '../api/client';
+import { trainingOutbox } from '../api/outbox';
+import {
+  trainingWorkerClient,
+  type QueuedReviewItem,
+} from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
+import { SyncStatusPill } from '../components/SyncStatusPill';
+import { TrainerLayout } from '../components/TrainerLayout';
+import {
+  Button,
+  buttonClasses,
+  Card,
+  FeedbackBanner,
+  Select,
+  TrainerSkeleton,
+} from '../components/ui';
 import { useSettings } from '../hooks/useSettings';
-import { useSound } from '../hooks/useSound';
+import { useTrainingSession, type CommitLinePayload } from '../hooks/useTrainingSession';
 
-interface MissedMoveInfo {
-  courseId: string;
-  chapterIdx: number;
-  nodeId: string;
-  expectedSan: string;
-  comment: string;
+const EMPTY_REPERTOIRE_MAP = new Map<string, Set<string>>();
+
+function formatTurnColor(
+  effectiveColor: 'white' | 'black' | 'both',
+  nodeTurn: 'w' | 'b',
+): string {
+  if (effectiveColor === 'black') return 'Black';
+  if (effectiveColor === 'white') return 'White';
+  return nodeTurn === 'b' ? 'Black' : 'White';
 }
 
 export function ReviewPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { settings } = useSettings();
-  const { play } = useSound();
 
   const paramCourseId = searchParams.get('courseId') ?? '';
   const paramChapterIdx = searchParams.get('chapterIdx');
@@ -39,34 +44,16 @@ export function ReviewPage() {
 
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId || 'all');
-  const [queue, setQueue] = useState<Array<DueLineItem & { courseId: string }>>([]);
+  const [queue, setQueue] = useState<QueuedReviewItem[]>([]);
+  const [queueVersion, setQueueVersion] = useState(0);
   const [cardsMap, setCardsMap] = useState<Map<string, CardRecord>>(new Map());
-  const [repertoireByCourse, setRepertoireByCourse] = useState<Map<string, Map<string, Set<string>>>>(
-    new Map(),
-  );
-
-  const [queueIdx, setQueueIdx] = useState(0);
-  const [stepIdx, setStepIdx] = useState(0);
-  const [hintSquare, setHintSquare] = useState<string | null>(null);
-  const [usedHintForNode, setUsedHintForNode] = useState<Set<string>>(new Set());
-  const [mistakesByNodeId, setMistakesByNodeId] = useState<Record<string, number>>({});
-  const [elapsedByNodeId, setElapsedByNodeId] = useState<Record<string, number>>({});
-  const [expectedArrow, setExpectedArrow] = useState<BoardArrow | null>(null);
-  const [wrongFlashKey, setWrongFlashKey] = useState(0);
-  const [snapbackKey, setSnapbackKey] = useState(0);
-  const [feedback, setFeedback] = useState<{ kind: 'warn' | 'error'; text: string } | null>(null);
-  const [moveStartTime, setMoveStartTime] = useState(Date.now());
-
-  const [sessionReviewed, setSessionReviewed] = useState(0);
-  const [sessionCorrectFirstTry, setSessionCorrectFirstTry] = useState(0);
-  const [missedMoves, setMissedMoves] = useState<MissedMoveInfo[]>([]);
-  const [finished, setFinished] = useState(false);
+  const [repertoireByCourse, setRepertoireByCourse] = useState<
+    Map<string, Map<string, Set<string>>>
+  >(new Map());
   const [loading, setLoading] = useState(true);
+  const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [commitError, setCommitError] = useState<string | null>(null);
-  const [boardFlipped, setBoardFlipped] = useState(false);
-  const committingRef = useRef(false);
-  const sessionReviewedCardIdsRef = useRef<Set<string>>(new Set());
+
   const loadSeqRef = useRef(0);
 
   useEffect(() => {
@@ -76,21 +63,10 @@ export function ReviewPage() {
   const loadReviewQueue = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
+    setBackgroundLoading(false);
     setError(null);
-    setCommitError(null);
-    setFinished(false);
-    setQueueIdx(0);
-    setSessionReviewed(0);
-    setSessionCorrectFirstTry(0);
-    setMissedMoves([]);
-    setMistakesByNodeId({});
-    setElapsedByNodeId({});
-    setUsedHintForNode(new Set());
-    setHintSquare(null);
-    setExpectedArrow(null);
-    setFeedback(null);
-    committingRef.current = false;
-    sessionReviewedCardIdsRef.current = new Set();
+    setQueue([]);
+    setRepertoireByCourse(new Map());
 
     try {
       const [courseRes, cardRes] = await Promise.all([
@@ -110,95 +86,99 @@ export function ReviewPage() {
           : courseRes.courses.filter((c) => c.id === selectedCourseId);
 
       if (!isDrillMode) {
-        const coursesWithDue = new Set(
-          cardRes.cards.filter((c) => c.due <= nowMs).map((c) => c.courseId),
-        );
-        targetCourses = targetCourses.filter((c) => coursesWithDue.has(c.id));
+        const minDueByCourse = new Map<string, number>();
+        for (const card of cardRes.cards) {
+          if (card.due <= nowMs) {
+            const prevMin = minDueByCourse.get(card.courseId);
+            if (prevMin === undefined || card.due < prevMin) {
+              minDueByCourse.set(card.courseId, card.due);
+            }
+          }
+        }
+        targetCourses = targetCourses
+          .filter((c) => minDueByCourse.has(c.id))
+          .sort((a, b) => (minDueByCourse.get(a.id) ?? 0) - (minDueByCourse.get(b.id) ?? 0));
       }
 
-      const allQueue: Array<DueLineItem & { courseId: string }> = [];
-      const repMap = new Map<string, Map<string, Set<string>>>();
+      if (targetCourses.length === 0) {
+        setQueue([]);
+        setQueueVersion((v) => v + 1);
+        setLoading(false);
+        return;
+      }
 
-      const loaded: Array<{
-        course: CourseSummary;
-        idx: Awaited<ReturnType<typeof api.getCourseIndex>>;
-        chapters: ReturnType<typeof applyNodeEditsToChapters>;
-      }> = new Array(targetCourses.length);
-      await runPool(targetCourses, 2, async (course, i) => {
+      const isMultiCourse = selectedCourseId === 'all' && !isDrillMode && targetCourses.length > 1;
+      let hasShownFirst = false;
+      let completedCount = 0;
+
+      await runPool(targetCourses, 2, async (course) => {
         const idx = await api.getCourseIndex(course.id);
+        if (loadSeqRef.current !== seq) return;
         const [rawChapters, editsRes] = await Promise.all([
           api.loadAllCourseChapters(idx),
           api.getNodeEdits(course.id),
         ]);
-        const chapters = applyNodeEditsToChapters(rawChapters, editsRes.nodeEdits);
-        loaded[i] = { course, idx, chapters };
+        if (loadSeqRef.current !== seq) return;
+
+        const drill =
+          isDrillMode && paramCourseId === course.id && paramChapterIdx !== null
+            ? { chapterIdx: Number(paramChapterIdx), nodeId: paramNodeId }
+            : undefined;
+
+        const prepared = await trainingWorkerClient.prepareReviewCourse({
+          courseId: course.id,
+          courseIndex: idx,
+          chapters: rawChapters,
+          nodeEdits: editsRes.nodeEdits,
+          cards: cardRes.cards.filter((c) => c.courseId === course.id),
+          dailyReviewLimit: settings.dailyReviewLimit,
+          nowMs,
+          reviewStartMode: settings.reviewStartMode,
+          drill,
+        });
+        if (loadSeqRef.current !== seq) return;
+
+        completedCount++;
+        setRepertoireByCourse((prev) => {
+          const next = new Map(prev);
+          next.set(course.id, prepared.repertoireMap);
+          return next;
+        });
+
+        if (prepared.items.length > 0) {
+          if (!hasShownFirst) {
+            hasShownFirst = true;
+            const initialItems = prepared.items.slice(0, settings.dailyReviewLimit);
+            setQueue(initialItems);
+            setQueueVersion((v) => v + 1);
+            setLoading(false);
+            if (isMultiCourse && completedCount < targetCourses.length) {
+              setBackgroundLoading(true);
+            }
+          } else {
+            // Append remaining courses' due lines without changing queueVersion so the
+            // user's active line and step are never reset.
+            setQueue((prev) => {
+              if (prev.length >= settings.dailyReviewLimit) return prev;
+              const remaining = settings.dailyReviewLimit - prev.length;
+              return [...prev, ...prepared.items.slice(0, remaining)];
+            });
+          }
+        }
       });
       if (loadSeqRef.current !== seq) return;
 
-      for (const { course, idx, chapters } of loaded) {
-        const chapterColors: Record<number, CourseColor> = {};
-        for (const meta of idx.chapters) {
-          chapterColors[meta.idx] = resolveChapterColor(
-            idx.color,
-            meta.colorOverride,
-            meta.detectedColor,
-          );
-        }
-        repMap.set(course.id, buildPositionRepertoireMap(chapters));
-
-        if (isDrillMode && paramCourseId === course.id && paramChapterIdx !== null) {
-          const targetCh = chapters.find((c) => c.idx === Number(paramChapterIdx));
-          if (targetCh) {
-            const lines = enumerateChapterLines(targetCh);
-            const matched =
-              paramNodeId && paramNodeId !== targetCh.root.id
-                ? lines.filter((l) => l.nodes.some((n) => n.id === paramNodeId))
-                : lines;
-            const drillLines = matched.length > 0 ? matched : lines;
-            const effColor = chapterColors[targetCh.idx] ?? idx.color;
-            for (const l of drillLines.slice(0, 5)) {
-              allQueue.push({
-                courseId: course.id,
-                line: l,
-                effectiveColor: effColor,
-                dueCardIds: [],
-                mostOverdueAt: nowMs,
-                startIndex: 0,
-              });
-            }
-          }
-        } else {
-          const due = selectDueLines(
-            course.id,
-            chapters,
-            chapterColors,
-            cMap,
-            settings.dailyReviewLimit,
-            nowMs,
-            settings.reviewStartMode,
-          );
-          for (const item of due) {
-            allQueue.push({ ...item, courseId: course.id });
-          }
-        }
+      if (!hasShownFirst) {
+        setQueue([]);
+        setQueueVersion((v) => v + 1);
       }
-
-      if (!isDrillMode) {
-        allQueue.sort((a, b) => a.mostOverdueAt - b.mostOverdueAt);
-      }
-
-      const capped = allQueue.slice(0, settings.dailyReviewLimit);
-      setRepertoireByCourse(repMap);
-      setQueue(capped);
-      setStepIdx(capped[0]?.startIndex ?? 0);
-      setMoveStartTime(Date.now());
+      setBackgroundLoading(false);
+      setLoading(false);
     } catch (err) {
       if (loadSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Failed to load review queue');
-    } finally {
-      if (loadSeqRef.current === seq) {
-        setLoading(false);
-      }
+      setBackgroundLoading(false);
+      setLoading(false);
     }
   }, [
     selectedCourseId,
@@ -214,403 +194,186 @@ export function ReviewPage() {
     void loadReviewQueue();
   }, [loadReviewQueue]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'f' || e.key === 'F') {
-        setBoardFlipped((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  const currentItem = queue[queueIdx] ?? null;
-  const currentLine = currentItem?.line ?? null;
-  const currentNode = useMemo(() => {
-    if (!currentLine) return null;
-    if (stepIdx === 0) return currentLine.rootNode;
-    return currentLine.nodes[stepIdx - 1] ?? null;
-  }, [currentLine, stepIdx]);
-  const nextNode = currentLine ? currentLine.nodes[stepIdx] ?? null : null;
-
-  const isUserNext = useMemo(() => {
-    if (!currentItem || !currentNode || !nextNode) return false;
-    if (nextNode.isNullMove) return false;
-    return isUserTurn(currentNode.turn, currentItem.effectiveColor);
-  }, [currentItem, currentNode, nextNode]);
-
-  useEffect(() => {
-    if (finished || !currentItem || !currentLine || !currentNode) return;
-
-    if (stepIdx >= currentLine.nodes.length) {
-      if (committingRef.current || commitError) return;
-      committingRef.current = true;
-      const reqSeq = loadSeqRef.current;
-
-      const commitReview = async () => {
-        setCommitError(null);
-        try {
-          const now = new Date();
-          const nowMs = now.getTime();
-          const updates: Array<CardRecord & { rating: number }> = [];
-          const reviewedCardIds: string[] = [];
-          const seen = new Set<string>();
-          let reviewedCount = 0;
-          let firstTryCount = 0;
-
-          for (let i = currentItem.startIndex; i < currentLine.nodes.length; i++) {
-            const n = currentLine.nodes[i]!;
-            if (n.isNullMove) continue;
-            const p = i === 0 ? currentLine.rootNode : currentLine.nodes[i - 1]!;
-            if (!isUserTurn(p.turn, currentItem.effectiveColor)) continue;
-
-            const fenKey = normalizeFenKey(p.fen);
-            const cid = makeCardId(currentItem.courseId, fenKey, n.uci);
-            if (seen.has(cid)) continue;
-            seen.add(cid);
-
-            const mistakes = mistakesByNodeId[n.id] ?? 0;
-            const usedHint = usedHintForNode.has(n.id);
-
-            if (isDrillMode) {
-              reviewedCount++;
-              if (mistakes === 0 && !usedHint) firstTryCount++;
-              continue;
-            }
-
-            const existingCard = cardsMap.get(cid);
-            const isDue = !existingCard || existingCard.due <= nowMs;
-            const alreadyReviewed = sessionReviewedCardIdsRef.current.has(cid);
-            if (!(isDue && !alreadyReviewed) && mistakes === 0 && !usedHint) {
-              continue;
-            }
-
-            reviewedCardIds.push(cid);
-            const grade = rateCardAttempt({
-              mistakes,
-              usedHint,
-              elapsedMs: elapsedByNodeId[n.id] ?? 4000,
-              fastEasyEnabled: settings.fastEasyEnabled,
-            });
-            reviewedCount++;
-            if (mistakes === 0 && !usedHint) firstTryCount++;
-
-            const { updatedCard, rating } = scheduleCardReview(
-              existingCard,
-              { id: cid, courseId: currentItem.courseId, fen: fenKey, uci: n.uci, san: n.san },
-              grade,
-              now,
-            );
-            updates.push({ ...updatedCard, rating });
-          }
-
-          if (!isDrillMode && updates.length > 0) {
-            await api.completeReview({ courseId: currentItem.courseId, cards: updates });
-            if (loadSeqRef.current !== reqSeq) return;
-            for (const cid of reviewedCardIds) {
-              sessionReviewedCardIdsRef.current.add(cid);
-            }
-            setCardsMap((prev) => {
-              const next = new Map(prev);
-              for (const u of updates) next.set(u.id, u);
-              return next;
-            });
-          } else {
-            for (const cid of reviewedCardIds) {
-              sessionReviewedCardIdsRef.current.add(cid);
-            }
-          }
-
-          if (loadSeqRef.current !== reqSeq) return;
-          play('complete');
-          setSessionReviewed((r) => r + reviewedCount);
-          setSessionCorrectFirstTry((c) => c + firstTryCount);
-
-          if (queueIdx + 1 < queue.length) {
-            const nextQ = queueIdx + 1;
-            setQueueIdx(nextQ);
-            setStepIdx(queue[nextQ]?.startIndex ?? 0);
-            setMistakesByNodeId({});
-            setElapsedByNodeId({});
-            setUsedHintForNode(new Set());
-            setHintSquare(null);
-            setExpectedArrow(null);
-            setFeedback(null);
-          } else {
-            setFinished(true);
-          }
-        } catch (err) {
-          if (loadSeqRef.current !== reqSeq) return;
-          setCommitError(err instanceof Error ? err.message : 'Failed to save review progress');
-        } finally {
-          committingRef.current = false;
-        }
-      };
-
-      void commitReview();
-      return;
-    }
-
-    if (!nextNode) return;
-    if (nextNode.isNullMove || !isUserNext) {
-      const timer = setTimeout(() => {
-        if (!nextNode.isNullMove) play('move');
-        setStepIdx((s) => s + 1);
-        setHintSquare(null);
-        setExpectedArrow(null);
-        setFeedback(null);
-        setMoveStartTime(Date.now());
-      }, settings.autoPlayDelayMs);
-      return () => clearTimeout(timer);
-    } else {
-      setMoveStartTime(Date.now());
-    }
-  }, [
-    finished,
-    currentItem,
-    currentLine,
-    currentNode,
-    nextNode,
-    stepIdx,
-    isUserNext,
-    settings.autoPlayDelayMs,
-    settings.fastEasyEnabled,
-    mistakesByNodeId,
-    elapsedByNodeId,
-    usedHintForNode,
-    cardsMap,
-    isDrillMode,
-    queueIdx,
-    queue,
-    commitError,
-    play,
-  ]);
-
-  const handleMove = useCallback((uci: string) => {
-    if (!currentItem || !currentNode || !nextNode || !isUserNext) return;
-    const rep = repertoireByCourse.get(currentItem.courseId) ?? new Map<string, Set<string>>();
-    const check = checkUserMove(rep, currentNode.fen, nextNode.uci, uci);
-
-    if (check === 'correct') {
-      const elapsed = Date.now() - moveStartTime;
-      setElapsedByNodeId((prev) => ({ ...prev, [nextNode.id]: elapsed }));
-      if (nextNode.san.includes('+') || nextNode.san.includes('#')) play('check');
-      else if (nextNode.san.includes('x')) play('capture');
-      else play('move');
-
-      setStepIdx((s) => s + 1);
-      setHintSquare(null);
-      setExpectedArrow(null);
-      setFeedback(null);
-      setMoveStartTime(Date.now());
-    } else if (check === 'alternative') {
-      setSnapbackKey((k) => k + 1);
-      setFeedback({
-        kind: 'warn',
-        text: `Playable, but this line expects ${nextNode.san}.`,
-      });
-    } else {
-      play('wrong');
-      setWrongFlashKey((k) => k + 1);
-      const prevMistakes = mistakesByNodeId[nextNode.id] ?? 0;
-      setMistakesByNodeId((prev) => ({ ...prev, [nextNode.id]: prevMistakes + 1 }));
-      if (prevMistakes === 0) {
-        setMissedMoves((prev) => [
-          ...prev,
-          {
-            courseId: currentItem.courseId,
-            chapterIdx: currentLine!.chapterIdx,
-            nodeId: nextNode.id,
-            expectedSan: nextNode.san,
-            comment: nextNode.comments.join(' '),
-          },
-        ]);
-      }
-      if (nextNode.uci.length >= 4) {
-        setExpectedArrow({
-          orig: nextNode.uci.slice(0, 2),
-          dest: nextNode.uci.slice(2, 4),
-          brush: 'green',
-        });
-      }
-      const comment = nextNode.comments.join(' ');
-      setFeedback({
-        kind: 'error',
-        text: `Expected ${nextNode.san}${comment ? ` — ${comment}` : ''}`,
-      });
-    }
-  }, [currentItem, currentNode, nextNode, isUserNext, repertoireByCourse, moveStartTime, play, mistakesByNodeId, currentLine]);
-
-  const handleHint = () => {
-    if (!nextNode || nextNode.uci.length < 2) return;
-    setHintSquare(nextNode.uci.slice(0, 2));
-    setUsedHintForNode((prev) => new Set(prev).add(nextNode.id));
-  };
-
-  const boardLastMove = useMemo<[string, string] | null>(
-    () =>
-      currentNode && currentNode.uci.length >= 4 && !currentNode.isNullMove
-        ? [currentNode.uci.slice(0, 2), currentNode.uci.slice(2, 4)]
-        : null,
-    [currentNode],
+  const getRepertoireMap = useCallback(
+    (courseId: string) => repertoireByCourse.get(courseId) ?? EMPTY_REPERTOIRE_MAP,
+    [repertoireByCourse],
   );
 
-  const boardArrows = useMemo<BoardArrow[]>(
-    () => (expectedArrow ? [expectedArrow] : []),
-    [expectedArrow],
+  const handleCommitLine = useCallback(
+    ({ item, updatedCards }: CommitLinePayload<QueuedReviewItem>) => {
+      if (isDrillMode || updatedCards.length === 0) return;
+      setCardsMap((prev) => {
+        const next = new Map(prev);
+        for (const u of updatedCards) next.set(u.id, u);
+        return next;
+      });
+      void trainingOutbox.enqueueCompleteReview({
+        courseId: item.courseId,
+        cards: updatedCards,
+      });
+    },
+    [isDrillMode],
+  );
+
+  const session = useTrainingSession({
+    mode: isDrillMode ? 'drill' : 'review',
+    queue,
+    sessionKey: queueVersion,
+    cardsMap,
+    getRepertoireMap,
+    sessionStorageKey: !isDrillMode ? `om_session_review_${selectedCourseId}` : undefined,
+    onCommitLine: handleCommitLine,
+    optimisticCommit: true,
+    paused: loading || Boolean(error),
+  });
+
+  const handleCourseChange = (nextId: string) => {
+    setSelectedCourseId(nextId);
+    if (isDrillMode) {
+      setSearchParams(nextId === 'all' ? {} : { courseId: nextId });
+    }
+  };
+
+  const courseFilter = (
+    <Select
+      label="Course"
+      aria-label="Filter course for review"
+      value={selectedCourseId}
+      onChange={(e) => handleCourseChange(e.target.value)}
+      wrapperClassName="max-w-xs"
+    >
+      <option value="all">All courses</option>
+      {courses.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name}
+        </option>
+      ))}
+    </Select>
   );
 
   if (loading) {
-    return <div className="py-16 text-center text-sm text-slate-400">Building review queue...</div>;
+    return <TrainerSkeleton label="Building review queue..." />;
   }
 
   if (error) {
     return (
-      <div className="py-16 text-center space-y-3">
-        <p className="text-sm text-red-400">{error}</p>
-        <div className="flex justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => void loadReviewQueue()}
-            className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-          >
+      <Card padding="lg" className="mx-auto max-w-lg text-center space-y-4">
+        <FeedbackBanner kind="error">{error}</FeedbackBanner>
+        <div className="flex justify-center gap-2.5">
+          <Button variant="primary" onClick={() => void loadReviewQueue()}>
             Retry
-          </button>
-          <Link to="/" className="rounded-xl bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700">
+          </Button>
+          <Link to="/" className={buttonClasses({ variant: 'secondary' })}>
             Back to Library
           </Link>
         </div>
-      </div>
+      </Card>
     );
   }
 
-  return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      {commitError && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-          <span>{commitError}</span>
-          <button
-            type="button"
-            onClick={() => setCommitError(null)}
-            className="rounded-lg bg-red-500/20 px-2.5 py-1 font-semibold text-red-200 hover:bg-red-500/30"
-          >
-            Retry
-          </button>
-        </div>
-      )}
+  if (queue.length === 0) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <Card padding="md" className="flex flex-wrap items-end justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="text-base font-bold text-fg">
+              {isDrillMode ? 'Drill Line' : 'Review'}
+            </h1>
+            <p className="text-xs text-fg-muted">
+              {isDrillMode
+                ? 'Practice drill — FSRS schedules are not modified'
+                : 'FSRS daily queue ordered by most overdue cards'}
+            </p>
+          </div>
+          {courseFilter}
+        </Card>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">
-            {isDrillMode ? 'Drill Line' : 'Spaced Repetition Review'}
-          </h1>
-          <p className="text-xs text-slate-400">
-            {isDrillMode
-              ? 'Practice drill — FSRS schedules are not modified'
-              : 'FSRS daily queue ordered by most overdue cards'}
-          </p>
-        </div>
-
-        <label className="flex flex-col gap-1">
-          <span className="text-[11px] font-medium text-slate-400">Course</span>
-          <select
-            aria-label="Filter course for review"
-            value={selectedCourseId}
-            onChange={(e) => {
-              const nextId = e.target.value;
-              setSelectedCourseId(nextId);
-              if (isDrillMode) {
-                setSearchParams(nextId === 'all' ? {} : { courseId: nextId });
-              }
-            }}
-            className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40"
-          >
-            <option value="all">All courses</option>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      {queue.length === 0 ? (
-        isDrillMode ? (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center space-y-3">
-            <Brain className="mx-auto h-10 w-10 text-amber-400" />
-            <h2 className="text-lg font-bold">No playable moves to drill</h2>
-            <p className="text-sm text-slate-400">
+        {isDrillMode ? (
+          <Card padding="lg" className="text-center space-y-3">
+            <Brain className="mx-auto h-10 w-10 text-warn-text" />
+            <h2 className="text-lg font-bold text-fg">No playable moves to drill</h2>
+            <p className="text-sm text-fg-muted">
               This chapter has no moves to practice yet.
             </p>
             <div className="flex justify-center gap-2 pt-2">
               <Link
                 to={`/viewer/${paramCourseId}?chapterIdx=${paramChapterIdx ?? 0}`}
-                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                className={buttonClasses({ variant: 'primary' })}
               >
                 Back to Viewer
               </Link>
             </div>
-          </div>
+          </Card>
         ) : (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center space-y-3">
-            <Brain className="mx-auto h-10 w-10 text-emerald-400" />
-            <h2 className="text-lg font-bold">No reviews due 🎉</h2>
-            <p className="text-sm text-slate-400">
+          <Card padding="lg" className="text-center space-y-3">
+            <Brain className="mx-auto h-10 w-10 text-accent-text" />
+            <h2 className="text-lg font-bold text-fg">No reviews due 🎉</h2>
+            <p className="text-sm text-fg-muted">
               You&apos;re caught up on all scheduled reviews. Learn new lines or solve puzzles!
             </p>
-            <div className="flex justify-center gap-2 pt-2">
-              <Link
-                to="/learn"
-                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-              >
+            <div className="flex flex-wrap justify-center gap-2 pt-2">
+              <Link to="/learn" className={buttonClasses({ variant: 'primary' })}>
                 Learn New Lines
               </Link>
-              <Link
-                to="/puzzles"
-                className="rounded-xl bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
-              >
+              <Link to="/puzzles" className={buttonClasses({ variant: 'secondary' })}>
                 Solve Puzzles
               </Link>
             </div>
+          </Card>
+        )}
+      </div>
+    );
+  }
+
+  if (session.phase === 'done' || !session.currentItem || !session.currentLine || !session.currentNode) {
+    const accuracyPct =
+      session.sessionReviewed > 0
+        ? Math.round((session.sessionCorrectFirstTry / session.sessionReviewed) * 100)
+        : 100;
+
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <Card padding="md" className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Library</span>
+            </Link>
+            <h1 className="text-base font-bold text-fg">
+              {isDrillMode ? 'Drill Complete' : 'Review Complete'}
+            </h1>
           </div>
-        )
-      ) : finished ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
+          {courseFilter}
+        </Card>
+
+        <Card padding="lg" className="space-y-4">
           <div className="text-center space-y-2">
-            <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-400" />
-            <h2 className="text-xl font-bold">Review Session Summary</h2>
-            <p className="text-sm text-slate-300">
-              Reviewed <strong>{sessionReviewed}</strong> moves • Accuracy:{' '}
-              <strong>
-                {sessionReviewed > 0
-                  ? `${Math.round((sessionCorrectFirstTry / sessionReviewed) * 100)}%`
-                  : '100%'}
-              </strong>
+            <CheckCircle2 className="mx-auto h-10 w-10 text-accent-text" />
+            <h2 className="text-xl font-bold text-fg">Review Session Summary</h2>
+            <p className="text-sm text-fg-secondary">
+              Reviewed <strong className="text-fg">{session.sessionReviewed}</strong> moves ·
+              Accuracy: <strong className="text-fg">{accuracyPct}%</strong>
             </p>
           </div>
 
-          {missedMoves.length > 0 && (
+          {session.missedMoves.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Moves Missed ({missedMoves.length})
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                Moves Missed ({session.missedMoves.length})
               </h3>
               <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                {missedMoves.map((m, i) => (
+                {session.missedMoves.map((m, i) => (
                   <div
-                    key={i}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
+                    key={`${m.nodeId}-${i}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs"
                   >
-                    <div>
-                      <span className="font-semibold text-red-400">{m.expectedSan}</span>
-                      {m.comment && <span className="ml-2 text-slate-400">{m.comment}</span>}
+                    <div className="min-w-0">
+                      <span className="font-semibold text-danger-text">{m.expectedSan}</span>
+                      {m.comment && <span className="ml-2 text-fg-muted">{m.comment}</span>}
                     </div>
                     <Link
                       to={`/viewer/${m.courseId}?chapterIdx=${m.chapterIdx}&nodeId=${encodeURIComponent(m.nodeId)}`}
-                      className="shrink-0 text-emerald-400 hover:underline"
+                      className="shrink-0 text-accent-text hover:underline"
                     >
                       Open in Viewer
                     </Link>
@@ -620,134 +383,165 @@ export function ReviewPage() {
             </div>
           )}
 
-          <div className="flex justify-center gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => void loadReviewQueue()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
-            >
-              <RotateCcw className="h-4 w-4" />
+          <div className="flex flex-wrap justify-center gap-2 pt-2">
+            <Button variant="secondary" onClick={() => void loadReviewQueue()}>
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
               <span>Check Again</span>
-            </button>
-            <Link
-              to="/"
-              className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-            >
+            </Button>
+            <Link to="/" className={buttonClasses({ variant: 'primary' })}>
               Back to Library
             </Link>
           </div>
-        </div>
-      ) : (
-        currentItem &&
-        currentLine &&
-        currentNode && (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-            <div className="md:col-span-7 space-y-3">
-              <ChessBoard
-                fen={currentNode.fen}
-                orientation={
-                  boardFlipped
-                    ? currentItem.effectiveColor === 'black'
-                      ? 'white'
-                      : 'black'
-                    : currentItem.effectiveColor === 'black'
-                      ? 'black'
-                      : 'white'
-                }
-                interactive={isUserNext}
-                lastMove={boardLastMove}
-                arrows={boardArrows}
-                hintSquare={hintSquare}
-                wrongFlashKey={wrongFlashKey}
-                snapbackKey={snapbackKey}
-                onMove={handleMove}
-              />
+        </Card>
+      </div>
+    );
+  }
 
-              <div className="flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  disabled={!isUserNext}
-                  onClick={handleHint}
-                  title={
-                    isDrillMode
-                      ? 'Highlight the piece to move'
-                      : 'Highlight the piece to move (rates this move as Hard)'
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm font-medium text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
-                >
-                  <Lightbulb className="h-4 w-4" />
-                  <span>{isDrillMode ? 'Hint' : 'Hint (Hard)'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBoardFlipped((v) => !v)}
-                  aria-label="Flip board"
-                  title="Flip board (F)"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3.5 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
-                >
-                  <Repeat className="h-4 w-4" />
-                  <span>Flip</span>
-                </button>
-              </div>
-            </div>
+  const { currentItem, currentLine, currentNode } = session;
+  const turnColor = formatTurnColor(currentItem.effectiveColor, currentNode.turn);
+  const currentCourseName =
+    selectedCourseId === 'all'
+      ? courses.find((c) => c.id === currentItem.courseId)?.name
+      : undefined;
 
-            <div className="md:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                <span
-                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    isUserNext
-                      ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  {isUserNext
-                    ? `Your turn (${currentItem.effectiveColor === 'black' ? 'Black' : currentItem.effectiveColor === 'white' ? 'White' : currentNode.turn === 'b' ? 'Black' : 'White'})`
-                    : 'Opponent moving...'}
-                </span>
-                <span>
-                  Line {queueIdx + 1} / {queue.length} • Move {stepIdx} / {currentLine.nodes.length}
-                </span>
-              </div>
+  const statusBadge = (
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+        session.isUserNext
+          ? 'bg-emerald-500/15 text-accent-text'
+          : 'bg-surface-control text-fg-muted'
+      }`}
+    >
+      {session.isUserNext ? `Your turn (${turnColor})` : 'Opponent...'}
+    </span>
+  );
 
-              <div>
-                {selectedCourseId === 'all' && (
-                  <p className="text-[11px] font-medium text-emerald-400 mb-0.5">
-                    {courses.find((c) => c.id === currentItem.courseId)?.name}
-                  </p>
-                )}
-                <h2 className="text-sm font-semibold">{currentLine.chapterTitle}</h2>
-                <p className="mt-1 text-xs text-slate-400 font-mono">
-                  {currentLine.nodes
-                    .slice(0, stepIdx)
-                    .map((n, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${n.san}` : n.san))
-                    .join(' ') || 'Starting position'}
-                </p>
-              </div>
-
-              {feedback && (
-                <div
-                  className={`rounded-xl border p-3 text-xs font-medium ${
-                    feedback.kind === 'error'
-                      ? 'border-red-500/40 bg-red-500/10 text-red-300'
-                      : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                  }`}
-                >
-                  {feedback.text}
-                </div>
-              )}
-
-              <div className="pt-2 border-t border-slate-800 flex justify-between items-center text-xs">
-                <Link
-                  to={`/viewer/${currentItem.courseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
-                  className="text-slate-400 hover:text-emerald-400"
-                >
-                  Open in Viewer →
-                </Link>
-              </div>
-            </div>
-          </div>
-        )
-      )}
+  const feedbackStrip = session.feedback ? (
+    <FeedbackBanner kind={session.feedback.kind} compact>
+      {session.feedback.text}
+    </FeedbackBanner>
+  ) : session.isUserNext ? (
+    <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted">
+      Your turn ({turnColor}) — play the repertoire move on the board.
     </div>
+  ) : null;
+
+  const actionBar = (
+    <div className="flex items-center justify-center gap-2">
+      <Button
+        variant="warn"
+        size="sm"
+        disabled={!session.isUserNext || session.saving}
+        onClick={session.handleHint}
+        title={
+          isDrillMode
+            ? 'Highlight the piece to move (H)'
+            : 'Highlight the piece to move — rates this move as Hard (H)'
+        }
+        className="flex-1 sm:flex-initial"
+      >
+        <Lightbulb className="h-4 w-4" aria-hidden="true" />
+        <span>{isDrillMode ? 'Hint' : 'Hint (Hard)'}</span>
+      </Button>
+
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={session.toggleBoardFlip}
+        aria-label="Flip board"
+        title="Flip board (F)"
+      >
+        <Repeat className="h-4 w-4" aria-hidden="true" />
+        <span>Flip</span>
+      </Button>
+    </div>
+  );
+
+  const moveListText =
+    currentLine.nodes
+      .slice(0, session.stepIdx)
+      .map((n, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${n.san}` : n.san))
+      .join(' ') || 'Starting position';
+
+  const sidePanel = (
+    <Card padding="md" className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+        {statusBadge}
+        <span>
+          Line {session.queueIdx + 1} / {queue.length} · Move {session.stepIdx} /{' '}
+          {currentLine.nodes.length}
+        </span>
+      </div>
+
+      <div>
+        {currentCourseName && (
+          <p className="text-[11px] font-medium text-accent-text mb-0.5">{currentCourseName}</p>
+        )}
+        <h2 className="text-sm font-semibold text-fg">{currentLine.chapterTitle}</h2>
+        <p className="mt-1.5 text-xs text-fg-muted font-mono leading-relaxed">{moveListText}</p>
+      </div>
+
+      <div className="pt-2.5 border-t border-border flex justify-between items-center text-xs">
+        <Link
+          to={`/viewer/${currentItem.courseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
+          className="text-fg-muted hover:text-accent-text transition-colors"
+        >
+          Open in Viewer →
+        </Link>
+        <div className="flex items-center gap-2">
+          {backgroundLoading && (
+            <span className="inline-flex items-center gap-1 text-fg-muted">
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              <span>Loading more courses…</span>
+            </span>
+          )}
+          {session.saving && <span className="text-accent-text font-medium">Saving...</span>}
+        </div>
+      </div>
+    </Card>
+  );
+
+  return (
+    <TrainerLayout
+      title={isDrillMode ? 'Drill Line' : 'Review'}
+      subtitle={currentLine.chapterTitle}
+      progressText={`Line ${session.queueIdx + 1}/${queue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+      statusBadge={statusBadge}
+      syncStatus={<SyncStatusPill />}
+      filterTriggerLabel="Course"
+      filterContent={courseFilter}
+      desktopFilters={courseFilter}
+      topBanner={
+        session.commitError ? (
+          <FeedbackBanner
+            kind="error"
+            compact
+            action={
+              <Button variant="danger" size="xs" onClick={session.retryCommit}>
+                Retry
+              </Button>
+            }
+          >
+            {session.commitError}
+          </FeedbackBanner>
+        ) : undefined
+      }
+      board={
+        <ChessBoard
+          fen={currentNode.fen}
+          orientation={session.orientation}
+          interactive={session.isUserNext && !session.saving}
+          lastMove={session.lastMove}
+          arrows={session.arrows}
+          hintSquare={session.hintSquare}
+          wrongFlashKey={session.wrongFlashKey}
+          snapbackKey={session.snapbackKey}
+          onMove={session.handleMove}
+        />
+      }
+      feedbackStrip={feedbackStrip}
+      actionBar={actionBar}
+      sidePanel={sidePanel}
+    />
   );
 }

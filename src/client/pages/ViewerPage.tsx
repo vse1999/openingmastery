@@ -9,6 +9,7 @@ import {
   Download,
   GraduationCap,
   List,
+  MoreHorizontal,
   Pencil,
   Repeat,
   RotateCcw,
@@ -32,6 +33,7 @@ import { EnginePanel } from '../components/EnginePanel';
 import { EvalBar } from '../components/EvalBar';
 import { ExplorerPanel } from '../components/ExplorerPanel';
 import { MoveTree } from '../components/MoveTree';
+import { BottomSheet, Button, buttonClasses, FeedbackBanner } from '../components/ui';
 import { useBoardSwipe } from '../hooks/useBoardSwipe';
 import { useSound } from '../hooks/useSound';
 import { useStockfish } from '../hooks/useStockfish';
@@ -117,19 +119,20 @@ const ChapterSidebar = memo(function ChapterSidebar({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
           Chapters ({courseIndex.chapters.length})
         </h2>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="xs"
           disabled={exportingCourse}
           onClick={() => void onExportFullCourse()}
-          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
           title="Export entire course PGN"
+          className="min-h-0 px-2 py-1"
         >
-          <Download className="h-3.5 w-3.5" />
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{exportingCourse ? 'Exporting...' : 'Course PGN'}</span>
-        </button>
+        </Button>
       </div>
 
       {courseIndex.chapters.length > 5 && (
@@ -140,16 +143,16 @@ const ChapterSidebar = memo(function ChapterSidebar({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter chapters..."
             aria-label="Filter chapters"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950/60 px-2.5 py-1.5 pr-7 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+            className="w-full rounded-lg border border-border-strong bg-surface-subtle px-2.5 py-1.5 pr-7 text-xs text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
           />
           {filter && (
             <button
               type="button"
               onClick={() => setFilter('')}
               aria-label="Clear chapter filter"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-200"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -157,7 +160,7 @@ const ChapterSidebar = memo(function ChapterSidebar({
 
       <div ref={listRef} className="space-y-1.5 max-h-[68vh] overflow-y-auto pr-1">
         {visibleChapters.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-400">No chapters match &ldquo;{filter}&rdquo;.</p>
+          <p className="py-4 text-center text-xs text-fg-muted">No chapters match &ldquo;{filter}&rdquo;.</p>
         ) : (
           visibleChapters.map((ch) => {
             const active = ch.idx === activeChapterIdx;
@@ -170,12 +173,12 @@ const ChapterSidebar = memo(function ChapterSidebar({
                 onClick={() => {
                   if (!isEditingTitle) onSelectChapter(ch.idx);
                 }}
-                className={`rounded-xl border p-2.5 transition ${
+                className={`rounded-xl border p-2.5 transition-colors ${
                   isEditingTitle ? '' : 'cursor-pointer'
                 } ${
                   active
                     ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/30'
-                    : 'border-slate-800 bg-slate-900/50 hover:border-slate-700 hover:bg-slate-800/40'
+                    : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
                 }`}
               >
                 {isEditingTitle ? (
@@ -188,25 +191,28 @@ const ChapterSidebar = memo(function ChapterSidebar({
                         if (e.key === 'Enter') void submitRename(ch.idx);
                         if (e.key === 'Escape') setEditingChapterIdx(null);
                       }}
-                      className="w-full rounded border border-emerald-500 bg-slate-800 px-2 py-0.5 text-xs text-slate-100 focus:outline-none"
+                      aria-label={`Chapter ${ch.idx + 1} title`}
+                      className="w-full rounded border border-emerald-500 bg-surface-control px-2 py-0.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
                       autoFocus
                     />
-                    <button
-                      type="button"
+                    <Button
+                      variant="primary"
+                      size="xs"
                       onClick={() => void submitRename(ch.idx)}
-                      className="rounded bg-emerald-500 px-2 py-0.5 text-xs font-semibold text-slate-950"
+                      className="min-h-0 px-2 py-0.5"
                     >
                       Save
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       onClick={() => setEditingChapterIdx(null)}
                       aria-label="Cancel rename"
                       title="Cancel"
-                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                      className="min-h-0 p-1 text-fg-muted"
                     >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
                   </div>
                 ) : (
                   <div className="flex items-start justify-between gap-1">
@@ -216,13 +222,14 @@ const ChapterSidebar = memo(function ChapterSidebar({
                         e.stopPropagation();
                         onSelectChapter(ch.idx);
                       }}
-                      className="flex-1 text-left text-xs font-medium leading-snug"
+                      className="flex-1 rounded text-left text-xs font-medium leading-snug text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
                     >
-                      <span className="text-slate-400 mr-1">{ch.idx + 1}.</span>
+                      <span className="text-fg-muted mr-1">{ch.idx + 1}.</span>
                       <span>{ch.title}</span>
                     </button>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="xs"
                       onClick={(e) => {
                         e.stopPropagation();
                         setEditingChapterIdx(ch.idx);
@@ -230,20 +237,20 @@ const ChapterSidebar = memo(function ChapterSidebar({
                       }}
                       title="Rename chapter"
                       aria-label={`Rename chapter ${ch.idx + 1}`}
-                      className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                      className="min-h-0 p-1 text-fg-muted"
                     >
-                      <Pencil className="h-3 w-3" />
-                    </button>
+                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                    </Button>
                   </div>
                 )}
 
-                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-fg-muted">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span>
                       {ch.lineCount === 1 ? '1 line' : `${ch.lineCount} lines`}
                     </span>
                     {ch.isExercise && (
-                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
+                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-medium text-info-text">
                         Exercise
                       </span>
                     )}
@@ -253,12 +260,12 @@ const ChapterSidebar = memo(function ChapterSidebar({
                     title="Side to study and train in this chapter"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <span className="text-[10px] text-slate-400">Side:</span>
+                    <span className="text-xs text-fg-muted">Side:</span>
                     <select
                       aria-label={`Color override for chapter ${ch.idx + 1}`}
                       value={ch.colorOverride ?? 'inherit'}
                       onChange={(e) => void onColorOverride(ch.idx, e.target.value)}
-                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 focus:border-emerald-500 focus:outline-none"
+                      className="rounded border border-border-strong bg-surface-control px-1.5 py-0.5 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
                     >
                       <option value="inherit">Auto ({capColor})</option>
                       <option value="white">White</option>
@@ -294,6 +301,7 @@ export function ViewerPage() {
   const [activeNodeId, setActiveNodeId] = useState<string>('');
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'moves' | 'engine' | 'explorer'>('moves');
 
   // Comment editing state
@@ -674,14 +682,17 @@ export function ViewerPage() {
   );
 
   if (loading || (chapterLoading && !chapter)) {
-    return <div className="py-16 text-center text-sm text-slate-400">Loading study viewer...</div>;
+    return <div className="py-16 text-center text-sm text-fg-muted">Loading study viewer...</div>;
   }
 
   if (error !== null || !courseIndex || !chapter) {
     return (
       <div className="py-16 text-center space-y-3">
-        <p className="text-sm text-red-400">{error ?? 'Course not found'}</p>
-        <Link to="/" className="inline-block text-sm text-emerald-400 hover:underline">
+        <p className="text-sm text-danger-text">{error ?? 'Course not found'}</p>
+        <Link
+          to="/"
+          className="inline-block rounded text-sm text-accent-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+        >
           ← Back to Library
         </Link>
       </div>
@@ -696,87 +707,120 @@ export function ViewerPage() {
   return (
     <div className="space-y-3">
       {actionError && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-          <span>{actionError}</span>
-          <button
-            type="button"
-            onClick={() => setActionError(null)}
-            aria-label="Dismiss error"
-            className="rounded p-0.5 text-red-300 hover:bg-red-500/20"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <FeedbackBanner
+          kind="error"
+          compact
+          action={
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setActionError(null)}
+              aria-label="Dismiss error"
+              className="min-h-0 p-0.5 text-danger-text hover:bg-red-500/20"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          }
+        >
+          {actionError}
+        </FeedbackBanner>
       )}
       {/* Top breadcrumb & actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-2 sm:flex-wrap">
+        <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
           <Link
             to="/"
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            className={buttonClasses({
+              variant: 'secondary',
+              size: 'xs',
+              className: 'shrink-0',
+            })}
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Library</span>
           </Link>
-          <h1 className="truncate text-base sm:text-lg font-bold">
-            {courseIndex.name} — {currentMeta?.title}
+          <h1 className="truncate text-sm sm:text-lg font-bold text-fg min-w-0">
+            <span className="hidden sm:inline">{courseIndex.name} — </span>
+            {currentMeta?.title}
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Button
+            variant="secondary"
+            size="xs"
             onClick={() => setDrawerOpen(true)}
-            className="lg:hidden inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            className="lg:hidden"
           >
-            <List className="h-3.5 w-3.5" />
+            <List className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              Chapters ({chapter.idx + 1}/{courseIndex.chapters.length})
+              Chapters
+              <span className="hidden sm:inline">
+                {' '}
+                ({chapter.idx + 1}/{courseIndex.chapters.length})
+              </span>
             </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportChapter()}
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          </Button>
+
+          {/* Mobile secondary actions trigger */}
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={() => setActionsOpen(true)}
+            aria-label="Chapter actions"
+            aria-haspopup="dialog"
+            aria-expanded={actionsOpen}
+            className="sm:hidden px-2"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export Chapter</span>
-          </button>
-          <button
-            type="button"
-            disabled={!hasMoves}
-            title={!hasMoves ? 'No moves in this chapter' : undefined}
-            onClick={() =>
-              navigate(
-                `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
-              )
-            }
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <GraduationCap className="h-3.5 w-3.5" />
-            <span>Start learning from here</span>
-          </button>
-          <button
-            type="button"
-            disabled={!hasMoves}
-            title={!hasMoves ? 'No moves in this chapter' : undefined}
-            onClick={() =>
-              navigate(
-                `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
-              )
-            }
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Swords className="h-3.5 w-3.5" />
-            <span>Drill this line</span>
-          </button>
+            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+          </Button>
+
+          {/* Desktop/tablet inline secondary actions */}
+          <div className="hidden sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => void handleExportChapter()}
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Export Chapter</span>
+            </Button>
+            <Button
+              variant="primary"
+              size="xs"
+              disabled={!hasMoves}
+              title={!hasMoves ? 'No moves in this chapter' : undefined}
+              onClick={() =>
+                navigate(
+                  `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
+                )
+              }
+            >
+              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Start learning from here</span>
+            </Button>
+            <Button
+              variant="warn"
+              size="xs"
+              disabled={!hasMoves}
+              title={!hasMoves ? 'No moves in this chapter' : undefined}
+              onClick={() =>
+                navigate(
+                  `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
+                )
+              }
+            >
+              <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Drill this line</span>
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* 3-column Desktop / 2-column Tablet / Stacked Mobile layout */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
         {/* Left Sidebar (Desktop) */}
-        <aside className="hidden lg:block lg:col-span-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-3">
+        <aside className="hidden lg:block lg:col-span-3 rounded-2xl border border-border bg-surface p-3">
           <ChapterSidebar
             courseIndex={courseIndex}
             activeChapterIdx={chapter.idx}
@@ -820,9 +864,9 @@ export function ViewerPage() {
               onClick={goStart}
               aria-label="Start of chapter"
               title="Start of chapter (Home)"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
+              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
-              <ChevronsLeft className="h-5 w-5" />
+              <ChevronsLeft className="h-5 w-5" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -830,18 +874,18 @@ export function ViewerPage() {
               onClick={goPrev}
               aria-label="Previous move"
               title="Previous move (←)"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
+              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
-              <ChevronLeft className="h-5 w-5" />
+              <ChevronLeft className="h-5 w-5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
               aria-label="Flip board"
               title="Flip board (F)"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95"
+              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
-              <Repeat className="h-4 w-4" />
+              <Repeat className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -849,9 +893,9 @@ export function ViewerPage() {
               onClick={goNext}
               aria-label="Next move"
               title="Next move (→)"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
+              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
-              <ChevronRight className="h-5 w-5" />
+              <ChevronRight className="h-5 w-5" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -859,32 +903,32 @@ export function ViewerPage() {
               onClick={goEnd}
               aria-label="End of mainline"
               title="End of mainline (End)"
-              className="flex h-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
+              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
-              <ChevronsRight className="h-5 w-5" />
+              <ChevronsRight className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
-          <p className="hidden sm:block text-center text-[11px] text-slate-400">
+          <p className="hidden sm:block text-center text-xs text-fg-muted">
             Shortcuts: ←/→ moves · ↑/↓ variations · F flip
           </p>
         </section>
 
         {/* Right Panel: Tabs (Moves | Engine | Explorer) + Comment Editor */}
-        <section className="md:col-span-5 lg:col-span-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-3 space-y-3">
+        <section className="md:col-span-5 lg:col-span-4 rounded-2xl border border-border bg-surface p-3 space-y-3">
           <div
             role="tablist"
             aria-label="Study tools"
-            className="grid grid-cols-3 gap-1 rounded-xl bg-slate-950 p-1 text-xs font-medium"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium"
           >
             <button
               type="button"
               role="tab"
               aria-selected={rightTab === 'moves'}
               onClick={() => setRightTab('moves')}
-              className={`rounded-lg py-1.5 transition ${
+              className={`rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
                 rightTab === 'moves'
-                  ? 'bg-emerald-500 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-accent text-accent-fg font-semibold'
+                  : 'text-fg-muted hover:text-fg'
               }`}
             >
               Moves
@@ -894,10 +938,10 @@ export function ViewerPage() {
               role="tab"
               aria-selected={rightTab === 'engine'}
               onClick={() => setRightTab('engine')}
-              className={`rounded-lg py-1.5 transition ${
+              className={`rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
                 rightTab === 'engine'
-                  ? 'bg-emerald-500 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-accent text-accent-fg font-semibold'
+                  : 'text-fg-muted hover:text-fg'
               }`}
             >
               Engine {engineEnabled ? '●' : ''}
@@ -907,10 +951,10 @@ export function ViewerPage() {
               role="tab"
               aria-selected={rightTab === 'explorer'}
               onClick={() => setRightTab('explorer')}
-              className={`rounded-lg py-1.5 transition ${
+              className={`rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
                 rightTab === 'explorer'
-                  ? 'bg-emerald-500 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-accent text-accent-fg font-semibold'
+                  : 'text-fg-muted hover:text-fg'
               }`}
             >
               Explorer
@@ -920,26 +964,28 @@ export function ViewerPage() {
           {rightTab === 'moves' && (
             <div className="space-y-3">
               {(hasScratchMoves || isScratchNodeId(activeNodeId)) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-xs">
-                  <span className="font-medium text-sky-300">Analysis mode</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-xs">
+                  <span className="font-medium text-info-text">Analysis mode</span>
                   <div className="flex items-center gap-1.5">
                     {isScratchNodeId(activeNodeId) && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="secondary"
+                        size="xs"
                         onClick={handleBackToCourse}
-                        className="rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                        className="min-h-0 px-2 py-1"
                       >
                         Back to course
-                      </button>
+                      </Button>
                     )}
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="xs"
                       onClick={handleClearAnalysis}
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                      className="min-h-0 px-2 py-1"
                     >
-                      <RotateCcw className="h-3 w-3" />
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
                       <span>Clear analysis</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
@@ -957,25 +1003,26 @@ export function ViewerPage() {
 
               {/* Comment Editor for active node */}
               {activeNode && (
-                <div className="border-t border-slate-800 pt-3 space-y-2">
+                <div className="border-t border-border pt-3 space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-300">
+                    <span className="font-semibold text-fg-secondary">
                       {activeNode.ply === 0 ? 'Chapter Note' : `Note on ${activeNode.san}`}
                     </span>
                     {!editingComment && !isScratchNodeId(activeNode.id) && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="xs"
                         onClick={() => setEditingComment(true)}
-                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-emerald-400 hover:bg-emerald-500/10"
+                        className="min-h-0 px-2 py-0.5 text-accent-text hover:bg-emerald-500/10"
                       >
-                        <Pencil className="h-3 w-3" />
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
                         <span>Edit comment</span>
-                      </button>
+                      </Button>
                     )}
                   </div>
 
                   {isScratchNodeId(activeNode.id) ? (
-                    <p className="text-xs italic text-slate-400">
+                    <p className="text-xs italic text-fg-muted">
                       Exploratory move (not saved to course)
                     </p>
                   ) : editingComment ? (
@@ -985,32 +1032,33 @@ export function ViewerPage() {
                         value={commentDraft}
                         onChange={(e) => setCommentDraft(e.target.value)}
                         placeholder="Add your personal study note..."
-                        className="w-full rounded-lg border border-slate-700 bg-slate-800 p-2 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        aria-label="Study note"
+                        className="w-full rounded-lg border border-border-strong bg-surface-control p-2 text-xs text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
                       />
                       <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
+                        <Button
+                          variant="secondary"
+                          size="xs"
                           onClick={() => {
                             setEditingComment(false);
                             setCommentDraft(nodeEdits[activeNode.id] ?? activeNode.comments.join(' '));
                           }}
-                          className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-slate-300"
                         >
                           Cancel
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="xs"
                           disabled={savingComment}
                           onClick={() => void handleSaveComment()}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-slate-950 disabled:opacity-50"
                         >
-                          <Save className="h-3 w-3" />
+                          <Save className="h-3 w-3" aria-hidden="true" />
                           <span>{savingComment ? 'Saving...' : 'Save'}</span>
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs text-slate-400 min-h-[1.5rem]">
+                    <p className="text-xs text-fg-muted min-h-[1.5rem]">
                       {commentDraft.trim() || 'No comment on this move yet.'}
                     </p>
                   )}
@@ -1044,6 +1092,63 @@ export function ViewerPage() {
         </section>
       </div>
 
+      {/* Mobile Chapter Actions Sheet */}
+      <BottomSheet
+        open={actionsOpen}
+        onClose={() => setActionsOpen(false)}
+        title="Chapter Actions"
+      >
+        <div className="space-y-2">
+          <Button
+            variant="primary"
+            size="md"
+            fullWidth
+            disabled={!hasMoves}
+            title={!hasMoves ? 'No moves in this chapter' : undefined}
+            onClick={() => {
+              setActionsOpen(false);
+              navigate(
+                `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
+              );
+            }}
+            className="justify-start"
+          >
+            <GraduationCap className="h-4 w-4" aria-hidden="true" />
+            <span>Start learning from here</span>
+          </Button>
+          <Button
+            variant="warn"
+            size="md"
+            fullWidth
+            disabled={!hasMoves}
+            title={!hasMoves ? 'No moves in this chapter' : undefined}
+            onClick={() => {
+              setActionsOpen(false);
+              navigate(
+                `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
+              );
+            }}
+            className="justify-start"
+          >
+            <Swords className="h-4 w-4" aria-hidden="true" />
+            <span>Drill this line</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="md"
+            fullWidth
+            onClick={() => {
+              setActionsOpen(false);
+              void handleExportChapter();
+            }}
+            className="justify-start"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>Export Chapter</span>
+          </Button>
+        </div>
+      </BottomSheet>
+
       {/* Mobile Chapters Drawer */}
       {drawerOpen && (
         <div
@@ -1054,19 +1159,20 @@ export function ViewerPage() {
           onClick={() => setDrawerOpen(false)}
         >
           <div
-            className="w-80 max-w-[85vw] bg-slate-900 border-r border-slate-800 p-4 h-full overflow-y-auto"
+            className="w-80 max-w-[85vw] bg-surface border-r border-border text-fg p-4 h-full overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-3">
               <span className="font-semibold text-sm">{courseIndex.name}</span>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close chapters drawer"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800"
+                className="text-fg-muted"
               >
-                <X className="h-5 w-5" />
-              </button>
+                <X className="h-5 w-5" aria-hidden="true" />
+              </Button>
             </div>
             <ChapterSidebar
               courseIndex={courseIndex}

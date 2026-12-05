@@ -16,6 +16,7 @@ import {
 } from '@shared/types';
 import { api, runPool } from '../api/client';
 import type { ParseWorkerRequest, ParseWorkerResponse } from '../workers/pgnParser.worker';
+import { Button } from './ui';
 
 interface ImportModalProps {
   reimportCourseId?: string;
@@ -290,32 +291,32 @@ export function ImportModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+        className="w-full max-w-lg rounded-2xl border border-border-strong bg-surface p-5 text-fg shadow-2xl"
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">
             {reimportCourseId ? `Re-import "${reimportCourseName}"` : 'Import PGN Course'}
           </h2>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             disabled={busy}
             onClick={onClose}
             aria-label="Close import modal"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-40 disabled:pointer-events-none"
           >
             <X className="h-5 w-5" />
-          </button>
+          </Button>
         </div>
 
         {reimportCourseId && (
-          <p className="mb-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-xs text-emerald-300">
+          <p className="mb-3 rounded-lg bg-accent/10 border border-accent/30 px-3 py-2 text-xs text-accent-text">
             Re-importing updates the chapters and moves while preserving your FSRS card progress
             where positions and moves still match.
           </p>
         )}
 
         <label className="block mb-3">
-          <span className="block text-xs font-medium text-slate-400 mb-1">
+          <span className="block text-xs font-medium text-fg-muted mb-1">
             Course Name (optional — defaults to filename)
           </span>
           <input
@@ -323,7 +324,7 @@ export function ImportModal({
             value={courseName}
             onChange={(e) => setCourseName(e.target.value)}
             placeholder="e.g. Italian Game Repertoire"
-            className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            className="w-full rounded-lg border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:border-accent"
           />
         </label>
 
@@ -336,15 +337,15 @@ export function ImportModal({
           onDragEnter={onDragEnter}
           onDragLeave={onDragLeave}
           onDrop={onDrop}
-          className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition focus:border-emerald-500 focus:outline-none ${
+          className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
             isDragging
-              ? 'border-emerald-500 bg-emerald-500/10'
-              : 'border-slate-700 bg-slate-800/40 hover:border-emerald-500/60 hover:bg-slate-800/70'
+              ? 'border-accent bg-accent/10'
+              : 'border-border-strong bg-surface-subtle hover:border-accent/60 hover:bg-surface-control'
           }`}
         >
-          <FileUp className="mx-auto h-8 w-8 text-emerald-400 mb-2" />
+          <FileUp className="mx-auto h-8 w-8 text-accent-text mb-2" />
           <p className="text-sm font-medium">Click or drag &amp; drop .pgn file(s)</p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-fg-muted">
             UTF-8 or Windows-1252 • Max 5 MB per file • Parsed in browser
           </p>
           <input
@@ -358,17 +359,17 @@ export function ImportModal({
         </div>
 
         {(status === 'parsing' || status === 'uploading') && (
-          <div className="mt-4 space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-slate-300">
+          <div aria-live="polite" className="mt-4 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-fg-secondary">
               <span className="flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-text" />
                 {progress.label}
               </span>
               <span>{pct}%</span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-control">
               <div
-                className="h-full bg-emerald-500 transition-all duration-150"
+                className="h-full bg-accent transition-all duration-150"
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -376,27 +377,26 @@ export function ImportModal({
         )}
 
         {error && (
-          <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+          <div
+            role="alert"
+            className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-danger-text"
+          >
             {error}
           </div>
         )}
 
         {warnings.length > 0 && (
-          <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-1 max-h-36 overflow-y-auto">
-            <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+          <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-warn-text space-y-1 max-h-36 overflow-y-auto">
+            <div className="flex items-center gap-1.5 font-semibold text-warn-text">
               <AlertTriangle className="h-4 w-4" />
               <span>Imported with {warnings.length} warning(s):</span>
             </div>
             {warnings.map((w, idx) => (
               <p key={idx}>• {w}</p>
             ))}
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-2 rounded bg-amber-500/20 px-3 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/30"
-            >
+            <Button variant="warn" size="xs" onClick={onClose} className="mt-2">
               Done
-            </button>
+            </Button>
           </div>
         )}
       </div>

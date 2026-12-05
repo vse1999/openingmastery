@@ -67,6 +67,7 @@ export interface CourseIndex {
   createdAt: number;
   updatedAt: number;
   chunkSize?: number;
+  contentVersion?: number;
   chapters: ChapterMeta[];
 }
 
@@ -79,6 +80,7 @@ export interface CourseSummary {
   learnedLines: number;
   dueToday: number;
   accuracy: number | null;
+  contentVersion?: number;
   createdAt: number;
   updatedAt: number;
 }

@@ -2,126 +2,70 @@
 
 :root {
   color-scheme: dark;
+  --om-canvas: #020617;
+  --om-surface: #0f172a;
+  --om-surface-subtle: #0b1222;
+  --om-surface-control: #1e293b;
+  --om-surface-control-hover: #334155;
+  --om-border: #1e293b;
+  --om-border-strong: #334155;
+  --om-fg: #f1f5f9;
+  --om-fg-secondary: #cbd5e1;
+  --om-fg-muted: #94a3b8;
+  --om-accent: #10b981;
+  --om-accent-hover: #059669;
+  --om-accent-text: #34d399;
+  --om-accent-fg: #ffffff;
+  --om-warn-text: #fcd34d;
+  --om-danger-text: #fca5a5;
+  --om-info-text: #7dd3fc;
+}
+
+html.light {
+  color-scheme: light;
+  --om-canvas: #f8fafc;
+  --om-surface: #ffffff;
+  --om-surface-subtle: #f1f5f9;
+  --om-surface-control: #e2e8f0;
+  --om-surface-control-hover: #cbd5e1;
+  --om-border: #e2e8f0;
+  --om-border-strong: #cbd5e1;
+  --om-fg: #0f172a;
+  --om-fg-secondary: #334155;
+  --om-fg-muted: #475569;
+  --om-accent: #059669;
+  --om-accent-hover: #047857;
+  --om-accent-text: #047857;
+  --om-accent-fg: #ffffff;
+  --om-warn-text: #b45309;
+  --om-danger-text: #b91c1c;
+  --om-info-text: #0369a1;
+}
+
+@theme inline {
+  --color-canvas: var(--om-canvas);
+  --color-surface: var(--om-surface);
+  --color-surface-subtle: var(--om-surface-subtle);
+  --color-surface-control: var(--om-surface-control);
+  --color-surface-control-hover: var(--om-surface-control-hover);
+  --color-border: var(--om-border);
+  --color-border-strong: var(--om-border-strong);
+  --color-fg: var(--om-fg);
+  --color-fg-secondary: var(--om-fg-secondary);
+  --color-fg-muted: var(--om-fg-muted);
+  --color-accent: var(--om-accent);
+  --color-accent-hover: var(--om-accent-hover);
+  --color-accent-text: var(--om-accent-text);
+  --color-accent-fg: var(--om-accent-fg);
+  --color-warn-text: var(--om-warn-text);
+  --color-danger-text: var(--om-danger-text);
+  --color-info-text: var(--om-info-text);
 }
 
 html,
 body {
   touch-action: manipulation;
-}
-
-html.light {
-  color-scheme: light;
-}
-
-/* Crisp light-mode surface & text overrides */
-html.light body {
-  background-color: #f8fafc;
-  color: #0f172a;
-}
-
-html.light .bg-slate-950,
-html.light .bg-slate-950\/60,
-html.light .bg-slate-950\/70,
-html.light .bg-slate-950\/90,
-html.light .bg-slate-950\/95 {
-  background-color: #f1f5f9 !important;
-  color: #0f172a;
-}
-
-html.light .bg-slate-900,
-html.light .bg-slate-900\/90,
-html.light .bg-slate-900\/80,
-html.light .bg-slate-900\/70,
-html.light .bg-slate-900\/60,
-html.light .bg-slate-900\/50,
-html.light .bg-slate-900\/30 {
-  background-color: #ffffff !important;
-  color: #0f172a;
-}
-
-html.light .bg-slate-800,
-html.light .bg-slate-800\/80,
-html.light .bg-slate-800\/70,
-html.light .bg-slate-800\/60,
-html.light .bg-slate-800\/50,
-html.light .bg-slate-800\/40 {
-  background-color: #e2e8f0 !important;
-  color: #0f172a;
-}
-
-html.light .hover\:bg-slate-800:hover,
-html.light .hover\:bg-slate-800\/70:hover,
-html.light .hover\:bg-slate-700:hover,
-html.light .hover\:bg-slate-700\/60:hover {
-  background-color: #cbd5e1 !important;
-  color: #0f172a !important;
-}
-
-html.light .hover\:text-slate-100:hover,
-html.light .hover\:text-slate-200:hover {
-  color: #0f172a !important;
-}
-
-html.light .border-slate-800,
-html.light .border-slate-800\/80,
-html.light .border-slate-700,
-html.light .border-slate-700\/70,
-html.light .border-slate-700\/50 {
-  border-color: #cbd5e1 !important;
-}
-
-html.light .text-slate-100,
-html.light .text-slate-200 {
-  color: #0f172a !important;
-}
-
-html.light .text-slate-300 {
-  color: #334155 !important;
-}
-
-html.light .text-slate-400 {
-  color: #475569 !important;
-}
-
-/* High-contrast semantic badge/alert text in light mode */
-html.light .text-emerald-300,
-html.light .text-emerald-400,
-html.light .text-emerald-500 {
-  color: #047857 !important;
-}
-
-html.light .text-amber-200,
-html.light .text-amber-300,
-html.light .text-amber-400 {
-  color: #b45309 !important;
-}
-
-html.light .text-red-300,
-html.light .text-red-400 {
-  color: #b91c1c !important;
-}
-
-html.light .text-sky-300,
-html.light .text-sky-400 {
-  color: #0369a1 !important;
-}
-
-html.light .text-indigo-400 {
-  color: #4338ca !important;
-}
-
-/* Protect evaluation bar and black-advantage engine pills in light mode */
-html.light .eval-bar-bg {
-  background-color: #0f172a !important;
-  border-color: #334155 !important;
-}
-
-html.light .eval-bar-bg .text-slate-100 {
-  color: #f1f5f9 !important;
-}
-
-html.light .engine-pill-black {
-  background-color: #334155 !important;
-  color: #f1f5f9 !important;
+  background-color: var(--om-canvas);
+  color: var(--om-fg);
 }
 

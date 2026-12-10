@@ -54,10 +54,15 @@ export function buildDashboardQueries(
     d1.prepare(
       `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, created_at AS createdAt, updated_at AS updatedAt
        FROM courses
+       WHERE kind = 'user'
        ORDER BY updated_at DESC`,
     ),
     d1.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress GROUP BY course_id`),
-    d1.prepare(`SELECT course_id AS courseId, count(*) AS count FROM cards WHERE due <= ? GROUP BY course_id`).bind(now),
+    d1
+      .prepare(
+        `SELECT course_id AS courseId, count(*) AS count FROM cards WHERE due <= ? AND course_id IN (SELECT id FROM courses WHERE kind = 'user') GROUP BY course_id`,
+      )
+      .bind(now),
     d1.prepare(
       `SELECT course_id AS courseId, count(*) AS total, sum(case when rating >= 3 then 1 else 0 end) AS correct
        FROM review_log

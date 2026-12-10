@@ -4,7 +4,7 @@ import type { Env } from '../env';
 import { getDb } from '../db/client';
 import { cards } from '../db/schema';
 import type { CardRecord } from '@shared/types';
-import { completeLineSchema, completeReviewSchema } from '@shared/validation';
+import { completeLineSchema, completeReviewSchema, gameEvidenceSchema } from '@shared/validation';
 
 export const trainingRoutes = new Hono<{ Bindings: Env }>();
 
@@ -120,6 +120,67 @@ trainingRoutes.post('/complete-line', async (c) => {
   return c.json({ ok: true, savedCards: cardList.length });
 });
 
+trainingRoutes.post('/game-evidence', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = gameEvidenceSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid game-evidence payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const { courseId, card, baseLastReview, event } = parsed.data;
+  const existing = await c.env.DB.prepare(
+    'SELECT id, last_review AS lastReview FROM cards WHERE course_id = ? AND fen = ? AND uci = ?',
+  )
+    .bind(courseId, card.fen, card.uci)
+    .first<{ id: string; lastReview: number | null }>();
+
+  if (!existing || existing.lastReview !== baseLastReview) {
+    return c.json({ error: 'Stale card state', stale: true }, 409);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE cards
+       SET due = ?, stability = ?, difficulty = ?, elapsed_days = ?, scheduled_days = ?,
+           reps = ?, lapses = ?, state = ?, last_review = ?
+       WHERE id = ? AND (last_review IS ? OR (? IS NULL AND last_review IS NULL))`,
+    ).bind(
+      card.due,
+      card.stability,
+      card.difficulty,
+      card.elapsedDays,
+      card.scheduledDays,
+      card.reps,
+      card.lapses,
+      card.state,
+      card.lastReview,
+      existing.id,
+      baseLastReview,
+      baseLastReview,
+    ),
+    c.env.DB.prepare(
+      `INSERT OR IGNORE INTO game_repertoire_events
+         (id, game_id, ply, course_id, chapter_idx, card_id, fen_key, played_uci, expected_uci, outcome, fsrs_applied, game_end_time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      event.id,
+      event.gameId,
+      event.ply,
+      event.courseId,
+      event.chapterIdx,
+      event.cardId,
+      event.fenKey,
+      event.playedUci,
+      event.expectedUci,
+      event.outcome,
+      event.fsrsApplied ? 1 : 0,
+      event.gameEndTime,
+    ),
+  ]);
+
+  return c.json({ ok: true, applied: true });
+});
+
 trainingRoutes.post('/complete-review', async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = completeReviewSchema.safeParse(body);
@@ -181,4 +242,65 @@ trainingRoutes.post('/complete-review', async (c) => {
   }
 
   return c.json({ ok: true, savedCards: cardList.length });
+});
+
+trainingRoutes.post('/game-evidence', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = gameEvidenceSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid game-evidence payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const { courseId, card, baseLastReview, event } = parsed.data;
+  const existing = await c.env.DB.prepare(
+    'SELECT id, last_review AS lastReview FROM cards WHERE course_id = ? AND fen = ? AND uci = ?',
+  )
+    .bind(courseId, card.fen, card.uci)
+    .first<{ id: string; lastReview: number | null }>();
+
+  if (!existing || existing.lastReview !== baseLastReview) {
+    return c.json({ error: 'Stale card state', stale: true }, 409);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE cards
+       SET due = ?, stability = ?, difficulty = ?, elapsed_days = ?, scheduled_days = ?,
+           reps = ?, lapses = ?, state = ?, last_review = ?
+       WHERE id = ? AND (last_review IS ? OR (? IS NULL AND last_review IS NULL))`,
+    ).bind(
+      card.due,
+      card.stability,
+      card.difficulty,
+      card.elapsedDays,
+      card.scheduledDays,
+      card.reps,
+      card.lapses,
+      card.state,
+      card.lastReview,
+      existing.id,
+      baseLastReview,
+      baseLastReview,
+    ),
+    c.env.DB.prepare(
+      `INSERT OR IGNORE INTO game_repertoire_events
+         (id, game_id, ply, course_id, chapter_idx, card_id, fen_key, played_uci, expected_uci, outcome, fsrs_applied, game_end_time)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      event.id,
+      event.gameId,
+      event.ply,
+      event.courseId,
+      event.chapterIdx,
+      event.cardId,
+      event.fenKey,
+      event.playedUci,
+      event.expectedUci,
+      event.outcome,
+      event.fsrsApplied ? 1 : 0,
+      event.gameEndTime,
+    ),
+  ]);
+
+  return c.json({ ok: true, applied: true });
 });

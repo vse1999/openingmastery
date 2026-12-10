@@ -256,7 +256,7 @@ function createMockBucket(initial: Record<string, string> = {}) {
           },
           async raw() {
             if (sql.includes('from "courses"') || sql.includes('FROM courses')) {
-              return [['c1', 'Course 1', 'white', 1, 1, 1000, 1000, 2]];
+              return [['c1', 'Course 1', 'white', 1, 1, 1000, 1000, 2, 'user']];
             }
             if (sql.includes('from "line_progress"') || sql.includes('FROM line_progress')) {
               return [
@@ -1004,5 +1004,164 @@ function createMockBucket(initial: Record<string, string> = {}) {
     expect(body2.stats.totalSolved).toBe(1);
     expect(body2.stats.currentStreak).toBe(1);
     expect(puzzleLogs.size).toBe(1);
+  });
+});
+
+describe('Course kind guardrail (F9)', () => {
+  it('excludes kind=system from GET /api/courses by default and includes it with ?includeSystem=1', async () => {
+    const allCourses = [
+      {
+        id: 'c-user',
+        name: 'User Repertoire',
+        color: 'white',
+        kind: 'user',
+        chapterCount: 2,
+        lineCount: 10,
+        contentVersion: 1,
+        createdAt: 1000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'sys:my-game-mistakes',
+        name: 'My Game Mistakes',
+        color: 'both',
+        kind: 'system',
+        chapterCount: 1,
+        lineCount: 5,
+        contentVersion: 1,
+        createdAt: 1000,
+        updatedAt: 3000,
+      },
+    ];
+
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind() {
+            return this;
+          },
+          async all() {
+            if (sql.includes('FROM courses')) {
+              const filtered = sql.includes("WHERE kind = 'user'")
+                ? allCourses.filter((c) => c.kind === 'user')
+                : allCourses;
+              return { results: filtered };
+            }
+            return { results: [] };
+          },
+        };
+      },
+      async batch(stmts: Array<{ all: () => Promise<{ results: unknown[] }> }>) {
+        return Promise.all(stmts.map((s) => s.all()));
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb });
+
+    const defaultRes = await app.request('/api/courses', {}, env);
+    expect(defaultRes.status).toBe(200);
+    const defaultBody = (await defaultRes.json()) as {
+      courses: Array<{ id: string; kind: string }>;
+    };
+    expect(defaultBody.courses).toHaveLength(1);
+    expect(defaultBody.courses[0]?.id).toBe('c-user');
+    expect(defaultBody.courses[0]?.kind).toBe('user');
+
+    const includeRes = await app.request('/api/courses?includeSystem=1', {}, env);
+    expect(includeRes.status).toBe(200);
+    const includeBody = (await includeRes.json()) as {
+      courses: Array<{ id: string; kind: string }>;
+    };
+    expect(includeBody.courses).toHaveLength(2);
+    expect(includeBody.courses.map((c) => c.id)).toEqual(['c-user', 'sys:my-game-mistakes']);
+    expect(includeBody.courses[1]?.kind).toBe('system');
+  });
+
+  it('blocks reimport, patch, and delete on system courses with 403', async () => {
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind() {
+            return this;
+          },
+          async raw() {
+            if (sql.includes('from "courses"') || sql.includes('FROM courses')) {
+              if (sql.includes('"id", "kind"')) {
+                return [['sys:my-game-mistakes', 'system']];
+              }
+              return [['sys:my-game-mistakes', 'My Game Mistakes', 'both', 1, 5, 1000, 1000, 1, 'system']];
+            }
+            return [];
+          },
+          async all() {
+            return { results: [] };
+          },
+          async first() {
+            return null;
+          },
+          async run() {
+            return { success: true };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb });
+
+    const reimportRes = await app.request(
+      '/api/courses/sys:my-game-mistakes/reimport',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          courseIndex: {
+            id: 'sys-my-game-mistakes',
+            name: 'Hack',
+            color: 'both',
+            createdAt: 1000,
+            updatedAt: 2000,
+            chapters: [
+              {
+                idx: 0,
+                id: 'ch0',
+                title: 'Chapter 1',
+                headers: {},
+                detectedColor: 'both',
+                colorOverride: null,
+                lineCount: 1,
+                isExercise: false,
+                startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+                moveCount: 2,
+              },
+            ],
+          },
+        }),
+      },
+      env,
+    );
+    expect(reimportRes.status).toBe(403);
+    expect(await reimportRes.json()).toEqual({ error: 'Cannot modify system course' });
+
+    const patchRes = await app.request(
+      '/api/courses/sys:my-game-mistakes',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Renamed System Course' }),
+      },
+      env,
+    );
+    expect(patchRes.status).toBe(403);
+    expect(await patchRes.json()).toEqual({ error: 'Cannot modify system course' });
+
+    const deleteRes = await app.request(
+      '/api/courses/sys:my-game-mistakes',
+      {
+        method: 'DELETE',
+      },
+      env,
+    );
+    expect(deleteRes.status).toBe(403);
+    expect(await deleteRes.json()).toEqual({ error: 'Cannot modify system course' });
   });
 });

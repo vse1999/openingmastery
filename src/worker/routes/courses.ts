@@ -10,6 +10,7 @@ import {
   type CourseBundleResponse,
   type CourseColor,
   type CourseIndex,
+  type CourseKind,
 } from '@shared/types';
 import {
   createCourseSchema,
@@ -123,6 +124,7 @@ interface CourseListRow {
   id: string;
   name: string;
   color: string;
+  kind?: string;
   chapterCount: number;
   lineCount: number;
   contentVersion?: number | null;
@@ -143,11 +145,14 @@ interface CourseAccuracyRow {
 
 coursesRoutes.get('/', async (c) => {
   const now = Date.now();
+  const includeSystem = c.req.query('includeSystem') === '1';
+  const whereClause = includeSystem ? '' : `WHERE kind = 'user'`;
 
   const [coursesRes, learnedRes, dueRes, accRes] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, content_version AS contentVersion, created_at AS createdAt, updated_at AS updatedAt
+      `SELECT id, name, color, kind, chapter_count AS chapterCount, line_count AS lineCount, content_version AS contentVersion, created_at AS createdAt, updated_at AS updatedAt
        FROM courses
+       ${whereClause}
        ORDER BY updated_at DESC`,
     ),
     c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress GROUP BY course_id`),
@@ -182,6 +187,7 @@ coursesRoutes.get('/', async (c) => {
       id: row.id,
       name: row.name,
       color: row.color as CourseColor,
+      kind: (row.kind ?? 'user') as CourseKind,
       chapterCount: row.chapterCount,
       lineCount: row.lineCount,
       learnedLines: learnedMap.get(row.id) ?? 0,
@@ -419,6 +425,9 @@ coursesRoutes.post('/:id/reimport', async (c) => {
   if (!existing) {
     return c.json({ error: 'Course not found' }, 404);
   }
+  if (existing.kind === 'system') {
+    return c.json({ error: 'Cannot modify system course' }, 403);
+  }
 
   // Preserve user colorOverride by chapter idx
   const nextContentVersion = Number(existing.contentVersion ?? 1) + 1;
@@ -506,6 +515,9 @@ coursesRoutes.patch('/:id', async (c) => {
   if (!existing) {
     return c.json({ error: 'Course not found' }, 404);
   }
+  if (existing.kind === 'system') {
+    return c.json({ error: 'Cannot modify system course' }, 403);
+  }
 
   await db
     .update(courses)
@@ -521,11 +533,19 @@ coursesRoutes.patch('/:id', async (c) => {
 
 coursesRoutes.delete('/:id', async (c) => {
   const courseId = c.req.param('id');
-  if (!(await courseExists(c.env.DB, courseId))) {
+  const db = getDb(c.env.DB);
+  const existing = await db
+    .select({ id: courses.id, kind: courses.kind })
+    .from(courses)
+    .where(eq(courses.id, courseId))
+    .get();
+  if (!existing) {
     return c.json({ error: 'Course not found' }, 404);
   }
+  if (existing.kind === 'system') {
+    return c.json({ error: 'Cannot modify system course' }, 403);
+  }
 
-  const db = getDb(c.env.DB);
   await db.delete(courses).where(eq(courses.id, courseId));
 
   // Clean up R2 objects under courses/{courseId}/

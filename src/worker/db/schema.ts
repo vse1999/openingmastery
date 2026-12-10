@@ -9,6 +9,7 @@ export const courses = sqliteTable('courses', {
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
   contentVersion: integer('content_version').notNull().default(1),
+  kind: text('kind').notNull().default('user'),
 });
 
 export const chapters = sqliteTable(
@@ -129,3 +130,107 @@ export const explorerCache = sqliteTable(
   },
   (table) => [index('explorer_cache_expires_idx').on(table.expiresAt)],
 );
+
+export const linkedAccounts = sqliteTable('linked_accounts', {
+  id: text('id').primaryKey(),
+  platform: text('platform').notNull(),
+  username: text('username').notNull(),
+  lastSyncMs: integer('last_sync_ms'),
+  currentMonthEtag: text('current_month_etag'),
+  timeClassesJson: text('time_classes_json').notNull().default('["rapid","blitz"]'),
+  fsrsCreditGoodEnabled: integer('fsrs_credit_good_enabled', { mode: 'boolean' }).notNull().default(false),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const importedGames = sqliteTable(
+  'imported_games',
+  {
+    id: text('id').primaryKey(),
+    platform: text('platform').notNull(),
+    sourceVerified: integer('source_verified', { mode: 'boolean' }).notNull().default(false),
+    endTime: integer('end_time').notNull(),
+    timeClass: text('time_class').notNull(),
+    playerColor: text('player_color').notNull(),
+    playerElo: integer('player_elo'),
+    oppElo: integer('opp_elo'),
+    result: real('result').notNull(),
+    expectedScore: real('expected_score'),
+    eco: text('eco'),
+    r2PgnKey: text('r2_pgn_key'),
+    r2AnalysisKey: text('r2_analysis_key'),
+    analysisVersion: integer('analysis_version').notNull().default(1),
+    analysisStatus: text('analysis_status').notNull().default('pending'),
+    maxAdvantageCp: integer('max_advantage_cp'),
+    minAdvantageCp: integer('min_advantage_cp'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('imported_games_end_time_idx').on(table.endTime),
+    index('imported_games_status_end_idx').on(table.analysisStatus, table.endTime),
+    index('imported_games_color_eco_idx').on(table.playerColor, table.eco),
+  ],
+);
+
+export const gameRepertoireEvents = sqliteTable(
+  'game_repertoire_events',
+  {
+    id: text('id').primaryKey(),
+    gameId: text('game_id')
+      .notNull()
+      .references(() => importedGames.id, { onDelete: 'cascade' }),
+    ply: integer('ply').notNull(),
+    courseId: text('course_id'),
+    chapterIdx: integer('chapter_idx'),
+    cardId: text('card_id'),
+    fenKey: text('fen_key').notNull(),
+    playedUci: text('played_uci').notNull(),
+    expectedUci: text('expected_uci'),
+    outcome: text('outcome').notNull(),
+    fsrsApplied: integer('fsrs_applied', { mode: 'boolean' }).notNull().default(false),
+    gameEndTime: integer('game_end_time').notNull(),
+  },
+  (table) => [
+    uniqueIndex('game_rep_events_unique').on(table.gameId, table.ply, table.cardId),
+    index('game_rep_events_outcome_time_idx').on(table.outcome, table.gameEndTime),
+  ],
+);
+
+export const mistakeEvents = sqliteTable(
+  'mistake_events',
+  {
+    id: text('id').primaryKey(),
+    gameId: text('game_id')
+      .notNull()
+      .references(() => importedGames.id, { onDelete: 'cascade' }),
+    ply: integer('ply').notNull(),
+    fenKey: text('fen_key').notNull(),
+    playedUci: text('played_uci').notNull(),
+    bestUci: text('best_uci').notNull(),
+    winPctBefore: real('win_pct_before').notNull(),
+    winPctAfter: real('win_pct_after').notNull(),
+    winPctDrop: real('win_pct_drop').notNull(),
+    pvGapWinPct: real('pv_gap_win_pct'),
+    phase: text('phase').notNull(),
+    pawnStructure: text('pawn_structure').notNull(),
+    tagId: text('tag_id').notNull(),
+    isQuietLoss: integer('is_quiet_loss', { mode: 'boolean' }).notNull().default(false),
+    isPuzzleEligible: integer('is_puzzle_eligible', { mode: 'boolean' }).notNull().default(false),
+    mistakeCardId: text('mistake_card_id'),
+    userFlaggedWrong: integer('user_flagged_wrong', { mode: 'boolean' }).notNull().default(false),
+    gameEndTime: integer('game_end_time').notNull(),
+  },
+  (table) => [
+    index('mistake_events_tag_time_idx').on(table.tagId, table.gameEndTime),
+    index('mistake_events_fen_uci_idx').on(table.fenKey, table.playedUci),
+    index('mistake_events_flagged_idx').on(table.userFlaggedWrong),
+  ],
+);
+
+export const playerProfileSnapshots = sqliteTable('player_profile_snapshots', {
+  id: text('id').primaryKey(),
+  computedAt: integer('computed_at').notNull(),
+  gamesCount: integer('games_count').notNull(),
+  profileJson: text('profile_json').notNull(),
+  coachReportJson: text('coach_report_json'),
+  modelVersion: text('model_version'),
+});

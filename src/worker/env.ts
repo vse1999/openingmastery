@@ -7,4 +7,6 @@ export interface Env {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   LICHESS_TOKEN?: string;
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  GEMINI_API_KEY?: string;
 }

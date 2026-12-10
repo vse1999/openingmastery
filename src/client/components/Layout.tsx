@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
+  BarChart3,
   BookOpen,
   Brain,
   GraduationCap,
@@ -15,6 +16,7 @@ import {
   Lock,
   Moon,
   Puzzle,
+  ScanSearch,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -27,6 +29,8 @@ const NAV_ITEMS = [
   { to: '/learn', label: 'Learn', icon: GraduationCap },
   { to: '/review', label: 'Review', icon: Brain },
   { to: '/puzzles', label: 'Puzzles', icon: Puzzle },
+  { to: '/scanner', label: 'Scanner', icon: ScanSearch },
+  { to: '/insights', label: 'Insights', icon: BarChart3 },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -160,7 +164,7 @@ export function Layout({ children }: { children: ReactNode }) {
             aria-label="Mobile navigation"
             className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-border bg-surface/95 backdrop-blur-xs pb-[env(safe-area-inset-bottom)]"
           >
-            <div className="grid grid-cols-5 h-14">
+            <div className="grid grid-cols-7 h-14">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.to);

@@ -306,4 +306,89 @@ describe('Training outbox (FIFO, retries, idempotency, poison drop)', () => {
     expect(onSuccess).toHaveBeenCalledWith({ ok: true, stats: serverStats });
     outbox.dispose();
   });
+
+  it('silently skips 409 stale game-evidence without setting lastError', async () => {
+    const snapshots: Array<{ pendingCount: number; syncing: boolean; lastError: string | null }> = [];
+    const onSuccessStale = vi.fn();
+    const onSuccessFresh = vi.fn();
+
+    const transport: OutboxTransport = {
+      async completeLine() {
+        return { ok: true, savedCards: 0 };
+      },
+      async completeReview() {
+        return { ok: true, savedCards: 0 };
+      },
+      async recordPuzzleResult() {
+        return {
+          ok: true,
+          stats: { totalSolved: 0, accuracy: null, currentStreak: 0, lapsesByCardKey: {} },
+        };
+      },
+      async applyGameEvidence(payload) {
+        if (payload.event.id === 'evt-stale') {
+          throw new ApiError('Stale card state', 409);
+        }
+        return { ok: true, applied: true };
+      },
+    };
+
+    const outbox = createTrainingOutbox({
+      store: new MemoryOutboxStore(),
+      transport,
+      listenOnline: false,
+      autoStart: false,
+    });
+
+    outbox.subscribe(() => {
+      snapshots.push(outbox.getSnapshot());
+    });
+
+    const baseEvent = {
+      gameId: 'g-1',
+      ply: 3,
+      courseId: 'course-1',
+      chapterIdx: 0,
+      cardId: 'c1',
+      fenKey: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -',
+      playedUci: 'g1f3',
+      expectedUci: 'd2d4',
+      outcome: 'wrong' as const,
+      fsrsApplied: true,
+      gameEndTime: 5000,
+    };
+
+    await outbox.enqueueGameEvidence(
+      {
+        courseId: 'course-1',
+        card: makeCard('c1'),
+        baseLastReview: 1000,
+        event: { ...baseEvent, id: 'evt-stale' },
+      },
+      onSuccessStale,
+    );
+
+    await outbox.enqueueGameEvidence(
+      {
+        courseId: 'course-1',
+        card: makeCard('c2'),
+        baseLastReview: 1000,
+        event: { ...baseEvent, id: 'evt-fresh', cardId: 'c2' },
+      },
+      onSuccessFresh,
+    );
+
+    await outbox.flush();
+
+    expect(onSuccessStale).not.toHaveBeenCalled();
+    expect(onSuccessFresh).toHaveBeenCalledTimes(1);
+    expect(snapshots.every((s) => s.lastError === null)).toBe(true);
+    expect(outbox.getSnapshot()).toEqual({
+      pendingCount: 0,
+      syncing: false,
+      lastError: null,
+    });
+
+    outbox.dispose();
+  });
 });

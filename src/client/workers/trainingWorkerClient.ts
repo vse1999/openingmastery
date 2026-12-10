@@ -3,6 +3,7 @@ import {
   runPrepareLearnCourse,
   runPreparePuzzlesCourse,
   runPrepareReviewCourse,
+  runScanGamesRepertoire,
   type PreparedLearnCourse,
   type PreparedPuzzlesCourse,
   type PreparedReviewCourse,
@@ -12,6 +13,8 @@ import {
   type PreparePuzzlesCourseWireResult,
   type PrepareReviewCourseInput,
   type PrepareReviewCourseWireResult,
+  type ScanGamesRepertoireInput,
+  type ScanGamesRepertoireResult,
   type TrainingWorkerRequest,
   type TrainingWorkerResponse,
 } from './trainingTasks';
@@ -24,6 +27,8 @@ export type {
   PreparePuzzlesCourseInput,
   PrepareReviewCourseInput,
   QueuedReviewItem,
+  ScanGamesRepertoireInput,
+  ScanGamesRepertoireResult,
 } from './trainingTasks';
 
 interface PendingCall {
@@ -137,6 +142,14 @@ class TrainingWorkerClient {
       exercises: wire.exercises,
       findPool: wire.findPool,
     };
+  }
+
+  async scanGamesRepertoire(input: ScanGamesRepertoireInput): Promise<ScanGamesRepertoireResult> {
+    const id = this.nextId++;
+    return this.invoke<ScanGamesRepertoireResult>(
+      { id, type: 'scanGamesRepertoire', payload: input },
+      () => runScanGamesRepertoire(input),
+    );
   }
 
   dispose(): void {

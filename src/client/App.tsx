@@ -20,6 +20,12 @@ const PuzzlesPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
+const ScannerPage = lazy(() =>
+  import('./pages/ScannerPage').then((m) => ({ default: m.ScannerPage })),
+);
+const InsightsPage = lazy(() =>
+  import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })),
+);
 
 export function App() {
   return (
@@ -36,6 +42,8 @@ export function App() {
                 <Route path="/learn" element={<LearnPage />} />
                 <Route path="/review" element={<ReviewPage />} />
                 <Route path="/puzzles" element={<PuzzlesPage />} />
+                <Route path="/scanner" element={<ScannerPage />} />
+                <Route path="/insights" element={<InsightsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

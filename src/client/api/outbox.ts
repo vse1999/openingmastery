@@ -1,8 +1,31 @@
 import { useSyncExternalStore } from 'react';
-import type { CardRecord, PuzzleStats } from '@shared/types';
+import type { CardRecord, GameRepertoireEventRecord, PuzzleStats } from '@shared/types';
 import { api, ApiError } from './client';
 
 export type OutboxCardPayload = CardRecord & { rating: number; logId: string };
+
+export type GameRepertoireEventInput = Pick<
+  GameRepertoireEventRecord,
+  | 'id'
+  | 'gameId'
+  | 'ply'
+  | 'courseId'
+  | 'chapterIdx'
+  | 'cardId'
+  | 'fenKey'
+  | 'playedUci'
+  | 'expectedUci'
+  | 'outcome'
+  | 'fsrsApplied'
+  | 'gameEndTime'
+>;
+
+export interface GameEvidenceInput {
+  courseId: string;
+  card: CardRecord & { rating: number; logId?: string };
+  baseLastReview: number | null;
+  event: GameRepertoireEventInput;
+}
 
 export interface CompleteLineInput {
   courseId: string;
@@ -50,6 +73,15 @@ export type OutboxMutationPayload =
         statsCourseId?: string;
         logId: string;
       };
+    }
+  | {
+      type: 'game-evidence';
+      payload: {
+        courseId: string;
+        card: OutboxCardPayload;
+        baseLastReview: number | null;
+        event: GameRepertoireEventInput;
+      };
     };
 
 export type OutboxEntry = OutboxMutationPayload & {
@@ -88,6 +120,12 @@ export interface OutboxTransport {
     statsCourseId?: string;
     logId: string;
   }): Promise<{ ok: boolean; stats: PuzzleStats }>;
+  applyGameEvidence?(payload: {
+    courseId: string;
+    card: OutboxCardPayload;
+    baseLastReview: number | null;
+    event: GameRepertoireEventInput;
+  }): Promise<{ ok: boolean; applied?: boolean; stale?: boolean }>;
 }
 
 export interface CreateTrainingOutboxOptions {
@@ -112,6 +150,10 @@ export interface TrainingOutbox {
   enqueuePuzzleResult(
     input: PuzzleResultInput,
     onSuccess?: (res: { ok: boolean; stats: PuzzleStats }) => void,
+  ): Promise<OutboxEntry>;
+  enqueueGameEvidence(
+    input: GameEvidenceInput,
+    onSuccess?: (res: { ok: boolean; applied?: boolean; stale?: boolean }) => void,
   ): Promise<OutboxEntry>;
   flush(): Promise<void>;
   flushNow(): void;
@@ -284,6 +326,24 @@ const defaultTransport: OutboxTransport = {
   completeLine: (payload) => api.completeLine(payload),
   completeReview: (payload) => api.completeReview(payload),
   recordPuzzleResult: (payload) => api.recordPuzzleResult(payload),
+  async applyGameEvidence(payload) {
+    const res = await fetch('/api/training/game-evidence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody.error) message = errBody.error;
+      } catch {
+        // ignore non-json
+      }
+      throw new ApiError(message, res.status);
+    }
+    return (await res.json()) as { ok: boolean; applied?: boolean; stale?: boolean };
+  },
 };
 
 export function createTrainingOutbox(options: CreateTrainingOutboxOptions = {}): TrainingOutbox {
@@ -364,6 +424,11 @@ export function createTrainingOutbox(options: CreateTrainingOutboxOptions = {}):
         return transport.completeReview(entry.payload);
       case 'puzzle-result':
         return transport.recordPuzzleResult(entry.payload);
+      case 'game-evidence':
+        if (!transport.applyGameEvidence) {
+          throw new Error('applyGameEvidence transport is not configured');
+        }
+        return transport.applyGameEvidence(entry.payload);
     }
   };
 
@@ -404,6 +469,15 @@ export function createTrainingOutbox(options: CreateTrainingOutboxOptions = {}):
         const remaining = await store.count();
         updateSnapshot({ pendingCount: remaining, lastError: null });
       } catch (err) {
+        if (entry.type === 'game-evidence' && getErrorStatus(err) === 409) {
+          // Stale card state: silently skip without setting lastError
+          await store.delete(entry.seq);
+          callbacks.delete(entry.seq);
+          retryAttempt = 0;
+          const remaining = await store.count();
+          updateSnapshot({ pendingCount: remaining });
+          continue;
+        }
         const message = err instanceof Error ? err.message : 'Failed to sync progress';
         if (isPermanentClientError(err)) {
           // Drop poison 4xx entry so it cannot block subsequent mutations
@@ -539,6 +613,25 @@ export function createTrainingOutbox(options: CreateTrainingOutboxOptions = {}):
           payload: {
             ...input,
             logId: input.logId ?? generateId(),
+          },
+        },
+        onSuccess,
+      );
+    },
+
+    enqueueGameEvidence(input, onSuccess) {
+      const cardWithLogId: OutboxCardPayload = {
+        ...input.card,
+        logId: input.card.logId ?? generateId(),
+      };
+      return enqueueMutation(
+        {
+          type: 'game-evidence',
+          payload: {
+            courseId: input.courseId,
+            card: cardWithLogId,
+            baseLastReview: input.baseLastReview,
+            event: input.event,
           },
         },
         onSuccess,

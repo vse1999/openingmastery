@@ -168,12 +168,18 @@ describe('Training Web Worker & worker client', () => {
               ok: true,
               result: runPrepareReviewCourse(req.payload),
             };
-          } else {
+          } else if (req.type === 'preparePuzzlesCourse') {
             resp = {
               id: req.id,
               type: 'preparePuzzlesCourse',
               ok: true,
               result: runPreparePuzzlesCourse(req.payload),
+            };
+          } else {
+            resp = {
+              id: req.id,
+              ok: false,
+              error: 'Unsupported in mock',
             };
           }
           this.onmessage?.({ data: resp } as MessageEvent<TrainingWorkerResponse>);

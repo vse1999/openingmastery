@@ -1,7 +1,19 @@
-import { INITIAL_FEN } from 'chessops/fen';
-import { makeCardId, normalizeFenKey } from './hash';
+import { Chess, normalizeMove } from 'chessops/chess';
+import { INITIAL_FEN, makeFen, parseFen } from 'chessops/fen';
+import { makeSan } from 'chessops/san';
+import { makeUci, parseUci } from 'chessops/util';
+import { normalizeCastlingUci } from './analysis';
+import { MISTAKE_UNIQUENESS_GAP_WIN_PCT } from './eval';
+import { makeCardId, makeNodeId, normalizeFenKey, stableHash } from './hash';
 import { buildPositionRepertoireMap } from './training';
-import type { ChapterData, CourseColor, CourseNode } from './types';
+import {
+  SYSTEM_MISTAKES_COURSE_ID,
+  type ChapterData,
+  type CourseColor,
+  type CourseNode,
+  type MistakeEventRecord,
+  type MistakeTagId,
+} from './types';
 
 export interface ExercisePuzzle {
   id: string;
@@ -11,6 +23,11 @@ export interface ExercisePuzzle {
   startFen: string;
   userColor: 'white' | 'black';
   solutionPath: CourseNode[]; // sequence of nodes starting from root's mainline
+  cardId: string;
+  alternativeUcisByStep: Record<number, string[]>;
+  recurrenceWeight: number;
+  tagId?: MistakeTagId;
+  mistakeEventId?: string;
 }
 
 export interface FindTheMovePuzzle {
@@ -58,6 +75,40 @@ export function extractExercisePuzzle(
       ? startTurn
       : effectiveColor;
 
+  const alternativeUcisByStep: Record<number, string[]> = {};
+  for (let i = 0; i < solutionPath.length; i++) {
+    const stepNode = solutionPath[i]!;
+    const parent = i === 0 ? chapter.root : solutionPath[i - 1]!;
+    const expectedNorm = normalizeCastlingUci(parent.fen, stepNode.uci);
+    const alts: string[] = [];
+    for (const child of parent.children) {
+      if (child.isNullMove || !child.uci) continue;
+      const childNorm = normalizeCastlingUci(parent.fen, child.uci);
+      if (childNorm !== expectedNorm && !alts.includes(childNorm)) {
+        alts.push(childNorm);
+      }
+    }
+    if (alts.length > 0) {
+      alternativeUcisByStep[i] = alts;
+    }
+  }
+
+  const firstStep = solutionPath[0]!;
+  const cardId =
+    chapter.headers.CardId ||
+    makeCardId(courseId, normalizeFenKey(chapter.startFen), firstStep.uci);
+
+  const rawRecurrence = chapter.headers.Recurrence
+    ? Number(chapter.headers.Recurrence)
+    : NaN;
+  const recurrenceWeight =
+    Number.isFinite(rawRecurrence) && rawRecurrence > 0 ? rawRecurrence : 1;
+
+  const tagId = chapter.headers.MistakeTag
+    ? (chapter.headers.MistakeTag as MistakeTagId)
+    : undefined;
+  const mistakeEventId = chapter.headers.MistakeEventId || undefined;
+
   return {
     id: `${courseId}:ex:${chapter.idx}`,
     courseId,
@@ -66,7 +117,214 @@ export function extractExercisePuzzle(
     startFen: chapter.startFen,
     userColor,
     solutionPath,
+    cardId,
+    alternativeUcisByStep,
+    recurrenceWeight,
+    ...(tagId !== undefined ? { tagId } : {}),
+    ...(mistakeEventId !== undefined ? { mistakeEventId } : {}),
   };
+}
+
+const MAX_MISTAKE_PV_PLIES = 6;
+
+function createEmptyCourseNode(
+  id: string,
+  san: string,
+  uci: string,
+  fen: string,
+  ply: number,
+  turn: 'w' | 'b',
+): CourseNode {
+  return {
+    id,
+    san,
+    uci,
+    fen,
+    ply,
+    turn,
+    nags: [],
+    preComments: [],
+    comments: [],
+    arrows: [],
+    highlights: [],
+    tquTags: [],
+    isNullMove: false,
+    children: [],
+  };
+}
+
+/**
+ * Builds an exercise `ChapterData` from a classified game mistake.
+ * Enforces the F2 uniqueness filter (`pvGapWinPct >= MISTAKE_UNIQUENESS_GAP_WIN_PCT`),
+ * validates FEN and PV moves with `chessops`, truncates the forcing line to at most
+ * 6 plies, and attaches MultiPV alternatives as sibling variations on `root`.
+ */
+export function buildMistakePuzzleChapter(
+  mistake: MistakeEventRecord,
+  chapterIdx: number,
+  recurrenceCount = 1,
+): ChapterData | null {
+  if (
+    mistake.pvGapWinPct === null ||
+    mistake.pvGapWinPct < MISTAKE_UNIQUENESS_GAP_WIN_PCT ||
+    !mistake.isPuzzleEligible ||
+    !mistake.fen
+  ) {
+    return null;
+  }
+
+  const setupRes = parseFen(mistake.fen);
+  if (setupRes.isErr) return null;
+  const posRes = Chess.fromSetup(setupRes.value);
+  if (posRes.isErr) return null;
+
+  const rootPos = posRes.value;
+  const chapterId = stableHash(
+    `${SYSTEM_MISTAKES_COURSE_ID}:ch:${chapterIdx}:${mistake.id}`,
+  );
+  const rootFen = makeFen(rootPos.toSetup());
+  const rootTurn: 'w' | 'b' = rootPos.turn === 'white' ? 'w' : 'b';
+  const root = createEmptyCourseNode(
+    makeNodeId(chapterId, []),
+    '',
+    '',
+    rootFen,
+    0,
+    rootTurn,
+  );
+
+  const rawPv =
+    mistake.pvUci && mistake.pvUci.length > 0
+      ? mistake.pvUci.slice(0, MAX_MISTAKE_PV_PLIES)
+      : [mistake.bestUci];
+
+  let currPos = rootPos.clone();
+  let parentNode = root;
+  const mainUciPath: string[] = [];
+
+  for (const rawUci of rawPv) {
+    const parsed = parseUci(rawUci);
+    if (!parsed) break;
+    const normalized = normalizeMove(currPos, parsed);
+    if (!currPos.isLegal(normalized)) break;
+
+    const currFen = makeFen(currPos.toSetup());
+    const san = makeSan(currPos, normalized);
+    const normUci = normalizeCastlingUci(currFen, makeUci(normalized));
+    const nextPos = currPos.clone();
+    nextPos.play(normalized);
+
+    mainUciPath.push(normUci);
+    const nextNode = createEmptyCourseNode(
+      makeNodeId(chapterId, mainUciPath),
+      san,
+      normUci,
+      makeFen(nextPos.toSetup()),
+      mainUciPath.length,
+      nextPos.turn === 'white' ? 'w' : 'b',
+    );
+    parentNode.children.push(nextNode);
+    parentNode = nextNode;
+    currPos = nextPos;
+  }
+
+  // Ensure at least mistake.bestUci is present if pvUci was empty or invalid
+  if (root.children.length === 0) {
+    const fallbackParsed = parseUci(mistake.bestUci);
+    if (!fallbackParsed) return null;
+    const normalized = normalizeMove(rootPos, fallbackParsed);
+    if (!rootPos.isLegal(normalized)) return null;
+
+    const san = makeSan(rootPos, normalized);
+    const normUci = normalizeCastlingUci(rootFen, makeUci(normalized));
+    const nextPos = rootPos.clone();
+    nextPos.play(normalized);
+    root.children.push(
+      createEmptyCourseNode(
+        makeNodeId(chapterId, [normUci]),
+        san,
+        normUci,
+        makeFen(nextPos.toSetup()),
+        1,
+        nextPos.turn === 'white' ? 'w' : 'b',
+      ),
+    );
+  }
+
+  const mainFirstUci = root.children[0]!.uci;
+  const seenAlts = new Set<string>([mainFirstUci]);
+  for (const altRawUci of mistake.alternativeUcis ?? []) {
+    const parsed = parseUci(altRawUci);
+    if (!parsed) continue;
+    const normalized = normalizeMove(rootPos, parsed);
+    if (!rootPos.isLegal(normalized)) continue;
+
+    const normUci = normalizeCastlingUci(rootFen, makeUci(normalized));
+    if (seenAlts.has(normUci)) continue;
+    seenAlts.add(normUci);
+
+    const san = makeSan(rootPos, normalized);
+    const nextPos = rootPos.clone();
+    nextPos.play(normalized);
+    root.children.push(
+      createEmptyCourseNode(
+        makeNodeId(chapterId, [normUci]),
+        san,
+        normUci,
+        makeFen(nextPos.toSetup()),
+        1,
+        nextPos.turn === 'white' ? 'w' : 'b',
+      ),
+    );
+  }
+
+  const cardId =
+    mistake.mistakeCardId ??
+    makeCardId(SYSTEM_MISTAKES_COURSE_ID, mistake.fenKey, mistake.bestUci);
+
+  return {
+    idx: chapterIdx,
+    id: chapterId,
+    title: `Mistake #${chapterIdx + 1}: ${mistake.tagId.replace(/_/g, ' ')}`,
+    headers: {
+      SetUp: '1',
+      FEN: mistake.fen,
+      Recurrence: String(recurrenceCount),
+      MistakeTag: mistake.tagId,
+      MistakeEventId: mistake.id,
+      CardId: cardId,
+    },
+    detectedColor: rootTurn === 'w' ? 'white' : 'black',
+    lineCount: root.children.length,
+    isExercise: true,
+    startFen: mistake.fen,
+    root,
+  };
+}
+
+/**
+ * Selects the next exercise index weighted by `recurrenceWeight + lapses`.
+ * Excludes `currentIdx` when more than one exercise is available.
+ */
+export function pickNextWeightedExerciseIdx(
+  exercises: readonly ExercisePuzzle[],
+  currentIdx: number,
+  lapsesByCardKey: Readonly<Record<string, number>>,
+  rng: () => number = Math.random,
+): number {
+  if (exercises.length <= 1) return 0;
+
+  const currentEx = exercises[currentIdx];
+  const excludeIds = currentEx ? new Set([currentEx.id]) : undefined;
+  const weightedPool = exercises.map((ex, idx) => ({
+    id: ex.id,
+    idx,
+    weight: ex.recurrenceWeight + (lapsesByCardKey[ex.cardId] ?? 0),
+  }));
+
+  const picked = sampleWeightedPuzzle(weightedPool, rng, excludeIds);
+  if (!picked) return (currentIdx + 1) % exercises.length;
+  return picked.idx;
 }
 
 export function computeFindMoveWeight(nags: number[], lapses: number): number {

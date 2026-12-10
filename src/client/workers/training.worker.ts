@@ -2,6 +2,7 @@ import {
   runPrepareLearnCourse,
   runPreparePuzzlesCourse,
   runPrepareReviewCourse,
+  runScanGamesRepertoire,
   type TrainingWorkerRequest,
   type TrainingWorkerResponse,
 } from './trainingTasks';
@@ -35,6 +36,16 @@ self.onmessage = (ev: MessageEvent<TrainingWorkerRequest>) => {
         self.postMessage({
           id: req.id,
           type: 'preparePuzzlesCourse',
+          ok: true,
+          result,
+        } satisfies TrainingWorkerResponse);
+        break;
+      }
+      case 'scanGamesRepertoire': {
+        const result = runScanGamesRepertoire(req.payload);
+        self.postMessage({
+          id: req.id,
+          type: 'scanGamesRepertoire',
           ok: true,
           result,
         } satisfies TrainingWorkerResponse);

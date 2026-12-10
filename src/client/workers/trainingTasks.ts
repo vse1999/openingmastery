@@ -6,6 +6,13 @@ import {
   type FindTheMovePuzzle,
 } from '@shared/puzzles';
 import {
+  buildColorScopedRepertoireIndex,
+  computeGameEvidenceCardUpdates,
+  scanGameAgainstRepertoire,
+  type GameEvidenceCardUpdate,
+  type ScanGameInput,
+} from '@shared/repertoireScan';
+import {
   applyNodeEditsToChapters,
   buildPositionRepertoireMap,
   enumerateChapterLines,
@@ -18,6 +25,7 @@ import type {
   ChapterData,
   CourseColor,
   CourseIndex,
+  GameRepertoireEventRecord,
   ReviewStartMode,
 } from '@shared/types';
 
@@ -105,15 +113,32 @@ export interface PreparedPuzzlesCourse {
   findPool: FindTheMovePuzzle[];
 }
 
+export interface ScanGamesRepertoireInput {
+  courses: CourseIndex[];
+  chaptersByCourse: Record<string, ChapterData[]>;
+  cards: CardRecord[];
+  games: ScanGameInput[];
+  fsrsCreditGoodEnabled?: boolean;
+  cardFirstLearnedAtEntries?: Array<[string, number]>;
+  lastGoodCreditEntries?: Array<[string, number]>;
+}
+
+export interface ScanGamesRepertoireResult {
+  events: GameRepertoireEventRecord[];
+  cardUpdates: GameEvidenceCardUpdate[];
+}
+
 export type TrainingWorkerRequest =
   | { id: number; type: 'prepareLearnCourse'; payload: PrepareLearnCourseInput }
   | { id: number; type: 'prepareReviewCourse'; payload: PrepareReviewCourseInput }
-  | { id: number; type: 'preparePuzzlesCourse'; payload: PreparePuzzlesCourseInput };
+  | { id: number; type: 'preparePuzzlesCourse'; payload: PreparePuzzlesCourseInput }
+  | { id: number; type: 'scanGamesRepertoire'; payload: ScanGamesRepertoireInput };
 
 export type TrainingWorkerResponse =
   | { id: number; type: 'prepareLearnCourse'; ok: true; result: PrepareLearnCourseWireResult }
   | { id: number; type: 'prepareReviewCourse'; ok: true; result: PrepareReviewCourseWireResult }
   | { id: number; type: 'preparePuzzlesCourse'; ok: true; result: PreparePuzzlesCourseWireResult }
+  | { id: number; type: 'scanGamesRepertoire'; ok: true; result: ScanGamesRepertoireResult }
   | { id: number; ok: false; error: string };
 
 export function runPrepareLearnCourse(
@@ -227,4 +252,31 @@ export function runPreparePuzzlesCourse(
     exercises,
     findPool,
   };
+}
+
+export function runScanGamesRepertoire(
+  input: ScanGamesRepertoireInput,
+): ScanGamesRepertoireResult {
+  const index = buildColorScopedRepertoireIndex(input.courses, input.chaptersByCourse);
+  const cardsById = new Map<string, CardRecord>();
+  for (const card of input.cards) {
+    cardsById.set(card.id, card);
+  }
+
+  const events: GameRepertoireEventRecord[] = [];
+  for (const game of input.games) {
+    events.push(...scanGameAgainstRepertoire(game, index, cardsById));
+  }
+
+  const cardUpdates = computeGameEvidenceCardUpdates(events, cardsById, {
+    fsrsCreditGoodEnabled: input.fsrsCreditGoodEnabled,
+    cardFirstLearnedAtById: input.cardFirstLearnedAtEntries
+      ? new Map(input.cardFirstLearnedAtEntries)
+      : undefined,
+    lastGoodCreditByCardId: input.lastGoodCreditEntries
+      ? new Map(input.lastGoodCreditEntries)
+      : undefined,
+  });
+
+  return { events, cardUpdates };
 }

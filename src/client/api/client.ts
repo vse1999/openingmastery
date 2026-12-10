@@ -4,19 +4,120 @@ import {
   type BootstrapResponse,
   type CardRecord,
   type ChapterData,
+  type CoachReport,
   type CourseBundleResponse,
   type CourseColor,
   type CourseIndex,
   type CourseSummary,
   type DashboardStats,
   type ExplorerResponse,
+  type GamePhase,
+  type ImportedGameSummary,
+  type LinkedAccount,
+  type MistakeEventRecord,
+  type MistakeTagId,
+  type OpeningRecommendation,
+  type ParsedPlatformGame,
+  type PawnStructureId,
+  type Platform,
+  type PlayerProfile,
   type PuzzleStats,
+  type RepertoireOutcome,
+  type RepertoireReport,
+  type TagPrecisionStat,
+  type Tier0EvalEntry,
+  type TimeClass,
 } from '@shared/types';
 import { courseCache, makeChunkCacheKey } from './courseCache';
 
 const DASHBOARD_CACHE_KEY = 'om_dashboard_v1';
 const MAX_INDEX_CACHE = 20;
 const MAX_CHUNK_CACHE = 60;
+
+export interface GameRepertoireEventPayload {
+  id: string;
+  gameId: string;
+  ply: number;
+  courseId: string | null;
+  chapterIdx: number | null;
+  cardId: string | null;
+  fenKey: string;
+  playedUci: string;
+  expectedUci: string | null;
+  outcome: RepertoireOutcome;
+  fsrsApplied?: boolean;
+  gameEndTime: number;
+}
+
+export interface GameEvidencePayload {
+  courseId: string;
+  card: CardRecord & { rating: number; logId?: string };
+  baseLastReview: number | null;
+  event: GameRepertoireEventPayload;
+}
+
+export interface MistakeEventPayload {
+  id: string;
+  gameId: string;
+  ply: number;
+  fenKey: string;
+  fen?: string;
+  playedUci: string;
+  bestUci: string;
+  winPctBefore: number;
+  winPctAfter: number;
+  winPctDrop: number;
+  pvGapWinPct: number | null;
+  phase: GamePhase;
+  pawnStructure: PawnStructureId;
+  tagId: MistakeTagId;
+  isQuietLoss: boolean;
+  isPuzzleEligible: boolean;
+  mistakeCardId: string | null;
+  userFlaggedWrong?: boolean;
+  gameEndTime: number;
+  pvUci?: string[];
+  alternativeUcis?: string[];
+}
+
+export interface AnalysisBatchPayload {
+  batchId: string;
+  bundleGzipBase64: string;
+  games: Array<{
+    gameId: string;
+    analysisVersion?: number;
+    maxAdvantageCp: number | null;
+    minAdvantageCp: number | null;
+    mistakes: MistakeEventPayload[];
+  }>;
+}
+
+export interface SyncScannerGamesPayload {
+  platform: Platform;
+  username: string;
+  bundleKey: string;
+  bundleGzipBase64: string;
+  lastSyncMs?: number | null;
+  currentMonthEtag?: string | null;
+  games: Array<
+    Pick<
+      ParsedPlatformGame,
+      | 'id'
+      | 'platform'
+      | 'sourceVerified'
+      | 'endTime'
+      | 'timeClass'
+      | 'playerColor'
+      | 'playerElo'
+      | 'oppElo'
+      | 'result'
+      | 'expectedScore'
+      | 'eco'
+      | 'pgn'
+      | 'movesUci'
+    >
+  >;
+}
 
 const unauthorizedListeners = new Set<() => void>();
 
@@ -194,8 +295,9 @@ export const api = {
     return apiFetch<DashboardStats>(`/api/dashboard?tzOffset=${tzOffset}`);
   },
 
-  getCourses(): Promise<{ courses: CourseSummary[] }> {
-    return apiFetch<{ courses: CourseSummary[] }>('/api/courses');
+  getCourses(options?: { includeSystem?: boolean }): Promise<{ courses: CourseSummary[] }> {
+    const qs = options?.includeSystem ? '?includeSystem=1' : '';
+    return apiFetch<{ courses: CourseSummary[] }>(`/api/courses${qs}`);
   },
 
   createCourse(courseIndex: CourseIndex, rawByteLength: number) {
@@ -570,5 +672,143 @@ export const api = {
       `/api/explorer?db=${encodeURIComponent(db)}&fen=${encodeURIComponent(fen)}`,
       signal ? { signal } : undefined,
     );
+  },
+
+  applyGameEvidence(payload: GameEvidencePayload): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>('/api/training/game-evidence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getScannerAccounts(): Promise<{ accounts: LinkedAccount[] }> {
+    return apiFetch<{ accounts: LinkedAccount[] }>('/api/scanner/accounts');
+  },
+
+  saveScannerAccount(payload: {
+    platform: Platform;
+    username: string;
+    timeClasses?: TimeClass[];
+    fsrsCreditGoodEnabled?: boolean;
+  }): Promise<{ account: LinkedAccount }> {
+    return apiFetch<{ account: LinkedAccount }>('/api/scanner/accounts', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  syncScannerGames(
+    payload: SyncScannerGamesPayload,
+  ): Promise<{ ok: boolean; syncedCount: number; bundleKey: string }> {
+    return apiFetch<{ ok: boolean; syncedCount: number; bundleKey: string }>(
+      '/api/scanner/sync',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  getScannerGames(params?: {
+    limit?: number;
+    offset?: number;
+    color?: 'white' | 'black';
+    status?: 'pending' | 'rep_done' | 'analyzed';
+    timeClass?: string;
+  }): Promise<{ games: ImportedGameSummary[]; total?: number }> {
+    const search = new URLSearchParams();
+    if (params?.limit !== undefined) search.set('limit', String(params.limit));
+    if (params?.offset !== undefined) search.set('offset', String(params.offset));
+    if (params?.color) search.set('color', params.color);
+    if (params?.status) search.set('status', params.status);
+    if (params?.timeClass) search.set('time_class', params.timeClass);
+    const qs = search.toString();
+    return apiFetch<{ games: ImportedGameSummary[]; total?: number }>(
+      `/api/scanner/games${qs ? `?${qs}` : ''}`,
+    );
+  },
+
+  getScannerBundle<T = unknown>(key: string): Promise<T> {
+    const normalizedKey = key.replace(/^\/+/, '');
+    return apiFetch<T>(`/api/scanner/bundles/${normalizedKey}`);
+  },
+
+  recordRepertoireEvents(
+    events: GameRepertoireEventPayload[],
+  ): Promise<{ ok: boolean; inserted?: number }> {
+    return apiFetch<{ ok: boolean; inserted?: number }>('/api/scanner/repertoire-events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events }),
+    });
+  },
+
+  getRepertoireReport(): Promise<RepertoireReport> {
+    return apiFetch<RepertoireReport>('/api/scanner/repertoire-report');
+  },
+
+  getBookEvals(fens: string[]): Promise<{ evals: Record<string, Tier0EvalEntry> }> {
+    const uniqueFens = Array.from(new Set(fens)).slice(0, 50);
+    if (uniqueFens.length === 0) {
+      return Promise.resolve({ evals: {} });
+    }
+    const qs = new URLSearchParams({ fens: uniqueFens.join(',') }).toString();
+    return apiFetch<{ evals: Record<string, Tier0EvalEntry> }>(`/api/scanner/book-evals?${qs}`);
+  },
+
+  uploadAnalysisBatch(
+    payload: AnalysisBatchPayload,
+  ): Promise<{ ok: boolean; analyzedGames?: number; mistakesInserted?: number }> {
+    return apiFetch<{ ok: boolean; analyzedGames?: number; mistakesInserted?: number }>(
+      '/api/scanner/analysis/batch',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  getScannerProfile(): Promise<PlayerProfile> {
+    return apiFetch<PlayerProfile>('/api/scanner/profile');
+  },
+
+  syncMistakesCourse(
+    mistakes?: MistakeEventRecord[],
+  ): Promise<{ ok: boolean; chapterCount?: number; contentVersion?: number }> {
+    return apiFetch<{ ok: boolean; chapterCount?: number; contentVersion?: number }>(
+      '/api/scanner/mistakes/sync-course',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mistakes ? { mistakes } : {}),
+      },
+    );
+  },
+
+  flagMistakeTag(tagEventId: string, flagged = true): Promise<TagPrecisionStat> {
+    return apiFetch<TagPrecisionStat>(
+      `/api/scanner/tags/${encodeURIComponent(tagEventId)}/flag`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ flagged }),
+      },
+    );
+  },
+
+  getOpeningRecommendations(): Promise<{ recommendations: OpeningRecommendation[] }> {
+    return apiFetch<{ recommendations: OpeningRecommendation[] }>('/api/scanner/recommendations');
+  },
+
+  generateCoachReport(options?: { forceRefresh?: boolean }): Promise<CoachReport> {
+    return apiFetch<CoachReport>('/api/scanner/coach-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options ?? {}),
+    });
   },
 };

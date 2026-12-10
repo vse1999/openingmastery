@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Eye, Flame, Lightbulb, Loader2, Puzzle, Repeat } from 'lucide-react';
+import { ArrowRight, Eye, Flag, Flame, Lightbulb, Loader2, Puzzle, Repeat } from 'lucide-react';
+import { normalizeCastlingUci } from '@shared/analysis';
 import { Rating } from '@shared/fsrs';
 import { formatNags } from '@shared/nags';
 import {
   computeFindMoveWeight,
+  pickNextWeightedExerciseIdx,
   sampleWeightedPuzzle,
   type ExercisePuzzle,
   type FindTheMovePuzzle,
 } from '@shared/puzzles';
-import type {
-  BoardArrow,
-  CourseIndex,
-  CourseSummary,
-  PuzzleStats,
+import {
+  SYSTEM_MISTAKES_COURSE_ID,
+  type BoardArrow,
+  type CourseIndex,
+  type CourseSummary,
+  type PuzzleStats,
 } from '@shared/types';
 import { api, runPool } from '../api/client';
 import { trainingOutbox } from '../api/outbox';
@@ -69,6 +72,8 @@ export function PuzzlesPage() {
   const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [flaggedMistakeIds, setFlaggedMistakeIds] = useState<Set<string>>(() => new Set());
+  const [flaggingTag, setFlaggingTag] = useState(false);
   const loadSeqRef = useRef(0);
   const lapsesRef = useRef<Record<string, number>>({});
 
@@ -98,7 +103,11 @@ export function PuzzlesPage() {
 
     try {
       const [courseRes, puzzleStats] = await Promise.all([
-        api.getCourses(),
+        (
+          api.getCourses as (opts?: {
+            includeSystem?: boolean;
+          }) => Promise<{ courses: CourseSummary[] }>
+        )({ includeSystem: true }),
         api.getPuzzleStats(selectedCourseId === 'all' ? undefined : selectedCourseId),
       ]);
       if (loadSeqRef.current !== seq) return;
@@ -301,7 +310,7 @@ export function PuzzlesPage() {
           setExStepIdx((s) => s + 1);
           setSolved(true);
           play('complete');
-          void recordResult(activeExercise.courseId, null, !failedAttempt);
+          void recordResult(activeExercise.courseId, activeExercise.cardId, !failedAttempt);
         } else {
           setExStepIdx((s) => s + 1);
         }
@@ -325,7 +334,14 @@ export function PuzzlesPage() {
     const expected = activeExercise.solutionPath[exStepIdx];
     if (!expected) return;
 
-    if (uci === expected.uci) {
+    const currentFen =
+      exStepIdx === 0
+        ? activeExercise.startFen
+        : (activeExercise.solutionPath[exStepIdx - 1]?.fen ?? activeExercise.startFen);
+    const uciNorm = normalizeCastlingUci(currentFen, uci);
+    const expectedNorm = normalizeCastlingUci(currentFen, expected.uci);
+
+    if (uciNorm === expectedNorm) {
       play('move');
       setHintSquare(null);
       setSolutionArrow(null);
@@ -335,9 +351,28 @@ export function PuzzlesPage() {
         setSolved(true);
         play('complete');
         setFeedback({ kind: 'info', text: expected.comments.join(' ') || 'Solved!' });
-        void recordResult(activeExercise.courseId, null, !failedAttempt);
+        void recordResult(activeExercise.courseId, activeExercise.cardId, !failedAttempt);
       } else {
         setExStepIdx((s) => s + 1);
+      }
+    } else if (activeExercise.alternativeUcisByStep[exStepIdx]?.includes(uciNorm)) {
+      setHintSquare(null);
+      setSolutionArrow(null);
+      if (exStepIdx + 1 >= activeExercise.solutionPath.length) {
+        setExStepIdx((s) => s + 1);
+        setSolved(true);
+        play('complete');
+        setFeedback({
+          kind: 'warn',
+          text: 'Good alternative move! Puzzle complete.',
+        });
+        void recordResult(activeExercise.courseId, activeExercise.cardId, !failedAttempt);
+      } else {
+        setSnapbackKey((k) => k + 1);
+        setFeedback({
+          kind: 'warn',
+          text: 'Good alternative move! Try finding the primary line or continue.',
+        });
       }
     } else {
       play('wrong');
@@ -349,6 +384,35 @@ export function PuzzlesPage() {
       });
     }
   }, [activeExercise, solved, isUserTurnInExercise, exStepIdx, play, recordResult, failedAttempt]);
+
+  const handleFlagMistakeTag = useCallback(async () => {
+    const eventId = activeExercise?.mistakeEventId;
+    if (!eventId || flaggingTag || flaggedMistakeIds.has(eventId)) return;
+    setFlaggingTag(true);
+    setActionError(null);
+    try {
+      const res = await fetch(
+        '/api/scanner/tags/' + encodeURIComponent(eventId) + '/flag',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ flagged: true }),
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`Failed to flag tag (${res.status})`);
+      }
+      setFlaggedMistakeIds((prev) => new Set(prev).add(eventId));
+      setFeedback({
+        kind: 'info',
+        text: 'Tag feedback recorded — thank you!',
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to flag tag');
+    } finally {
+      setFlaggingTag(false);
+    }
+  }, [activeExercise, flaggingTag, flaggedMistakeIds]);
 
   const handleFindMove = useCallback((uci: string) => {
     if (!currentFind || solved) return;
@@ -453,7 +517,13 @@ export function PuzzlesPage() {
 
     if (tab === 'exercises') {
       if (exercises.length > 0) {
-        setExerciseIdx((i) => (i + 1) % exercises.length);
+        if (selectedCourseId === SYSTEM_MISTAKES_COURSE_ID) {
+          setExerciseIdx((i) =>
+            pickNextWeightedExerciseIdx(exercises, i, stats?.lapsesByCardKey ?? {}),
+          );
+        } else {
+          setExerciseIdx((i) => (i + 1) % exercises.length);
+        }
         setExStepIdx(0);
       }
     } else {
@@ -869,7 +939,7 @@ export function PuzzlesPage() {
             </div>
           )}
 
-          <div className="pt-2 border-t border-border flex items-center justify-between gap-2 text-xs">
+          <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs">
             <Link
               to={
                 tab === 'exercises'
@@ -880,6 +950,25 @@ export function PuzzlesPage() {
             >
               Open in Viewer →
             </Link>
+            {tab === 'exercises' && activeExercise?.mistakeEventId && (
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={
+                  flaggingTag || flaggedMistakeIds.has(activeExercise.mistakeEventId)
+                }
+                onClick={() => void handleFlagMistakeTag()}
+              >
+                <Flag className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>
+                  {flaggedMistakeIds.has(activeExercise.mistakeEventId)
+                    ? 'Tag flagged'
+                    : flaggingTag
+                      ? 'Flagging…'
+                      : 'This tag is wrong'}
+                </span>
+              </Button>
+            )}
             {backgroundLoading && (
               <span className="inline-flex items-center gap-1 text-fg-muted">
                 <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />

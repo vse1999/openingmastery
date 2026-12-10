@@ -3,11 +3,14 @@ import { makeCardId, normalizeFenKey } from '../src/shared/hash';
 import { parsePgnCourse } from '../src/shared/pgn';
 import {
   buildFindTheMovePool,
+  buildMistakePuzzleChapter,
   computeFindMoveWeight,
   extractExercisePuzzle,
+  pickNextWeightedExerciseIdx,
   sampleWeightedPuzzle,
 } from '../src/shared/puzzles';
 import { applyNodeEditsToChapters } from '../src/shared/training';
+import { SYSTEM_MISTAKES_COURSE_ID, type MistakeEventRecord } from '../src/shared/types';
 
 describe('Puzzles: exercise detection and weighted Find-the-Move', () => {
   it('detects exercises via SetUp/FEN, keywords, and [%tqu] tags', () => {
@@ -111,5 +114,126 @@ describe('Puzzles: exercise detection and weighted Find-the-Move', () => {
     // If first node is a null move, solutionPath is empty -> returns null
     const emptyPuzzle = extractExercisePuzzle('c1', ch1, 'white');
     expect(emptyPuzzle).toBeNull();
+  });
+
+  it('buildMistakePuzzleChapter enforces F2 uniqueness gap >= 15, truncates to 6 plies, attaches alternatives, and sets stable cardId', () => {
+    const fen = 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 3';
+    const fenKey = normalizeFenKey(fen);
+    const baseMistake: MistakeEventRecord = {
+      id: 'm-1',
+      gameId: 'g-1',
+      ply: 5,
+      fenKey,
+      fen,
+      playedUci: 'd2d3',
+      bestUci: 'e1g1',
+      winPctBefore: 55,
+      winPctAfter: 35,
+      winPctDrop: 20,
+      pvGapWinPct: 18,
+      phase: 'opening',
+      pawnStructure: 'other',
+      tagId: 'hanging_piece',
+      isQuietLoss: false,
+      isPuzzleEligible: true,
+      mistakeCardId: null,
+      userFlaggedWrong: false,
+      gameEndTime: 1_700_000_000_000,
+      pvUci: ['e1g1', 'g8f6', 'd2d4', 'e5d4', 'e4e5', 'd6e5', 'f1e1', 'f8e7'],
+      alternativeUcis: ['e1g1', 'b1c3', 'c2c3'],
+    };
+
+    // Gap < 15 -> rejected
+    expect(
+      buildMistakePuzzleChapter({ ...baseMistake, pvGapWinPct: 14.9 }, 0, 2),
+    ).toBeNull();
+    expect(
+      buildMistakePuzzleChapter({ ...baseMistake, pvGapWinPct: null }, 0, 2),
+    ).toBeNull();
+    expect(
+      buildMistakePuzzleChapter({ ...baseMistake, isPuzzleEligible: false }, 0, 2),
+    ).toBeNull();
+
+    // Gap >= 15 -> accepted
+    const ch = buildMistakePuzzleChapter(baseMistake, 0, 3);
+    expect(ch).not.toBeNull();
+    expect(ch!.isExercise).toBe(true);
+    expect(ch!.headers.Recurrence).toBe('3');
+    expect(ch!.headers.MistakeTag).toBe('hanging_piece');
+    expect(ch!.headers.MistakeEventId).toBe('m-1');
+    expect(ch!.headers.CardId).toBe(
+      makeCardId(SYSTEM_MISTAKES_COURSE_ID, fenKey, 'e1g1'),
+    );
+
+    // Mainline normalized castling (e1g1 -> e1h1) and truncated to <= 6 plies
+    const ex = extractExercisePuzzle(SYSTEM_MISTAKES_COURSE_ID, ch!, 'white');
+    expect(ex).not.toBeNull();
+    expect(ex!.solutionPath.length).toBeLessThanOrEqual(6);
+    expect(ex!.solutionPath[0]!.uci).toBe('e1h1');
+    expect(ex!.alternativeUcisByStep[0]).toEqual(['b1c3', 'c2c3']);
+    expect(ex!.recurrenceWeight).toBe(3);
+    expect(ex!.tagId).toBe('hanging_piece');
+    expect(ex!.mistakeEventId).toBe('m-1');
+    expect(ex!.cardId).toBe(ch!.headers.CardId);
+  });
+
+  it('extractExercisePuzzle normalizes castling alternatives and defaults Recurrence to 1', () => {
+    const pgn = `
+[Event "Castling Alternatives"]
+[SetUp "1"]
+[FEN "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 3"]
+1. Nc3 (1. O-O) Nf6 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c1' });
+    const ex = extractExercisePuzzle('c1', res.chapters[0]!, 'white');
+    expect(ex).not.toBeNull();
+    expect(ex!.alternativeUcisByStep[0]).toEqual(['e1h1']);
+    expect(ex!.recurrenceWeight).toBe(1);
+    expect(ex!.cardId).toBe(
+      makeCardId('c1', normalizeFenKey(res.chapters[0]!.startFen), 'b1c3'),
+    );
+  });
+
+  it('pickNextWeightedExerciseIdx weights by recurrenceWeight + lapses and excludes currentIdx', () => {
+    const pgn = `
+[Event "Ex 1"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"]
+1. Re8# 1-0
+
+[Event "Ex 2"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"]
+1. Rd8# 1-0
+
+[Event "Ex 3"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/2R3K1 w - - 0 1"]
+1. Rc8# 1-0
+`;
+    const res = parsePgnCourse(pgn, { courseId: SYSTEM_MISTAKES_COURSE_ID });
+    const ex0 = {
+      ...extractExercisePuzzle(SYSTEM_MISTAKES_COURSE_ID, res.chapters[0]!, 'white')!,
+      recurrenceWeight: 1,
+    };
+    const ex1 = {
+      ...extractExercisePuzzle(SYSTEM_MISTAKES_COURSE_ID, res.chapters[1]!, 'white')!,
+      recurrenceWeight: 1,
+    };
+    const ex2 = {
+      ...extractExercisePuzzle(SYSTEM_MISTAKES_COURSE_ID, res.chapters[2]!, 'white')!,
+      recurrenceWeight: 10,
+    };
+
+    const exercises = [ex0, ex1, ex2];
+    const lapses = { [ex1.cardId]: 5 };
+
+    // Total excluding ex0 (idx 0): ex1 weight = 6, ex2 weight = 10 -> total 16
+    // rng = 0.2 -> threshold = 3.2 -> picks ex1 (idx 1)
+    expect(pickNextWeightedExerciseIdx(exercises, 0, lapses, () => 0.2)).toBe(1);
+    // rng = 0.8 -> threshold = 12.8 -> picks ex2 (idx 2)
+    expect(pickNextWeightedExerciseIdx(exercises, 0, lapses, () => 0.8)).toBe(2);
+    // Single-item pool always returns 0
+    expect(pickNextWeightedExerciseIdx([ex0], 0, lapses, () => 0.5)).toBe(0);
   });
 });

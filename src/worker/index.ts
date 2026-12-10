@@ -9,6 +9,7 @@ import { puzzlesRoutes } from './routes/puzzles';
 import { dashboardRoutes } from './routes/dashboard';
 import { settingsRoutes } from './routes/settings';
 import { explorerRoutes } from './routes/explorer';
+import { scannerRoutes } from './routes/scanner';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -21,6 +22,7 @@ app.route('/api/puzzles', puzzlesRoutes);
 app.route('/api/dashboard', dashboardRoutes);
 app.route('/api/settings', settingsRoutes);
 app.route('/api/explorer', explorerRoutes);
+app.route('/api/scanner', scannerRoutes);
 
 app.notFound(async (c) => {
   if (c.req.path.startsWith('/api/')) {

@@ -61,6 +61,10 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function defaultFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return globalThis.fetch(input, init);
+}
+
 function parseRetryAfterSeconds(header: string | null): number {
   if (!header) return DEFAULT_RETRY_AFTER_SEC;
   const trimmed = header.trim();
@@ -86,9 +90,11 @@ async function fetchWithRateLimitRetry(
     onRateLimit?: (info: RateLimitInfo) => void;
   },
 ): Promise<Response> {
+  const { fetchImpl, sleepImpl } = opts;
+  const invokeFetch: FetchLike = fetchImpl === globalThis.fetch ? defaultFetch : fetchImpl;
   let attempt = 0;
   while (true) {
-    const res = await opts.fetchImpl(url, init);
+    const res = await invokeFetch(url, init);
     if (res.status !== 429 || attempt >= opts.maxRetries) {
       return res;
     }
@@ -100,7 +106,7 @@ async function fetchWithRateLimitRetry(
     });
     const backoffMs = retryAfterSec * 1000 * 2 ** attempt;
     attempt++;
-    await opts.sleepImpl(backoffMs);
+    await sleepImpl(backoffMs);
   }
 }
 
@@ -177,7 +183,7 @@ export async function fetchLichessGames(
     timeClasses,
     onProgress,
     onRateLimit,
-    fetchImpl = fetch,
+    fetchImpl = defaultFetch,
     sleepImpl = defaultSleep,
     maxRetries = DEFAULT_MAX_RETRIES,
   } = options;
@@ -350,7 +356,7 @@ export async function fetchChessComGames(
     timeClasses,
     onProgress,
     onRateLimit,
-    fetchImpl = fetch,
+    fetchImpl = defaultFetch,
     sleepImpl = defaultSleep,
     maxRetries = DEFAULT_MAX_RETRIES,
     nowMs = Date.now(),

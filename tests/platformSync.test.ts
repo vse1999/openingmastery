@@ -413,3 +413,44 @@ describe('analysisPool', () => {
     expect(res2.skippedCount).toBe(2);
   });
 });
+
+describe('platformSync — Window.fetch receiver binding', () => {
+  it('calls globalThis.fetch with globalThis receiver when fetchImpl is omitted or globalThis.fetch', async () => {
+    async function strictWindowFetch(
+      this: unknown,
+      input: RequestInfo | URL,
+    ): Promise<Response> {
+      if (this !== globalThis) {
+        throw new TypeError("'fetch' called on an object that does not implement interface Window.");
+      }
+      const url = String(input);
+      if (url.endsWith('/games/archives')) {
+        return makeResponse(JSON.stringify({ archives: [] }), { status: 200 });
+      }
+      return makeResponse('', { status: 200 });
+    }
+
+    vi.stubGlobal('fetch', strictWindowFetch);
+    try {
+      const liDefault = await fetchLichessGames({ username: 'wa6' });
+      expect(liDefault.games).toEqual([]);
+
+      const liExplicit = await fetchLichessGames({
+        username: 'wa6',
+        fetchImpl: globalThis.fetch,
+      });
+      expect(liExplicit.games).toEqual([]);
+
+      const ccDefault = await fetchChessComGames({ username: 'wa6' });
+      expect(ccDefault.games).toEqual([]);
+
+      const ccExplicit = await fetchChessComGames({
+        username: 'wa6',
+        fetchImpl: globalThis.fetch,
+      });
+      expect(ccExplicit.games).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

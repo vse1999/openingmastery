@@ -32,7 +32,7 @@ self.onmessage = (ev: MessageEvent<ParseWorkerRequest>) => {
     if (bytes.byteLength > MAX_PGN_BYTES) {
       self.postMessage({
         type: 'error',
-        message: `File exceeds the 5 MB limit (${(bytes.byteLength / (1024 * 1024)).toFixed(2)} MB).`,
+        message: `File exceeds the 8 MB limit (${(bytes.byteLength / (1024 * 1024)).toFixed(2)} MB).`,
       } satisfies ParseWorkerResponse);
       return;
     }

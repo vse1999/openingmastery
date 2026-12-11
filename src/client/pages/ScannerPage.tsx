@@ -272,8 +272,11 @@ export function ScannerPage() {
         }
 
         const nonCardEvents = result.events.filter((ev) => !cardEventIds.has(ev.id));
-        if (nonCardEvents.length > 0) {
-          await api.recordRepertoireEvents(nonCardEvents);
+        const REPERTOIRE_EVENTS_BATCH_SIZE = 500;
+        for (let i = 0; i < nonCardEvents.length; i += REPERTOIRE_EVENTS_BATCH_SIZE) {
+          await api.recordRepertoireEvents(
+            nonCardEvents.slice(i, i + REPERTOIRE_EVENTS_BATCH_SIZE),
+          );
         }
 
         const updatedReport = await api.getRepertoireReport();
@@ -369,11 +372,50 @@ export function ScannerPage() {
       });
     };
 
+    const uploadSyncedGames = async (params: {
+      platform: Platform;
+      username: string;
+      games: ParsedPlatformGame[];
+      lastSyncMs?: number | null;
+      currentMonthEtag?: string | null;
+    }) => {
+      const SYNC_GAMES_BATCH_SIZE = 200;
+      const { platform, username, games, lastSyncMs, currentMonthEtag } = params;
+      setSyncProgress({ platform, fetched: games.length, stage: 'saving' });
+
+      for (let i = 0; i < games.length; i += SYNC_GAMES_BATCH_SIZE) {
+        const slice = games.slice(i, i + SYNC_GAMES_BATCH_SIZE);
+        const isLastBatch = i + SYNC_GAMES_BATCH_SIZE >= games.length;
+        const batchIdx = Math.floor(i / SYNC_GAMES_BATCH_SIZE);
+        const bundleGzipBase64 = await compressJsonToGzipBase64({ games: slice });
+        const bundleKey = `games/${platform}/${username.toLowerCase()}-${Date.now()}-${batchIdx}.json.gz`;
+        await api.syncScannerGames({
+          platform,
+          username,
+          bundleKey,
+          bundleGzipBase64,
+          lastSyncMs: isLastBatch ? lastSyncMs : undefined,
+          currentMonthEtag: isLastBatch ? currentMonthEtag : undefined,
+          games: slice,
+        });
+      }
+    };
+
     try {
       const newlySyncedGames: ParsedPlatformGame[] = [];
 
       if (li) {
-        const existingLi = accounts.find((a) => a.platform === 'lichess');
+        const existingLi = accounts.find(
+          (a) => a.platform === 'lichess' && a.username.toLowerCase() === li.toLowerCase(),
+        );
+        if (!existingLi) {
+          await api.saveScannerAccount({
+            platform: 'lichess',
+            username: li,
+            timeClasses,
+            fsrsCreditGoodEnabled,
+          });
+        }
         const res = await fetchLichessGames({
           username: li,
           sinceMs: existingLi?.lastSyncMs ?? 0,
@@ -382,22 +424,28 @@ export function ScannerPage() {
           onRateLimit,
         });
         if (res.games.length > 0) {
-          const bundleGzipBase64 = await compressJsonToGzipBase64({ games: res.games });
-          const bundleKey = `games/lichess/${li.toLowerCase()}-${Date.now()}.json.gz`;
-          await api.syncScannerGames({
+          await uploadSyncedGames({
             platform: 'lichess',
             username: li,
-            bundleKey,
-            bundleGzipBase64,
-            lastSyncMs: res.lastSyncMs,
             games: res.games,
+            lastSyncMs: res.lastSyncMs,
           });
           newlySyncedGames.push(...res.games);
         }
       }
 
       if (cc) {
-        const existingCc = accounts.find((a) => a.platform === 'chesscom');
+        const existingCc = accounts.find(
+          (a) => a.platform === 'chesscom' && a.username.toLowerCase() === cc.toLowerCase(),
+        );
+        if (!existingCc) {
+          await api.saveScannerAccount({
+            platform: 'chesscom',
+            username: cc,
+            timeClasses,
+            fsrsCreditGoodEnabled,
+          });
+        }
         const now = new Date();
         const currentMonthSuffix = `/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
         const currentMonthUrl = `https://api.chess.com/pub/player/${encodeURIComponent(cc)}/games${currentMonthSuffix}`;
@@ -413,15 +461,11 @@ export function ScannerPage() {
           onRateLimit,
         });
         if (res.games.length > 0) {
-          const bundleGzipBase64 = await compressJsonToGzipBase64({ games: res.games });
-          const bundleKey = `games/chesscom/${cc.toLowerCase()}-${Date.now()}.json.gz`;
-          await api.syncScannerGames({
+          await uploadSyncedGames({
             platform: 'chesscom',
             username: cc,
-            bundleKey,
-            bundleGzipBase64,
-            currentMonthEtag: res.currentMonthEtag,
             games: res.games,
+            currentMonthEtag: res.currentMonthEtag,
           });
           newlySyncedGames.push(...res.games);
         }
@@ -429,6 +473,11 @@ export function ScannerPage() {
 
       setRateLimitCountdown(null);
       setSyncProgress(null);
+
+      api
+        .getScannerAccounts()
+        .then((acctRes) => setAccounts(acctRes.accounts))
+        .catch(() => {});
 
       if (newlySyncedGames.length > 0) {
         setGamesById((prev) => {
@@ -686,8 +735,10 @@ export function ScannerPage() {
 
           {syncProgress && (
             <div className="rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs text-fg-muted">
-              Fetching {syncProgress.platform === 'lichess' ? 'Lichess' : 'Chess.com'} games:{' '}
+              {syncProgress.stage === 'saving' ? 'Saving' : 'Fetching'}{' '}
+              {syncProgress.platform === 'lichess' ? 'Lichess' : 'Chess.com'} games:{' '}
               <span className="font-semibold text-fg">{syncProgress.fetched}</span> fetched
+              {syncProgress.stage === 'saving' ? '…' : ''}
               {syncProgress.archiveUrl ? ` (${syncProgress.archiveUrl.split('/').slice(-2).join('/')})` : ''}
             </div>
           )}

@@ -69,7 +69,7 @@ export function ImportModal({
       if (file.size > MAX_PGN_BYTES) {
         setStatus('error');
         setError(
-          `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(2)} MB, which exceeds the 5 MB per-file limit.`,
+          `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(2)} MB, which exceeds the 8 MB per-file limit.`,
         );
         return;
       }
@@ -346,7 +346,7 @@ export function ImportModal({
           <FileUp className="mx-auto h-8 w-8 text-accent-text mb-2" />
           <p className="text-sm font-medium">Click or drag &amp; drop .pgn file(s)</p>
           <p className="mt-1 text-xs text-fg-muted">
-            UTF-8 or Windows-1252 • Max 5 MB per file • Parsed in browser
+            UTF-8 or Windows-1252 • Max 8 MB per file • Parsed in browser
           </p>
           <input
             ref={fileInputRef}

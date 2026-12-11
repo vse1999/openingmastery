@@ -135,7 +135,7 @@ pnpm exec wrangler secret put LICHESS_TOKEN
 
 | Resource | Free-Tier Limit | How This App Stays Within It |
 |---|---|---|
-| **Cloudflare Workers** | 10 ms CPU / request, 100k req/day | PGN files (max 5 MB) are decoded and parsed **entirely in the browser** inside a Web Worker. The Worker only stores/fetches JSON and runs lightweight SQL queries (< 2 ms CPU). |
+| **Cloudflare Workers** | 10 ms CPU / request, 100k req/day | PGN files (max 8 MB) are decoded and parsed **entirely in the browser** inside a Web Worker. The Worker only stores/fetches JSON and runs lightweight SQL queries (< 2 ms CPU). |
 | **Cloudflare D1** | 5 GB storage, 5M rows read/day, 100k rows written/day | Training progress is **batched** in `env.DB.batch(...)` once per completed line or review session (never per move). Lichess Explorer responses are cached in D1 (`explorer_cache`). |
 | **Cloudflare R2** | 10 GB storage | Raw PGNs (`source.pgn`), `index.json`, and individual `chapters/{idx}.json` files are stored in R2 and loaded lazily per chapter. |
 | **Cloudflare Access** | Free up to 50 users | Single-user Email OTP policy protects the domain + Worker verifies `Cf-Access-Jwt-Assertion` RS256 JWKS signature. |

@@ -15,6 +15,7 @@ export interface SyncProgressInfo {
   platform: Platform;
   fetched: number;
   archiveUrl?: string;
+  stage?: 'fetching' | 'saving';
 }
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -173,6 +174,23 @@ function normalizeTimeClass(raw: string | undefined): string {
   return raw;
 }
 
+function normalizeElo(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  if (raw < 100 || raw > 4000) return null;
+  return Math.round(raw);
+}
+
+function normalizeEco(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, 16) : null;
+}
+
+function normalizeEndTimeMs(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.trunc(raw);
+}
+
 export async function fetchLichessGames(
   options: FetchLichessGamesOptions,
 ): Promise<FetchLichessGamesResult> {
@@ -188,9 +206,14 @@ export async function fetchLichessGames(
     maxRetries = DEFAULT_MAX_RETRIES,
   } = options;
 
+  const perfTypeParam =
+    timeClasses && timeClasses.length > 0
+      ? `&perfType=${encodeURIComponent(timeClasses.join(','))}`
+      : '';
+
   const url =
     `https://lichess.org/api/games/user/${encodeURIComponent(username)}` +
-    `?since=${sinceMs}&max=${maxGames}&pgnInJson=true&clocks=true&evals=true&opening=true`;
+    `?since=${sinceMs}&max=${maxGames}&pgnInJson=true&clocks=true&evals=true&opening=true${perfTypeParam}`;
 
   const res = await fetchWithRateLimitRetry(
     url,
@@ -210,31 +233,29 @@ export async function fetchLichessGames(
     throw new Error(`Lichess API error (${res.status})`);
   }
 
-  const body = await res.text();
-  const lines = body.split(/\r?\n/);
   const targetUser = username.trim().toLowerCase();
   const allowedClasses = timeClasses && timeClasses.length > 0 ? new Set<string>(timeClasses) : null;
   const deduped = new Map<string, ParsedPlatformGame>();
   let newestEndTimeMs: number | null = null;
 
-  for (const rawLine of lines) {
+  const processLine = (rawLine: string) => {
     const trimmed = rawLine.trim();
-    if (!trimmed) continue;
+    if (!trimmed) return;
 
     let item: LichessNdjsonGame;
     try {
       item = JSON.parse(trimmed) as LichessNdjsonGame;
     } catch {
-      continue;
+      return;
     }
 
-    if (!item.id) continue;
+    if (!item.id) return;
     const gameId = `lichess:${item.id}`;
-    if (deduped.has(gameId)) continue;
+    if (deduped.has(gameId)) return;
 
     const timeClass = normalizeTimeClass(item.speed);
     if (allowedClasses && !allowedClasses.has(timeClass)) {
-      continue;
+      return;
     }
 
     const whiteName = item.players?.white?.user?.name?.toLowerCase();
@@ -244,8 +265,8 @@ export async function fetchLichessGames(
 
     const playerObj = playerColor === 'white' ? item.players?.white : item.players?.black;
     const oppObj = playerColor === 'white' ? item.players?.black : item.players?.white;
-    const playerElo = typeof playerObj?.rating === 'number' ? playerObj.rating : null;
-    const oppElo = typeof oppObj?.rating === 'number' ? oppObj.rating : null;
+    const playerElo = normalizeElo(playerObj?.rating);
+    const oppElo = normalizeElo(oppObj?.rating);
 
     let result = 0.5;
     if (item.winner === 'white' || item.winner === 'black') {
@@ -255,7 +276,7 @@ export async function fetchLichessGames(
     const expectedScore =
       playerElo !== null && oppElo !== null ? expectedEloScore(playerElo, oppElo) : null;
 
-    const endTime = item.lastMoveAt ?? item.createdAt ?? 0;
+    const endTime = normalizeEndTimeMs(item.lastMoveAt ?? item.createdAt ?? 0);
     const pgn = item.pgn?.trim() || (item.moves ? item.moves.trim() : '*');
     const movesUci = item.pgn
       ? extractMovesUciFromPgn(item.pgn)
@@ -274,7 +295,7 @@ export async function fetchLichessGames(
       oppElo,
       result,
       expectedScore,
-      eco: item.opening?.eco ?? null,
+      eco: normalizeEco(item.opening?.eco),
       openingName: item.opening?.name ?? null,
       pgn,
       movesUci,
@@ -288,7 +309,39 @@ export async function fetchLichessGames(
     onProgress?.({
       platform: 'lichess',
       fetched: deduped.size,
+      stage: 'fetching',
     });
+  };
+
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          processLine(line);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer) {
+        for (const line of buffer.split(/\r?\n/)) {
+          processLine(line);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    const body = await res.text();
+    for (const line of body.split(/\r?\n/)) {
+      processLine(line);
+    }
   }
 
   return {
@@ -454,12 +507,14 @@ export async function fetchChessComGames(
 
       const playerObj = playerColor === 'white' ? item.white : item.black;
       const oppObj = playerColor === 'white' ? item.black : item.white;
-      const playerElo = typeof playerObj?.rating === 'number' ? playerObj.rating : null;
-      const oppElo = typeof oppObj?.rating === 'number' ? oppObj.rating : null;
+      const playerElo = normalizeElo(playerObj?.rating);
+      const oppElo = normalizeElo(oppObj?.rating);
       const result = parseChessComResult(playerObj?.result, oppObj?.result);
       const expectedScore =
         playerElo !== null && oppElo !== null ? expectedEloScore(playerElo, oppElo) : null;
-      const endTime = typeof item.end_time === 'number' ? item.end_time * 1000 : 0;
+      const endTime = normalizeEndTimeMs(
+        typeof item.end_time === 'number' ? item.end_time * 1000 : 0,
+      );
       const pgn = item.pgn?.trim() || '*';
       const movesUci = item.pgn ? extractMovesUciFromPgn(item.pgn) : [];
 
@@ -517,36 +572,71 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+async function runTransformStream(
+  stream: TransformStream<BufferSource, Uint8Array>,
+  input: Uint8Array,
+): Promise<Uint8Array> {
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+
+  const writePromise = (async () => {
+    try {
+      await writer.write(input as BufferSource);
+      await writer.close();
+    } catch (err) {
+      await writer.abort(err).catch(() => {});
+      throw err;
+    } finally {
+      writer.releaseLock();
+    }
+  })();
+
+  const readPromise = (async () => {
+    const chunks: Uint8Array[] = [];
+    let totalLength = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          totalLength += value.byteLength;
+        }
+      }
+      const combined = new Uint8Array(totalLength);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return combined;
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+
+  const [, combined] = await Promise.all([writePromise, readPromise]);
+  return combined;
+}
+
 export async function compressJsonToGzipBase64(data: unknown): Promise<string> {
   const json = JSON.stringify(data);
   const rawBytes = new TextEncoder().encode(json);
 
   if (typeof CompressionStream !== 'undefined') {
-    const cs = new CompressionStream('gzip');
-    const writer = cs.writable.getWriter();
-    await writer.write(rawBytes);
-    await writer.close();
-
-    const reader = cs.readable.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalLength = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        totalLength += value.byteLength;
-      }
-    }
-
-    const combined = new Uint8Array(totalLength);
-    let offset = 0;
-    for (const chunk of chunks) {
-      combined.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    const combined = await runTransformStream(new CompressionStream('gzip'), rawBytes);
     return uint8ArrayToBase64(combined);
   }
 
   return uint8ArrayToBase64(rawBytes);
+}
+
+export async function decodeMaybeGzipJson<T = unknown>(bytes: Uint8Array): Promise<T> {
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  const plainBytes =
+    isGzip && typeof DecompressionStream !== 'undefined'
+      ? await runTransformStream(new DecompressionStream('gzip'), bytes)
+      : bytes;
+  const text = new TextDecoder().decode(plainBytes);
+  return JSON.parse(text) as T;
 }

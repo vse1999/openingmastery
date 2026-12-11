@@ -241,7 +241,7 @@ export function DashboardPage() {
           <BookOpen className="mx-auto h-10 w-10 text-accent-text" aria-hidden="true" />
           <h2 className="text-lg font-semibold">Import your first course</h2>
           <p className="mx-auto max-w-md text-sm text-fg-muted">
-            Upload any ChessBase, Lichess, or Chessable-style PGN file (up to 5 MB) to study lines,
+            Upload any ChessBase, Lichess, or Chessable-style PGN file (up to 8 MB) to study lines,
             train with spaced repetition, and solve puzzles.
           </p>
           <Button

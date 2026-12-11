@@ -1,6 +1,9 @@
+import { randomBytes } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import {
   compressJsonToGzipBase64,
+  decodeMaybeGzipJson,
   fetchChessComGames,
   fetchLichessGames,
 } from '@client/api/platformSync';
@@ -145,6 +148,63 @@ describe('platformSync — Lichess', () => {
     expect(result.games).toHaveLength(1);
     expect(result.games[0]?.id).toBe('lichess:ok1');
   });
+
+  it('passes perfType when timeClasses is set and streams split NDJSON chunks with incremental progress', async () => {
+    const line1 = JSON.stringify({
+      id: 'stream1',
+      speed: 'blitz',
+      createdAt: 1700000000000,
+      lastMoveAt: 1700000050000,
+      players: {
+        white: { user: { name: 'wa6' }, rating: 1850 },
+        black: { user: { name: 'Opp1' }, rating: 1800 },
+      },
+      moves: 'e4 e5',
+    });
+    const line2 = JSON.stringify({
+      id: 'stream2',
+      speed: 'rapid',
+      createdAt: 1700000100000,
+      lastMoveAt: 1700000200000,
+      players: {
+        white: { user: { name: 'Opp2' }, rating: 1900 },
+        black: { user: { name: 'wa6' }, rating: 1860 },
+      },
+      moves: 'd4 d5',
+    });
+    const fullNdjson = `${line1}\n${line2}\n`;
+    const splitPoint = line1.length + 1 + Math.floor(line2.length / 2);
+    const encoder = new TextEncoder();
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(fullNdjson.slice(0, splitPoint)));
+        controller.enqueue(encoder.encode(fullNdjson.slice(splitPoint)));
+        controller.close();
+      },
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      expect(url).toContain('perfType=blitz%2Crapid');
+      return new Response(stream, { status: 200 });
+    });
+
+    const progressCounts: number[] = [];
+    const result = await fetchLichessGames({
+      username: 'wa6',
+      timeClasses: ['blitz', 'rapid'],
+      fetchImpl: fetchMock,
+      onProgress: (info) => {
+        progressCounts.push(info.fetched);
+      },
+    });
+
+    expect(result.games).toHaveLength(2);
+    expect(result.games[0]?.id).toBe('lichess:stream1');
+    expect(result.games[1]?.id).toBe('lichess:stream2');
+    expect(progressCounts).toEqual([1, 2]);
+  });
 });
 
 describe('platformSync — Chess.com', () => {
@@ -234,6 +294,42 @@ describe('platformSync — Chess.com', () => {
     const b64 = await compressJsonToGzipBase64({ hello: 'world', nums: [1, 2, 3] });
     expect(typeof b64).toBe('string');
     expect(b64.length).toBeGreaterThan(0);
+  });
+
+  it('compressJsonToGzipBase64 handles large incompressible payloads without backpressure deadlock', async () => {
+    const payload = {
+      games: Array.from({ length: 200 }, (_, i) => ({
+        id: `lichess:game-${i}`,
+        blob: randomBytes(1200).toString('base64'),
+      })),
+    };
+
+    const b64 = await compressJsonToGzipBase64(payload);
+    expect(b64.length).toBeGreaterThan(100_000);
+
+    const decompressed = gunzipSync(Buffer.from(b64, 'base64')).toString('utf8');
+    expect(JSON.parse(decompressed)).toEqual(payload);
+  });
+
+  it('decodeMaybeGzipJson decodes both raw gzip bytes and plain UTF-8 JSON bytes', async () => {
+    const payload = {
+      games: Array.from({ length: 120 }, (_, i) => ({
+        id: `lichess:decode-${i}`,
+        blob: randomBytes(1200).toString('base64'),
+      })),
+    };
+
+    const b64 = await compressJsonToGzipBase64(payload);
+    const gzipBytes = new Uint8Array(Buffer.from(b64, 'base64'));
+    expect(gzipBytes[0]).toBe(0x1f);
+    expect(gzipBytes[1]).toBe(0x8b);
+
+    const fromGzip = await decodeMaybeGzipJson<typeof payload>(gzipBytes);
+    expect(fromGzip).toEqual(payload);
+
+    const plainBytes = new TextEncoder().encode(JSON.stringify(payload));
+    const fromPlain = await decodeMaybeGzipJson<typeof payload>(plainBytes);
+    expect(fromPlain).toEqual(payload);
   });
 });
 

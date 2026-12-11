@@ -1,7 +1,7 @@
 export type CourseColor = 'white' | 'black' | 'both';
 export type CourseKind = 'user' | 'system';
 export const CHAPTER_CHUNK_SIZE = 25;
-export const MAX_PGN_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_PGN_BYTES = 8 * 1024 * 1024; // 8 MB
 export const SYSTEM_MISTAKES_COURSE_ID = 'sys:my-game-mistakes';
 export type ArrowColor = 'green' | 'red' | 'yellow' | 'blue';
 export type BoardTheme = 'brown' | 'blue' | 'green' | 'slate';

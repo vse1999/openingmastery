@@ -22,7 +22,7 @@ import {
 
 export const coursesRoutes = new Hono<{ Bindings: Env }>();
 
-const MAX_UPLOAD_JSON_BYTES = MAX_PGN_BYTES * 2;
+const MAX_UPLOAD_JSON_BYTES = MAX_PGN_BYTES * 4;
 
 async function courseExists(d1: D1Database, courseId: string): Promise<boolean> {
   const row = await d1.prepare('SELECT id FROM courses WHERE id = ?').bind(courseId).first();
@@ -273,11 +273,11 @@ coursesRoutes.put('/:id/source', async (c) => {
   }
   const contentLength = Number(c.req.header('Content-Length'));
   if (Number.isFinite(contentLength) && contentLength > MAX_PGN_BYTES) {
-    return c.json({ error: 'PGN file exceeds 5 MB limit' }, 413);
+    return c.json({ error: 'PGN file exceeds 8 MB limit' }, 413);
   }
   const buf = await c.req.arrayBuffer();
   if (buf.byteLength > MAX_PGN_BYTES) {
-    return c.json({ error: 'PGN file exceeds 5 MB limit' }, 413);
+    return c.json({ error: 'PGN file exceeds 8 MB limit' }, 413);
   }
 
   await c.env.BUCKET.put(`courses/${courseId}/source.pgn`, buf, {

@@ -29,6 +29,7 @@ import {
   type TimeClass,
 } from '@shared/types';
 import { courseCache, makeChunkCacheKey } from './courseCache';
+import { decodeMaybeGzipJson } from './platformSync';
 
 const DASHBOARD_CACHE_KEY = 'om_dashboard_v1';
 const MAX_INDEX_CACHE = 20;
@@ -131,7 +132,7 @@ export class ApiError extends Error {
   }
 }
 
-async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+async function apiFetchResponse(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, init);
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith('/api/auth/')) {
@@ -152,6 +153,11 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(message, res.status);
   }
+  return res;
+}
+
+async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await apiFetchResponse(url, init);
   return (await res.json()) as T;
 }
 
@@ -731,9 +737,11 @@ export const api = {
     );
   },
 
-  getScannerBundle<T = unknown>(key: string): Promise<T> {
+  async getScannerBundle<T = unknown>(key: string): Promise<T> {
     const normalizedKey = key.replace(/^\/+/, '');
-    return apiFetch<T>(`/api/scanner/bundles/${normalizedKey}`);
+    const res = await apiFetchResponse(`/api/scanner/bundles/${normalizedKey}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return decodeMaybeGzipJson<T>(bytes);
   },
 
   recordRepertoireEvents(

@@ -365,11 +365,18 @@ scannerRoutes.get('/bundles/*', async (c) => {
   const headers = new Headers();
   headers.set('Cache-Control', 'private, max-age=31536000, immutable');
   headers.set('Content-Type', 'application/json');
-  if (key.endsWith('.gz')) {
+  const isGzip = key.endsWith('.gz');
+  if (isGzip) {
     headers.set('Content-Encoding', 'gzip');
   }
 
-  return new Response(obj.body, { status: 200, headers });
+  const init: ResponseInit & { encodeBody?: 'automatic' | 'manual' } = {
+    status: 200,
+    headers,
+    ...(isGzip ? { encodeBody: 'manual' as const } : {}),
+  };
+
+  return new Response(obj.body, init);
 });
 
 scannerRoutes.post('/repertoire-events', async (c) => {

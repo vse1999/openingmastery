@@ -132,12 +132,12 @@ describe('PGN decoding & parsing', () => {
     expect(ch2.root.children[0]!.children[1]!.san).toBe('e6');
   });
 
-  it('parses a ~5 MB synthetic PGN within reasonable time and logs parse time', () => {
+  it('parses a ~8 MB synthetic PGN within reasonable time and logs parse time', () => {
     const singleGame = `[Event "Synthetic Benchmark"]\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Na5 10. Bc2 c5 11. d4 Qc7 { Standard Chigorin tabiya } *\n\n`;
     const repeatCount = Math.floor((MAX_PGN_BYTES * 0.95) / singleGame.length);
     const bigPgn = singleGame.repeat(repeatCount);
 
-    expect(bigPgn.length).toBeGreaterThan(4.5 * 1024 * 1024);
+    expect(bigPgn.length).toBeGreaterThan(7.5 * 1024 * 1024);
     expect(bigPgn.length).toBeLessThanOrEqual(MAX_PGN_BYTES);
 
     const t0 = performance.now();

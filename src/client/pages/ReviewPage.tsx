@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Brain, CheckCircle2, Lightbulb, Loader2, Repeat, RotateCcw } from 'lucide-react';
-import type { CardRecord, CourseSummary } from '@shared/types';
+import { groupChaptersIntoSections } from '@shared/sections';
+import { isUserTurn } from '@shared/training';
+import type { CardRecord, CourseIndex, CourseSummary } from '@shared/types';
 import { api, runPool } from '../api/client';
 import { trainingOutbox } from '../api/outbox';
 import {
@@ -9,6 +11,7 @@ import {
   type QueuedReviewItem,
 } from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
+import { MoveNoteCard } from '../components/MoveNoteCard';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
@@ -44,6 +47,8 @@ export function ReviewPage() {
 
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId || 'all');
+  const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>('all');
+  const [selectedCourseIndex, setSelectedCourseIndex] = useState<CourseIndex | null>(null);
   const [queue, setQueue] = useState<QueuedReviewItem[]>([]);
   const [queueVersion, setQueueVersion] = useState(0);
   const [cardsMap, setCardsMap] = useState<Map<string, CardRecord>>(new Map());
@@ -58,6 +63,7 @@ export function ReviewPage() {
 
   useEffect(() => {
     setSelectedCourseId(paramCourseId || 'all');
+    setSelectedChapterIdx('all');
   }, [paramCourseId]);
 
   const loadReviewQueue = useCallback(async () => {
@@ -114,6 +120,9 @@ export function ReviewPage() {
       await runPool(targetCourses, 2, async (course) => {
         const idx = await api.getCourseIndex(course.id);
         if (loadSeqRef.current !== seq) return;
+        if (selectedCourseId !== 'all') {
+          setSelectedCourseIndex(idx);
+        }
         const [rawChapters, editsRes] = await Promise.all([
           api.loadAllCourseChapters(idx),
           api.getNodeEdits(course.id),
@@ -215,10 +224,18 @@ export function ReviewPage() {
     [isDrillMode],
   );
 
+  const filteredQueue = useMemo(() => {
+    if (isDrillMode || selectedCourseId === 'all' || selectedChapterIdx === 'all') {
+      return queue;
+    }
+    const chNum = Number(selectedChapterIdx);
+    return queue.filter((item) => item.line.chapterIdx === chNum);
+  }, [queue, isDrillMode, selectedCourseId, selectedChapterIdx]);
+
   const session = useTrainingSession({
     mode: isDrillMode ? 'drill' : 'review',
-    queue,
-    sessionKey: queueVersion,
+    queue: filteredQueue,
+    sessionKey: `${queueVersion}:${selectedChapterIdx}`,
     cardsMap,
     getRepertoireMap,
     sessionStorageKey: !isDrillMode ? `om_session_review_${selectedCourseId}` : undefined,
@@ -229,26 +246,62 @@ export function ReviewPage() {
 
   const handleCourseChange = (nextId: string) => {
     setSelectedCourseId(nextId);
+    setSelectedChapterIdx('all');
+    if (nextId === 'all') setSelectedCourseIndex(null);
     if (isDrillMode) {
       setSearchParams(nextId === 'all' ? {} : { courseId: nextId });
     }
   };
 
+  const chapterGroups = useMemo(() => {
+    if (!selectedCourseIndex || selectedCourseId === 'all') return [];
+    return groupChaptersIntoSections(selectedCourseIndex.chapters);
+  }, [selectedCourseIndex, selectedCourseId]);
+
   const courseFilter = (
-    <Select
-      label="Course"
-      aria-label="Filter course for review"
-      value={selectedCourseId}
-      onChange={(e) => handleCourseChange(e.target.value)}
-      wrapperClassName="max-w-xs"
-    >
-      <option value="all">All courses</option>
-      {courses.map((c) => (
-        <option key={c.id} value={c.id}>
-          {c.name}
-        </option>
-      ))}
-    </Select>
+    <div className="flex flex-wrap items-end gap-2.5">
+      <Select
+        label="Course"
+        aria-label="Filter course for review"
+        value={selectedCourseId}
+        onChange={(e) => handleCourseChange(e.target.value)}
+        wrapperClassName="max-w-xs"
+      >
+        <option value="all">All courses</option>
+        {courses.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </Select>
+
+      {!isDrillMode && selectedCourseId !== 'all' && chapterGroups.length > 0 && (
+        <Select
+          label="Chapter"
+          aria-label="Filter chapter for review"
+          value={selectedChapterIdx}
+          onChange={(e) => setSelectedChapterIdx(e.target.value)}
+          wrapperClassName="max-w-xs"
+        >
+          <option value="all">All chapters ({queue.length} due)</option>
+          {chapterGroups.map((grp) =>
+            grp.isCollapsible ? (
+              <optgroup key={grp.id} label={grp.title}>
+                {grp.chapters.map((ch) => (
+                  <option key={ch.idx} value={String(ch.idx)}>
+                    {ch.title}
+                  </option>
+                ))}
+              </optgroup>
+            ) : (
+              <option key={grp.chapters[0]!.idx} value={String(grp.chapters[0]!.idx)}>
+                {grp.chapters[0]!.title}
+              </option>
+            ),
+          )}
+        </Select>
+      )}
+    </div>
   );
 
   if (loading) {
@@ -271,7 +324,7 @@ export function ReviewPage() {
     );
   }
 
-  if (queue.length === 0) {
+  if (filteredQueue.length === 0) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">
         <Card padding="md" className="flex flex-wrap items-end justify-between gap-3">
@@ -416,15 +469,22 @@ export function ReviewPage() {
     </span>
   );
 
-  const feedbackStrip = session.feedback ? (
-    <FeedbackBanner kind={session.feedback.kind} compact>
-      {session.feedback.text}
-    </FeedbackBanner>
-  ) : session.isUserNext ? (
-    <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted">
-      Your turn ({turnColor}) — play the repertoire move on the board.
+  const feedbackStrip = (
+    <div className="space-y-2">
+      {session.feedback && (
+        <FeedbackBanner kind={session.feedback.kind} compact>
+          {session.feedback.text}
+        </FeedbackBanner>
+      )}
+      {currentNode.ply > 0 && (
+        <MoveNoteCard
+          node={currentNode}
+          startFen={currentLine.startFen}
+          variant="recall"
+        />
+      )}
     </div>
-  ) : null;
+  );
 
   const actionBar = (
     <div className="flex items-center justify-center gap-2">
@@ -457,28 +517,55 @@ export function ReviewPage() {
     </div>
   );
 
-  const moveListText =
-    currentLine.nodes
-      .slice(0, session.stepIdx)
-      .map((n, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${n.san}` : n.san))
-      .join(' ') || 'Starting position';
+  const playedNodes = currentLine.nodes.slice(0, session.stepIdx);
+  const remainingCount = Math.max(0, currentLine.nodes.length - session.stepIdx);
 
   const sidePanel = (
-    <Card padding="md" className="space-y-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+    <Card padding="md" className="space-y-3">
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
         {statusBadge}
         <span>
-          Line {session.queueIdx + 1} / {queue.length} · Move {session.stepIdx} /{' '}
+          Line {session.queueIdx + 1} / {filteredQueue.length} · Move {session.stepIdx} /{' '}
           {currentLine.nodes.length}
         </span>
       </div>
 
-      <div>
+      <div className="hidden md:block">
         {currentCourseName && (
           <p className="text-[11px] font-medium text-accent-text mb-0.5">{currentCourseName}</p>
         )}
         <h2 className="text-sm font-semibold text-fg">{currentLine.chapterTitle}</h2>
-        <p className="mt-1.5 text-xs text-fg-muted font-mono leading-relaxed">{moveListText}</p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1">
+        {playedNodes.length === 0 ? (
+          <span className="text-xs text-fg-muted">Starting position</span>
+        ) : (
+          playedNodes.map((n, idx) => {
+            const parentNode = idx === 0 ? currentLine.rootNode : currentLine.nodes[idx - 1]!;
+            const mine = isUserTurn(parentNode.turn, currentItem.effectiveColor);
+            const moveNum = Math.floor(idx / 2) + 1;
+            const prefix = idx % 2 === 0 ? `${moveNum}.` : '';
+            return (
+              <span
+                key={n.id}
+                className={`rounded-md px-1.5 py-0.5 text-xs font-mono ${
+                  idx + 1 === session.stepIdx
+                    ? 'bg-surface-control font-semibold text-fg'
+                    : mine
+                      ? 'text-accent-text'
+                      : 'text-fg-muted'
+                }`}
+              >
+                {prefix}
+                {n.san}
+              </span>
+            );
+          })
+        )}
+        {remainingCount > 0 && (
+          <span className="px-1.5 text-xs text-fg-muted">••• {remainingCount} left</span>
+        )}
       </div>
 
       <div className="pt-2.5 border-t border-border flex justify-between items-center text-xs">
@@ -505,7 +592,7 @@ export function ReviewPage() {
     <TrainerLayout
       title={isDrillMode ? 'Drill Line' : 'Review'}
       subtitle={currentLine.chapterTitle}
-      progressText={`Line ${session.queueIdx + 1}/${queue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+      progressText={`Line ${session.queueIdx + 1}/${filteredQueue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
       statusBadge={statusBadge}
       syncStatus={<SyncStatusPill />}
       filterTriggerLabel="Course"

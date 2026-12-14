@@ -3,24 +3,30 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
+  ChevronRight,
   Eye,
   GraduationCap,
   Lightbulb,
+  ListTree,
   Repeat,
   RotateCcw,
 } from 'lucide-react';
 import { resolveChapterColor } from '@shared/colorDetect';
-import { formatNags } from '@shared/nags';
-import type { EnumeratedLine } from '@shared/training';
+import { computeChapterAvgDepth, groupChaptersIntoSections } from '@shared/sections';
+import { isUserTurn, type EnumeratedLine } from '@shared/training';
 import type { CardRecord, CourseIndex, CourseSummary } from '@shared/types';
 import { api } from '../api/client';
 import { trainingOutbox } from '../api/outbox';
 import { trainingWorkerClient } from '../workers/trainingWorkerClient';
+import { ChapterNavigator, type ChapterNavigatorProgress } from '../components/ChapterNavigator';
 import { ChessBoard } from '../components/ChessBoard';
+import { MoveNoteCard } from '../components/MoveNoteCard';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
+  BottomSheet,
   Button,
   buttonClasses,
   Card,
@@ -61,6 +67,7 @@ export function LearnPage() {
   const [courseBundleVersion, setCourseBundleVersion] = useState(0);
   const [builtBundleVersion, setBuiltBundleVersion] = useState(0);
   const [courseIndex, setCourseIndex] = useState<CourseIndex | null>(null);
+  const [nodeEdits, setNodeEdits] = useState<Record<string, string>>({});
   const [chapterLinesMap, setChapterLinesMap] = useState<Map<number, EnumeratedLine[]>>(new Map());
   const [repertoireMap, setRepertoireMap] = useState<Map<string, Set<string>>>(new Map());
   const [learnedLineIds, setLearnedLineIds] = useState<Set<string>>(new Set());
@@ -68,6 +75,8 @@ export function LearnPage() {
   const [queue, setQueue] = useState<TrainingQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sideTab, setSideTab] = useState<'line' | 'chapters'>('line');
+  const [chaptersSheetOpen, setChaptersSheetOpen] = useState(false);
 
   const loadSeqRef = useRef(0);
 
@@ -130,6 +139,7 @@ export function LearnPage() {
 
       const learned = new Set(learnState.learnedLineIds);
       setCourseIndex(idx);
+      setNodeEdits(editsRes.nodeEdits);
       setLearnedLineIds(learned);
       setCardsMap(new Map(learnState.cards.map((c) => [c.id, c])));
       setChapterLinesMap(prepared.chapterLines);
@@ -147,24 +157,35 @@ export function LearnPage() {
   }, [loadCourseData]);
 
   const chapterProgressMap = useMemo(() => {
-    const map = new Map<
-      number,
-      { total: number; learned: number; lines: EnumeratedLine[] }
-    >();
+    const map = new Map<number, ChapterNavigatorProgress>();
     for (const [chIdx, lines] of chapterLinesMap) {
       let learnedCount = 0;
       for (const l of lines) {
         if (learnedLineIds.has(l.lineId)) learnedCount++;
       }
-      map.set(chIdx, { total: lines.length, learned: learnedCount, lines });
+      map.set(chIdx, {
+        total: lines.length,
+        learned: learnedCount,
+        avgDepth: computeChapterAvgDepth(lines),
+        lines,
+      });
     }
     return map;
   }, [chapterLinesMap, learnedLineIds]);
 
-  const selectedChapterLines = useMemo(() => {
-    if (selectedChapterIdx === 'all') return [];
-    return chapterProgressMap.get(Number(selectedChapterIdx))?.lines ?? [];
-  }, [chapterProgressMap, selectedChapterIdx]);
+  const sectionTitleByChapterIdx = useMemo(() => {
+    const map = new Map<number, string>();
+    if (!courseIndex) return map;
+    const groups = groupChaptersIntoSections(courseIndex.chapters);
+    for (const g of groups) {
+      if (g.isCollapsible) {
+        for (const ch of g.chapters) {
+          map.set(ch.idx, g.title);
+        }
+      }
+    }
+    return map;
+  }, [courseIndex]);
 
   // Build Learn queue whenever course bundle or filter selection changes
   useEffect(() => {
@@ -253,6 +274,38 @@ export function LearnPage() {
     [],
   );
 
+  const handleSaveNote = useCallback(
+    async (nodeId: string, chapterIdx: number, comment: string) => {
+      if (!selectedCourseId) return;
+      await api.saveNodeEdit(selectedCourseId, nodeId, chapterIdx, comment);
+      setNodeEdits((prev) => ({ ...prev, [nodeId]: comment }));
+    },
+    [selectedCourseId],
+  );
+
+  const handleSelectCourse = (courseId: string) => {
+    setSelectedCourseId(courseId);
+    setSelectedChapterIdx('all');
+    setSelectedLineId('auto');
+    setPracticeLearned(false);
+  };
+
+  const handleSelectChapterFromNav = (idx: number | 'all') => {
+    setSelectedChapterIdx(idx === 'all' ? 'all' : String(idx));
+    setSelectedLineId('auto');
+    setPracticeLearned(false);
+    setChaptersSheetOpen(false);
+    setSideTab('line');
+  };
+
+  const handleSelectLineFromNav = (chapterIdx: number, lineId: string) => {
+    setSelectedChapterIdx(String(chapterIdx));
+    setSelectedLineId(lineId);
+    setPracticeLearned(false);
+    setChaptersSheetOpen(false);
+    setSideTab('line');
+  };
+
   const isLoadingPage =
     loading ||
     !coursesLoaded ||
@@ -275,92 +328,35 @@ export function LearnPage() {
     paused: isLoadingPage || Boolean(error),
   });
 
-  const renderFilters = (layout: 'inline' | 'stacked') => (
-    <div
-      className={
-        layout === 'inline'
-          ? 'grid grid-cols-3 gap-2.5'
-          : 'space-y-3'
-      }
-    >
-      <Select
-        label="Course"
-        aria-label="Select course"
-        value={selectedCourseId}
-        onChange={(e) => {
-          setSelectedCourseId(e.target.value);
-          setSelectedChapterIdx('all');
-          setSelectedLineId('auto');
-          setPracticeLearned(false);
-        }}
-      >
-        {courses.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </Select>
-
-      {courseIndex && (
+  const renderChapterBrowser = (maxHeightClassName = 'max-h-[55vh]') => (
+    <div className="space-y-3">
+      {courses.length > 1 && (
         <Select
-          label="Chapter"
-          aria-label="Select chapter"
-          value={selectedChapterIdx}
-          onChange={(e) => {
-            setSelectedChapterIdx(e.target.value);
-            setSelectedLineId('auto');
-            setPracticeLearned(false);
-          }}
+          label="Course"
+          aria-label="Select course"
+          value={selectedCourseId}
+          onChange={(e) => handleSelectCourse(e.target.value)}
         >
-          <option value="all">All chapters</option>
-          {courseIndex.chapters.map((ch) => {
-            const prog = chapterProgressMap.get(ch.idx);
-            const countsLabel = prog ? ` (${prog.learned}/${prog.total})` : '';
-            return (
-              <option key={ch.id} value={String(ch.idx)}>
-                {ch.idx + 1}. {ch.title}
-                {countsLabel}
-              </option>
-            );
-          })}
+          {courses.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
         </Select>
       )}
-
       {courseIndex && (
-        <Select
-          label="Line"
-          aria-label="Select line"
-          disabled={selectedChapterIdx === 'all' || selectedChapterLines.length === 0}
-          value={selectedChapterIdx === 'all' ? 'auto' : selectedLineId}
-          onChange={(e) => {
-            setSelectedLineId(e.target.value);
-            setPracticeLearned(false);
-          }}
-        >
-          {selectedChapterIdx === 'all' ? (
-            <option value="auto">Pick a chapter first</option>
-          ) : selectedChapterLines.length === 0 ? (
-            <option value="auto">No lines in chapter</option>
-          ) : (
-            <>
-              <option value="auto">Auto (next unlearned)</option>
-              {selectedChapterLines.map((line, i) => {
-                const preview = line.nodes
-                  .slice(0, 4)
-                  .map((n) => n.san)
-                  .join(' ');
-                const doneMark = learnedLineIds.has(line.lineId) ? ' ✓' : '';
-                return (
-                  <option key={line.lineId} value={line.lineId}>
-                    Line {i + 1}: {preview}
-                    {line.nodes.length > 4 ? '…' : ''}
-                    {doneMark}
-                  </option>
-                );
-              })}
-            </>
-          )}
-        </Select>
+        <ChapterNavigator
+          courseIndex={courseIndex}
+          activeChapterIdx={selectedChapterIdx === 'all' ? 'all' : Number(selectedChapterIdx)}
+          activeLineId={selectedLineId}
+          chapterProgressMap={chapterProgressMap}
+          learnedLineIds={learnedLineIds}
+          allowAllChapters={true}
+          allowExpandVariations={true}
+          onSelectChapter={handleSelectChapterFromNav}
+          onSelectLine={handleSelectLineFromNav}
+          maxHeightClassName={maxHeightClassName}
+        />
       )}
     </div>
   );
@@ -414,27 +410,16 @@ export function LearnPage() {
   if (session.phase === 'done' || !session.currentItem || !session.currentLine || !session.currentNode) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">
-        <Card padding="md" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-base font-bold text-fg">Learn</h1>
-            <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Library</span>
-            </Link>
-          </div>
-          {renderFilters('stacked')}
-        </Card>
-
         <Card padding="lg" className="text-center space-y-3">
           <CheckCircle2 className="mx-auto h-10 w-10 text-accent-text" />
-          <h2 className="text-lg font-bold text-fg">
+          <h1 className="text-lg font-bold text-fg">
             {queue.length === 0
               ? 'All lines in this selection are learned! 🎉'
               : 'Learn session complete! 🎉'}
-          </h2>
+          </h1>
           <p className="text-sm text-fg-muted">
-            Learned {learnedLineIds.size} {learnedLineIds.size === 1 ? 'line' : 'lines'} in this
-            course.
+            Learned {learnedLineIds.size} {learnedLineIds.size === 1 ? 'line' : 'lines'} in{' '}
+            <strong className="text-fg">{courseIndex?.name ?? 'this course'}</strong>.
           </p>
           <div className="flex flex-wrap justify-center gap-2 pt-2">
             {queue.length === 0 && !practiceLearned && (
@@ -453,12 +438,25 @@ export function LearnPage() {
             </Link>
           </div>
         </Card>
+
+        <Card padding="md" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-fg">Choose Next Chapter or Variation</h2>
+            <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Library</span>
+            </Link>
+          </div>
+          {renderChapterBrowser('max-h-[45vh]')}
+        </Card>
       </div>
     );
   }
 
   const { currentItem, currentLine, currentNode } = session;
   const turnColor = formatTurnColor(currentItem.effectiveColor, currentNode.turn);
+  const currentSectionTitle = sectionTitleByChapterIdx.get(currentLine.chapterIdx);
+  const activeChapterProg = chapterProgressMap.get(currentLine.chapterIdx);
 
   const statusBadge =
     session.phase === 'show' ? (
@@ -479,27 +477,110 @@ export function LearnPage() {
       </span>
     );
 
+  const contextBar = (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        {courses.length > 1 && (
+          <select
+            aria-label="Select course"
+            value={selectedCourseId}
+            onChange={(e) => handleSelectCourse(e.target.value)}
+            className="hidden sm:block max-w-[180px] rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (window.matchMedia('(min-width: 768px)').matches) {
+              setSideTab('chapters');
+            } else {
+              setChaptersSheetOpen(true);
+            }
+          }}
+          className="flex items-center gap-1.5 min-w-0 text-left rounded-lg px-1.5 py-0.5 hover:bg-surface-control transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+        >
+          <BookOpen className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1 text-xs text-fg min-w-0">
+              {currentSectionTitle && (
+                <>
+                  <span className="hidden sm:inline font-medium text-fg-muted truncate max-w-[180px]">
+                    {currentSectionTitle}
+                  </span>
+                  <ChevronRight
+                    className="hidden sm:inline h-3 w-3 shrink-0 text-fg-muted"
+                    aria-hidden="true"
+                  />
+                </>
+              )}
+              <span className="font-semibold truncate">{currentLine.chapterTitle}</span>
+            </div>
+            {activeChapterProg && (
+              <div className="text-[11px] text-fg-muted">
+                {activeChapterProg.learned}/{activeChapterProg.total} lines learned ·{' '}
+                {currentLine.nodes.length} plies
+              </div>
+            )}
+          </div>
+        </button>
+      </div>
+
+      <Button
+        variant="secondary"
+        size="xs"
+        onClick={() => {
+          if (window.matchMedia('(min-width: 768px)').matches) {
+            setSideTab((t) => (t === 'chapters' ? 'line' : 'chapters'));
+          } else {
+            setChaptersSheetOpen(true);
+          }
+        }}
+        className="shrink-0"
+      >
+        <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Chapters</span>
+      </Button>
+    </div>
+  );
+
+  // Single, non-duplicated note & feedback strip directly under the board
   const feedbackStrip =
     session.phase === 'show' ? (
-      <Card padding="sm" className="space-y-1 min-h-[3.5rem]">
-        {currentNode.ply > 0 && (
-          <div className="text-sm font-semibold text-accent-text">
-            {currentNode.san} {formatNags(currentNode.nags)}
-          </div>
+      <MoveNoteCard
+        node={currentNode}
+        startFen={currentLine.startFen}
+        editedComment={nodeEdits[currentNode.id]}
+        variant="show"
+        editable={true}
+        emptyMessage="Study this move, then tap the board or press Next Move."
+        onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
+      />
+    ) : (
+      <div className="space-y-2">
+        {session.feedback && (
+          <FeedbackBanner kind={session.feedback.kind} compact>
+            {session.feedback.text}
+          </FeedbackBanner>
         )}
-        <p className="text-xs text-fg-secondary leading-relaxed">
-          {currentNode.comments.join(' ') || 'Tap the board or press Next Move to continue.'}
-        </p>
-      </Card>
-    ) : session.feedback ? (
-      <FeedbackBanner kind={session.feedback.kind} compact>
-        {session.feedback.text}
-      </FeedbackBanner>
-    ) : session.isUserNext ? (
-      <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-muted">
-        Your turn ({turnColor}) — play the repertoire move on the board.
+        {currentNode.ply > 0 && (
+          <MoveNoteCard
+            node={currentNode}
+            startFen={currentLine.startFen}
+            editedComment={nodeEdits[currentNode.id]}
+            variant="recall"
+            editable={true}
+            onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
+          />
+        )}
       </div>
-    ) : null;
+    );
 
   const actionBar =
     session.phase === 'show' ? (
@@ -587,95 +668,253 @@ export function LearnPage() {
       </div>
     );
 
-  const moveListText =
-    currentLine.nodes
-      .slice(0, Math.max(session.stepIdx, 0))
-      .map((n, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${n.san}` : n.san))
-      .join(' ') || 'Starting position';
+  const lineProgressPct =
+    currentLine.nodes.length > 0
+      ? Math.round((session.stepIdx / currentLine.nodes.length) * 100)
+      : 0;
+
+  const visibleMoveNodes =
+    session.phase === 'show'
+      ? currentLine.nodes
+      : currentLine.nodes.slice(0, Math.max(session.stepIdx, 0));
+
+  const remainingRecallMoves =
+    session.phase === 'recall' ? Math.max(0, currentLine.nodes.length - session.stepIdx) : 0;
 
   const sidePanel = (
-    <Card padding="md" className="space-y-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-            session.phase === 'show'
-              ? 'bg-sky-500/15 text-info-text'
-              : 'bg-emerald-500/15 text-accent-text'
+    <Card padding="md" className="space-y-3">
+      {/* Desktop-only sidePanel tabs (Current Line | Chapters) */}
+      <div
+        role="tablist"
+        aria-label="Learn panel view"
+        className="hidden md:grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sideTab === 'line'}
+          onClick={() => setSideTab('line')}
+          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+            sideTab === 'line'
+              ? 'bg-accent text-accent-fg font-semibold'
+              : 'text-fg-muted hover:text-fg'
           }`}
         >
-          {session.phase === 'show' ? (
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span>{session.phase === 'show' ? 'Phase 1: Show' : 'Phase 2: Recall'}</span>
-        </span>
-        <span className="text-xs text-fg-muted">
-          Line {session.queueIdx + 1} / {queue.length} · Move {session.stepIdx} /{' '}
-          {currentLine.nodes.length}
-        </span>
-      </div>
-
-      <div>
-        <h2 className="text-sm font-semibold text-fg">{currentLine.chapterTitle}</h2>
-        <p className="mt-1.5 text-xs text-fg-muted font-mono leading-relaxed">{moveListText}</p>
-      </div>
-
-      <div className="pt-2.5 border-t border-border flex justify-between items-center text-xs">
-        <Link
-          to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
-          className="text-fg-muted hover:text-accent-text transition-colors"
+          Current Line
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sideTab === 'chapters'}
+          onClick={() => setSideTab('chapters')}
+          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+            sideTab === 'chapters'
+              ? 'bg-accent text-accent-fg font-semibold'
+              : 'text-fg-muted hover:text-fg'
+          }`}
         >
-          Open in Viewer →
-        </Link>
-        {session.saving && <span className="text-accent-text font-medium">Saving progress...</span>}
+          Chapters ({courseIndex?.chapters.length ?? 0})
+        </button>
+      </div>
+
+      {sideTab === 'chapters' ? (
+        <div className="hidden md:block">{renderChapterBrowser('max-h-[58vh]')}</div>
+      ) : null}
+
+      <div className={sideTab === 'chapters' ? 'md:hidden space-y-3' : 'space-y-3'}>
+        {/* Desktop-only phase & line counter (already shown in mobile top header) */}
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+              session.phase === 'show'
+                ? 'bg-sky-500/15 text-info-text'
+                : 'bg-emerald-500/15 text-accent-text'
+            }`}
+          >
+            {session.phase === 'show' ? (
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{session.phase === 'show' ? 'Phase 1: Study' : 'Phase 2: Recall'}</span>
+          </span>
+          <span className="text-xs text-fg-muted">
+            Line {session.queueIdx + 1} / {queue.length} · Move {session.stepIdx} /{' '}
+            {currentLine.nodes.length}
+          </span>
+        </div>
+
+        {/* Line Progress Bar */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-fg-muted">
+            <span>
+              {session.phase === 'show'
+                ? 'Study moves — tap any move to inspect'
+                : 'Recall progress'}
+            </span>
+            <span className="tabular-nums font-medium">{lineProgressPct}%</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-control">
+            <div
+              className={`h-full transition-all duration-200 ${
+                session.phase === 'show' ? 'bg-sky-500' : 'bg-accent'
+              }`}
+              style={{ width: `${lineProgressPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Interactive Move Strip */}
+        <div className="flex flex-wrap items-center gap-1">
+          {session.phase === 'show' && (
+            <button
+              type="button"
+              onClick={() => session.jumpToShowStep(0)}
+              className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                session.stepIdx === 0
+                  ? 'bg-accent text-accent-fg'
+                  : 'bg-surface-control text-fg-muted hover:text-fg'
+              }`}
+            >
+              Start
+            </button>
+          )}
+
+          {visibleMoveNodes.length === 0 && session.phase === 'recall' ? (
+            <span className="text-xs text-fg-muted">Starting position</span>
+          ) : (
+            visibleMoveNodes.map((n, idx) => {
+              const parentNode = idx === 0 ? currentLine.rootNode : currentLine.nodes[idx - 1]!;
+              const mine = isUserTurn(parentNode.turn, currentItem.effectiveColor);
+              const isActive = idx + 1 === session.stepIdx;
+              const moveNum = Math.floor(idx / 2) + 1;
+              const prefix = idx % 2 === 0 ? `${moveNum}.` : '';
+              const hasNote =
+                (nodeEdits[n.id] !== undefined
+                  ? nodeEdits[n.id]!.trim().length > 0
+                  : n.comments.length > 0) || n.preComments.length > 0;
+
+              if (session.phase === 'show') {
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => session.jumpToShowStep(idx + 1)}
+                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-mono transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                      isActive
+                        ? 'bg-accent text-accent-fg font-semibold'
+                        : mine
+                          ? 'bg-emerald-500/12 text-fg hover:bg-emerald-500/20'
+                          : 'text-fg-muted hover:bg-surface-control hover:text-fg'
+                    }`}
+                  >
+                    <span>
+                      {prefix}
+                      {n.san}
+                    </span>
+                    {hasNote && (
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isActive ? 'bg-white/90' : 'bg-sky-400'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              }
+
+              return (
+                <span
+                  key={n.id}
+                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-mono ${
+                    isActive
+                      ? 'bg-surface-control font-semibold text-fg'
+                      : mine
+                        ? 'text-accent-text'
+                        : 'text-fg-muted'
+                  }`}
+                >
+                  {prefix}
+                  {n.san}
+                </span>
+              );
+            })
+          )}
+
+          {remainingRecallMoves > 0 && (
+            <span className="px-1.5 text-xs text-fg-muted">
+              ••• {remainingRecallMoves} left
+            </span>
+          )}
+        </div>
+
+        <div className="pt-2.5 border-t border-border flex flex-wrap justify-between items-center gap-2 text-xs">
+          <Link
+            to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
+            className="text-fg-muted hover:text-accent-text transition-colors"
+          >
+            Open in Viewer →
+          </Link>
+          {session.saving && (
+            <span className="text-accent-text font-medium">Saving progress...</span>
+          )}
+        </div>
       </div>
     </Card>
   );
 
   return (
-    <TrainerLayout
-      title="Learn"
-      subtitle={currentLine.chapterTitle}
-      progressText={`Line ${session.queueIdx + 1}/${queue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
-      statusBadge={statusBadge}
-      syncStatus={<SyncStatusPill />}
-      filterTriggerLabel="Filters"
-      filterContent={renderFilters('stacked')}
-      desktopFilters={renderFilters('inline')}
-      topBanner={
-        session.commitError ? (
-          <FeedbackBanner
-            kind="error"
-            compact
-            action={
-              <Button variant="danger" size="xs" onClick={session.retryCommit}>
-                Retry
-              </Button>
-            }
-          >
-            {session.commitError}
-          </FeedbackBanner>
-        ) : undefined
-      }
-      board={
-        <ChessBoard
-          fen={currentNode.fen}
-          orientation={session.orientation}
-          interactive={session.phase === 'recall' && session.isUserNext && !session.saving}
-          lastMove={session.lastMove}
-          arrows={session.arrows}
-          highlights={session.highlights}
-          hintSquare={session.hintSquare}
-          wrongFlashKey={session.wrongFlashKey}
-          snapbackKey={session.snapbackKey}
-          onMove={session.handleMove}
-          onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
-        />
-      }
-      feedbackStrip={feedbackStrip}
-      actionBar={actionBar}
-      sidePanel={sidePanel}
-    />
+    <>
+      <TrainerLayout
+        title="Learn"
+        subtitle={currentLine.chapterTitle}
+        progressText={`Line ${session.queueIdx + 1}/${queue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+        statusBadge={statusBadge}
+        syncStatus={<SyncStatusPill />}
+        contextBar={contextBar}
+        topBanner={
+          session.commitError ? (
+            <FeedbackBanner
+              kind="error"
+              compact
+              action={
+                <Button variant="danger" size="xs" onClick={session.retryCommit}>
+                  Retry
+                </Button>
+              }
+            >
+              {session.commitError}
+            </FeedbackBanner>
+          ) : undefined
+        }
+        board={
+          <ChessBoard
+            fen={currentNode.fen}
+            orientation={session.orientation}
+            interactive={session.phase === 'recall' && session.isUserNext && !session.saving}
+            lastMove={session.lastMove}
+            arrows={session.arrows}
+            highlights={session.highlights}
+            hintSquare={session.hintSquare}
+            wrongFlashKey={session.wrongFlashKey}
+            snapbackKey={session.snapbackKey}
+            onMove={session.handleMove}
+            onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
+          />
+        }
+        feedbackStrip={feedbackStrip}
+        actionBar={actionBar}
+        sidePanel={sidePanel}
+      />
+
+      <BottomSheet
+        open={chaptersSheetOpen}
+        onClose={() => setChaptersSheetOpen(false)}
+        title="Chapters & Variations"
+      >
+        {renderChapterBrowser('max-h-[60vh]')}
+      </BottomSheet>
+    </>
   );
 }

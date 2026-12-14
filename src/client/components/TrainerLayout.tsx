@@ -14,6 +14,7 @@ export interface TrainerLayoutProps {
   filterTriggerLabel?: string;
   filterContent?: ReactNode;
   desktopFilters?: ReactNode;
+  contextBar?: ReactNode;
   topBanner?: ReactNode;
   board: ReactNode;
   feedbackStrip?: ReactNode;
@@ -32,6 +33,7 @@ export function TrainerLayout({
   filterTriggerLabel = 'Filter',
   filterContent,
   desktopFilters,
+  contextBar,
   topBanner,
   board,
   feedbackStrip,
@@ -98,6 +100,9 @@ export function TrainerLayout({
           )}
         </div>
       </div>
+
+      {/* Optional Context Bar (e.g. Section > Chapter breadcrumb & quick switcher) */}
+      {contextBar && <div>{contextBar}</div>}
 
       {/* Optional Inline Desktop Filters */}
       {desktopFilters && <div className="hidden md:block">{desktopFilters}</div>}

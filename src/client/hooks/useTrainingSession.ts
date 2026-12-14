@@ -393,6 +393,7 @@ export interface UseTrainingSessionResult<T extends TrainingQueueItem = Training
   handleHint: () => void;
   handleShowPrev: () => void;
   handleShowNext: () => void;
+  jumpToShowStep: (targetStep: number) => void;
   startRecall: (infoText?: string) => void;
   returnToShow: () => void;
   toggleBoardFlip: () => void;
@@ -734,6 +735,19 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     }
   }, [phase, currentLine, stepIdx, play, startRecall]);
 
+  const jumpToShowStep = useCallback(
+    (targetStep: number) => {
+      if (phase !== 'show' || !currentLine) return;
+      const clamped = Math.max(0, Math.min(targetStep, currentLine.nodes.length));
+      if (clamped > stepIdx && clamped > 0) {
+        const n = currentLine.nodes[clamped - 1];
+        if (n && !n.isNullMove) play('move');
+      }
+      setStepIdx(clamped);
+    },
+    [phase, currentLine, stepIdx, play],
+  );
+
   const handleHint = useCallback(() => {
     if (phase !== 'recall' || !isUserNext || !nextNode || nextNode.uci.length < 2) return;
     setHintSquare(nextNode.uci.slice(0, 2));
@@ -919,6 +933,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     handleHint,
     handleShowPrev,
     handleShowNext,
+    jumpToShowStep,
     startRecall,
     returnToShow,
     toggleBoardFlip,

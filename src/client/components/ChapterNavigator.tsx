@@ -1,0 +1,573 @@
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronRight, FolderOpen, GitBranch, Pencil, X } from 'lucide-react';
+import {
+  computeVariationLabels,
+  groupChaptersIntoSections,
+  type ChapterSectionGroup,
+} from '@shared/sections';
+import type { EnumeratedLine } from '@shared/training';
+import type { ChapterMeta, CourseIndex } from '@shared/types';
+import { Button } from './ui';
+
+export interface ChapterNavigatorProgress {
+  total: number;
+  learned: number;
+  due?: number;
+  avgDepth?: number | null;
+  lines?: EnumeratedLine[];
+}
+
+export interface ChapterNavigatorProps {
+  courseIndex: CourseIndex;
+  activeChapterIdx: number | 'all';
+  activeLineId?: string | 'auto';
+  chapterProgressMap?: ReadonlyMap<number, ChapterNavigatorProgress>;
+  learnedLineIds?: ReadonlySet<string>;
+  allowAllChapters?: boolean;
+  allowExpandVariations?: boolean;
+  showColorOverride?: boolean;
+  showRename?: boolean;
+  onSelectChapter: (idx: number | 'all') => void;
+  onSelectLine?: (chapterIdx: number, lineId: string) => void;
+  onRenameChapter?: (idx: number, title: string) => Promise<void>;
+  onColorOverride?: (idx: number, val: string) => Promise<void>;
+  headerRight?: ReactNode;
+  maxHeightClassName?: string;
+}
+
+function formatVariationCount(count: number): string {
+  return count === 1 ? '1 variation' : `${count} variations`;
+}
+
+export const ChapterNavigator = memo(function ChapterNavigator({
+  courseIndex,
+  activeChapterIdx,
+  activeLineId = 'auto',
+  chapterProgressMap,
+  learnedLineIds,
+  allowAllChapters = false,
+  allowExpandVariations = false,
+  showColorOverride = false,
+  showRename = false,
+  onSelectChapter,
+  onSelectLine,
+  onRenameChapter,
+  onColorOverride,
+  headerRight,
+  maxHeightClassName = 'max-h-[65vh]',
+}: ChapterNavigatorProps) {
+  const [filter, setFilter] = useState('');
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set());
+  const [expandedChapters, setExpandedChapters] = useState<Set<number>>(() =>
+    typeof activeChapterIdx === 'number' ? new Set([activeChapterIdx]) : new Set(),
+  );
+  const [editingChapterIdx, setEditingChapterIdx] = useState<number | null>(null);
+  const [chapterTitleDraft, setChapterTitleDraft] = useState('');
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const depthByChapterIdx = useMemo(() => {
+    const map = new Map<number, number>();
+    if (chapterProgressMap) {
+      for (const [idx, prog] of chapterProgressMap.entries()) {
+        if (typeof prog.avgDepth === 'number' && prog.avgDepth > 0) {
+          map.set(idx, prog.avgDepth);
+        }
+      }
+    }
+    return map;
+  }, [chapterProgressMap]);
+
+  const sections = useMemo(
+    () => groupChaptersIntoSections(courseIndex.chapters, depthByChapterIdx),
+    [courseIndex.chapters, depthByChapterIdx],
+  );
+
+  // Auto-expand the section containing activeChapterIdx when it changes
+  useEffect(() => {
+    if (typeof activeChapterIdx !== 'number') return;
+    const owner = sections.find((s) =>
+      s.chapters.some((ch) => ch.idx === activeChapterIdx),
+    );
+    if (owner && owner.isCollapsible) {
+      setCollapsedSections((prev) => {
+        if (!prev.has(owner.id)) return prev;
+        const next = new Set(prev);
+        next.delete(owner.id);
+        return next;
+      });
+    }
+  }, [activeChapterIdx, sections]);
+
+  // Scroll active chapter into view
+  useEffect(() => {
+    const container = listRef.current;
+    if (!container || typeof activeChapterIdx !== 'number') return;
+    const activeEl = container.querySelector(`[data-chapter-idx="${activeChapterIdx}"]`);
+    if (activeEl instanceof HTMLElement) {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeChapterIdx]);
+
+  const normalizedFilter = filter.trim().toLowerCase();
+
+  const filteredSections = useMemo(() => {
+    if (!normalizedFilter) return sections;
+    const out: ChapterSectionGroup[] = [];
+    for (const sec of sections) {
+      const sectionMatches = sec.title.toLowerCase().includes(normalizedFilter);
+      if (sectionMatches) {
+        out.push(sec);
+        continue;
+      }
+      const matchingChapters = sec.chapters.filter(
+        (ch) =>
+          ch.title.toLowerCase().includes(normalizedFilter) ||
+          String(ch.idx + 1).includes(normalizedFilter),
+      );
+      if (matchingChapters.length > 0) {
+        const totalLines = matchingChapters.reduce((sum, ch) => sum + ch.lineCount, 0);
+        out.push({
+          ...sec,
+          chapters: matchingChapters,
+          totalLines,
+        });
+      }
+    }
+    return out;
+  }, [sections, normalizedFilter]);
+
+  const courseTotals = useMemo(() => {
+    if (!chapterProgressMap) return null;
+    let total = 0;
+    let learned = 0;
+    for (const prog of chapterProgressMap.values()) {
+      total += prog.total;
+      learned += prog.learned;
+    }
+    return { total, learned };
+  }, [chapterProgressMap]);
+
+  const toggleSection = (sectionId: string) => {
+    setCollapsedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(sectionId)) next.delete(sectionId);
+      else next.add(sectionId);
+      return next;
+    });
+  };
+
+  const toggleChapterLines = (idx: number) => {
+    setExpandedChapters((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  const submitRename = async (idx: number) => {
+    if (!onRenameChapter) return;
+    const trimmed = chapterTitleDraft.trim();
+    if (!trimmed) return;
+    await onRenameChapter(idx, trimmed);
+    setEditingChapterIdx(null);
+  };
+
+  const capColor = courseIndex.color.charAt(0).toUpperCase() + courseIndex.color.slice(1);
+
+  const renderChapterRow = (ch: ChapterMeta, insideSection: boolean) => {
+    const active = activeChapterIdx === ch.idx;
+    const isEditingTitle = editingChapterIdx === ch.idx;
+    const prog = chapterProgressMap?.get(ch.idx);
+    const totalLines = prog?.total ?? ch.lineCount;
+    const learnedCount = prog?.learned ?? 0;
+    const avgDepth = prog?.avgDepth ?? ch.avgDepth ?? null;
+    const lines = prog?.lines ?? [];
+    const linesExpanded = allowExpandVariations && expandedChapters.has(ch.idx) && lines.length > 0;
+    const pct = totalLines > 0 ? Math.min(100, Math.round((learnedCount / totalLines) * 100)) : 0;
+
+    return (
+      <div
+        key={ch.id}
+        data-chapter-idx={ch.idx}
+        aria-current={active ? 'true' : undefined}
+        className={`rounded-xl border transition-colors ${
+          insideSection ? 'ml-2' : ''
+        } ${
+          active
+            ? 'border-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30'
+            : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
+        }`}
+      >
+        <div
+          onClick={() => {
+            if (!isEditingTitle) onSelectChapter(ch.idx);
+          }}
+          className={`p-2.5 ${isEditingTitle ? '' : 'cursor-pointer'}`}
+        >
+          {isEditingTitle ? (
+            <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+              <input
+                type="text"
+                value={chapterTitleDraft}
+                onChange={(e) => setChapterTitleDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void submitRename(ch.idx);
+                  if (e.key === 'Escape') setEditingChapterIdx(null);
+                }}
+                aria-label={`Chapter ${ch.idx + 1} title`}
+                className="w-full rounded border border-emerald-500 bg-surface-control px-2 py-0.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                autoFocus
+              />
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => void submitRename(ch.idx)}
+                className="min-h-0 px-2 py-0.5"
+              >
+                Save
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => setEditingChapterIdx(null)}
+                aria-label="Cancel rename"
+                title="Cancel"
+                className="min-h-0 p-1 text-fg-muted"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-start justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectChapter(ch.idx);
+                }}
+                className="flex-1 rounded text-left text-xs font-medium leading-snug text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              >
+                {ch.title}
+              </button>
+
+              <div className="flex items-center gap-0.5 shrink-0">
+                {allowExpandVariations && lines.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleChapterLines(ch.idx);
+                    }}
+                    aria-expanded={linesExpanded}
+                    aria-label={linesExpanded ? 'Hide variations' : 'Show variations'}
+                    title={linesExpanded ? 'Hide variations' : 'Browse variations'}
+                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-muted hover:bg-surface-control hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                  >
+                    <GitBranch className="h-3 w-3" aria-hidden="true" />
+                    {linesExpanded ? (
+                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
+
+                {showRename && onRenameChapter && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingChapterIdx(ch.idx);
+                      setChapterTitleDraft(ch.title);
+                    }}
+                    title="Rename chapter"
+                    aria-label={`Rename chapter ${ch.idx + 1}`}
+                    className="min-h-0 p-1 text-fg-muted"
+                  >
+                    <Pencil className="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Variation Details Metadata Row */}
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-fg-muted">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <span>
+                {formatVariationCount(totalLines)}
+                {typeof avgDepth === 'number' && avgDepth > 0
+                  ? `, ${avgDepth.toFixed(1)} avg. depth`
+                  : ''}
+              </span>
+              {ch.isExercise && (
+                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-info-text">
+                  Exercise
+                </span>
+              )}
+              {prog && typeof prog.due === 'number' && prog.due > 0 && (
+                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-warn-text">
+                  {prog.due} due
+                </span>
+              )}
+            </div>
+
+            {prog && totalLines > 0 && (
+              <span className="font-medium tabular-nums text-fg-secondary">
+                {learnedCount}/{totalLines}
+              </span>
+            )}
+          </div>
+
+          {/* Progress Bar (when tracking learning progress) */}
+          {prog && totalLines > 0 && (
+            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-surface-control">
+              <div
+                className="h-full bg-accent transition-all"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          )}
+
+          {/* Optional Color Override (Viewer) */}
+          {showColorOverride && onColorOverride && (
+            <div className="mt-1.5 flex items-center justify-end">
+              <label
+                className="flex items-center gap-1 text-[11px] text-fg-muted"
+                title="Side to study and train in this chapter"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span>Side:</span>
+                <select
+                  aria-label={`Color override for chapter ${ch.idx + 1}`}
+                  value={ch.colorOverride ?? 'inherit'}
+                  onChange={(e) => void onColorOverride(ch.idx, e.target.value)}
+                  className="rounded border border-border-strong bg-surface-control px-1.5 py-0.5 text-[11px] text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                >
+                  <option value="inherit">Auto ({capColor})</option>
+                  <option value="white">White</option>
+                  <option value="black">Black</option>
+                  <option value="both">Both</option>
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Expanded Variations List */}
+        {linesExpanded && (
+          <ExpandedVariationsList
+            chapterIdx={ch.idx}
+            lines={lines}
+            activeLineId={active ? activeLineId : undefined}
+            learnedLineIds={learnedLineIds}
+            onSelectLine={(lineId) => onSelectLine?.(ch.idx, lineId)}
+          />
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+          Variation Details ({courseIndex.chapters.length})
+        </h2>
+        {headerRight}
+      </div>
+
+      {courseIndex.chapters.length > 4 && (
+        <div className="relative">
+          <input
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter sections or chapters..."
+            aria-label="Filter sections or chapters"
+            className="w-full rounded-lg border border-border-strong bg-surface-subtle px-2.5 py-1.5 pr-7 text-xs text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+          />
+          {filter && (
+            <button
+              type="button"
+              onClick={() => setFilter('')}
+              aria-label="Clear filter"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+
+      <div ref={listRef} className={`space-y-1.5 ${maxHeightClassName} overflow-y-auto pr-1`}>
+        {allowAllChapters && !normalizedFilter && (
+          <button
+            type="button"
+            onClick={() => onSelectChapter('all')}
+            aria-current={activeChapterIdx === 'all' ? 'true' : undefined}
+            className={`w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+              activeChapterIdx === 'all'
+                ? 'border-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30'
+                : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-fg">All Chapters</span>
+              {courseTotals && (
+                <span className="text-[11px] font-medium tabular-nums text-fg-secondary">
+                  {courseTotals.learned}/{courseTotals.total} learned
+                </span>
+              )}
+            </div>
+            {courseTotals && courseTotals.total > 0 && (
+              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-surface-control">
+                <div
+                  className="h-full bg-accent transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.round((courseTotals.learned / courseTotals.total) * 100))}%`,
+                  }}
+                />
+              </div>
+            )}
+          </button>
+        )}
+
+        {filteredSections.length === 0 ? (
+          <p className="py-4 text-center text-xs text-fg-muted">
+            No sections or chapters match &ldquo;{filter}&rdquo;.
+          </p>
+        ) : (
+          filteredSections.map((group) => {
+            if (!group.isCollapsible) {
+              return renderChapterRow(group.chapters[0]!, false);
+            }
+
+            const isCollapsed = !normalizedFilter && collapsedSections.has(group.id);
+            const hasActiveChild =
+              typeof activeChapterIdx === 'number' &&
+              group.chapters.some((c) => c.idx === activeChapterIdx);
+
+            let secLearned = 0;
+            let secTotal = 0;
+            if (chapterProgressMap) {
+              for (const ch of group.chapters) {
+                const p = chapterProgressMap.get(ch.idx);
+                if (p) {
+                  secLearned += p.learned;
+                  secTotal += p.total;
+                }
+              }
+            }
+
+            return (
+              <div key={group.id} className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => toggleSection(group.id)}
+                  aria-expanded={!isCollapsed}
+                  className={`w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                    hasActiveChild
+                      ? 'border-emerald-500/40 bg-emerald-500/5'
+                      : 'border-border bg-surface hover:bg-surface-control/50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-1.5 min-w-0">
+                      <span className="mt-0.5 text-fg-muted shrink-0">
+                        {isCollapsed ? (
+                          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+                          <span className="text-xs font-semibold text-fg leading-snug">
+                            {group.title}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-fg-muted">
+                          {group.chapters.length} chapters · {formatVariationCount(group.totalLines)}
+                          {typeof group.avgDepth === 'number' && group.avgDepth > 0
+                            ? ` · ${group.avgDepth.toFixed(1)} avg. depth`
+                            : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    {chapterProgressMap && secTotal > 0 && (
+                      <span className="shrink-0 rounded-md bg-surface-control px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-fg-secondary">
+                        {secLearned}/{secTotal}
+                      </span>
+                    )}
+                  </div>
+                </button>
+
+                {!isCollapsed && (
+                  <div className="space-y-1 border-l border-border-strong ml-2.5 pl-1">
+                    {group.chapters.map((ch) => renderChapterRow(ch, true))}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+});
+
+interface ExpandedVariationsListProps {
+  chapterIdx: number;
+  lines: EnumeratedLine[];
+  activeLineId?: string;
+  learnedLineIds?: ReadonlySet<string>;
+  onSelectLine: (lineId: string) => void;
+}
+
+function ExpandedVariationsList({
+  lines,
+  activeLineId,
+  learnedLineIds,
+  onSelectLine,
+}: ExpandedVariationsListProps) {
+  const labels = useMemo(() => computeVariationLabels(lines), [lines]);
+
+  return (
+    <div className="border-t border-border bg-surface/60 px-2 py-1.5 space-y-1 rounded-b-xl">
+      {labels.map((v) => {
+        const isSelected = activeLineId === v.lineId;
+        const isLearned = learnedLineIds?.has(v.lineId) ?? false;
+        return (
+          <button
+            key={v.lineId}
+            type="button"
+            onClick={() => onSelectLine(v.lineId)}
+            className={`w-full rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+              isSelected
+                ? 'bg-emerald-500/15 text-accent-text'
+                : 'hover:bg-surface-control text-fg-secondary'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-mono font-medium truncate">
+                {v.index}. {v.branchLabel}
+              </span>
+              <span className="flex items-center gap-1 shrink-0 text-fg-muted">
+                <span>{v.plyCount}p</span>
+                {isLearned && <Check className="h-3 w-3 text-accent-text" aria-label="Learned" />}
+              </span>
+            </div>
+            {v.commentHint && (
+              <p className="mt-0.5 text-[11px] text-fg-muted truncate">{v.commentHint}</p>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

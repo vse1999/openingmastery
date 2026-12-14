@@ -10,15 +10,15 @@ import {
   GraduationCap,
   List,
   MoreHorizontal,
-  Pencil,
   Repeat,
   RotateCcw,
-  Save,
   Swords,
   X,
 } from 'lucide-react';
 import { findNearestCourseNodeId, isScratchNodeId, playAnalysisMove } from '@shared/analysis';
 import { resolveChapterColor } from '@shared/colorDetect';
+import { computeChapterAvgDepth, groupChaptersIntoSections } from '@shared/sections';
+import { enumerateChapterLines } from '@shared/training';
 import type {
   BoardArrow,
   BoardHighlight,
@@ -28,10 +28,12 @@ import type {
   CourseNode,
 } from '@shared/types';
 import { api } from '../api/client';
+import { ChapterNavigator, type ChapterNavigatorProgress } from '../components/ChapterNavigator';
 import { ChessBoard } from '../components/ChessBoard';
 import { EnginePanel } from '../components/EnginePanel';
 import { EvalBar } from '../components/EvalBar';
 import { ExplorerPanel } from '../components/ExplorerPanel';
+import { MoveNoteCard } from '../components/MoveNoteCard';
 import { MoveTree } from '../components/MoveTree';
 import { BottomSheet, Button, buttonClasses, FeedbackBanner } from '../components/ui';
 import { useBoardSwipe } from '../hooks/useBoardSwipe';
@@ -68,6 +70,7 @@ const EMPTY_HIGHLIGHTS: BoardHighlight[] = [];
 interface ChapterSidebarProps {
   courseIndex: CourseIndex;
   activeChapterIdx: number;
+  activeChapterAvgDepth?: number | null;
   exportingCourse: boolean;
   onSelectChapter: (idx: number) => void;
   onRenameChapter: (idx: number, title: string) => Promise<void>;
@@ -78,50 +81,41 @@ interface ChapterSidebarProps {
 const ChapterSidebar = memo(function ChapterSidebar({
   courseIndex,
   activeChapterIdx,
+  activeChapterAvgDepth,
   exportingCourse,
   onSelectChapter,
   onRenameChapter,
   onColorOverride,
   onExportFullCourse,
 }: ChapterSidebarProps) {
-  const [editingChapterIdx, setEditingChapterIdx] = useState<number | null>(null);
-  const [chapterTitleDraft, setChapterTitleDraft] = useState('');
-  const [filter, setFilter] = useState('');
-  const listRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const container = listRef.current;
-    if (!container) return;
-    const activeEl = container.querySelector(`[data-chapter-idx="${activeChapterIdx}"]`);
-    if (activeEl instanceof HTMLElement) {
-      activeEl.scrollIntoView({ block: 'nearest' });
+  const progressMap = useMemo(() => {
+    const map = new Map<number, ChapterNavigatorProgress>();
+    if (typeof activeChapterAvgDepth === 'number' && activeChapterAvgDepth > 0) {
+      const ch = courseIndex.chapters[activeChapterIdx];
+      if (ch) {
+        map.set(activeChapterIdx, {
+          total: ch.lineCount,
+          learned: 0,
+          avgDepth: activeChapterAvgDepth,
+        });
+      }
     }
-  }, [activeChapterIdx]);
-
-  const submitRename = async (idx: number) => {
-    const trimmed = chapterTitleDraft.trim();
-    if (!trimmed) return;
-    await onRenameChapter(idx, trimmed);
-    setEditingChapterIdx(null);
-  };
-
-  const normalizedFilter = filter.trim().toLowerCase();
-  const visibleChapters = normalizedFilter
-    ? courseIndex.chapters.filter(
-        (ch) =>
-          ch.title.toLowerCase().includes(normalizedFilter) ||
-          String(ch.idx + 1).includes(normalizedFilter),
-      )
-    : courseIndex.chapters;
-
-  const capColor = courseIndex.color.charAt(0).toUpperCase() + courseIndex.color.slice(1);
+    return map;
+  }, [courseIndex.chapters, activeChapterIdx, activeChapterAvgDepth]);
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-          Chapters ({courseIndex.chapters.length})
-        </h2>
+    <ChapterNavigator
+      courseIndex={courseIndex}
+      activeChapterIdx={activeChapterIdx}
+      chapterProgressMap={progressMap.size > 0 ? progressMap : undefined}
+      showColorOverride={true}
+      showRename={true}
+      onSelectChapter={(idx) => {
+        if (typeof idx === 'number') onSelectChapter(idx);
+      }}
+      onRenameChapter={onRenameChapter}
+      onColorOverride={onColorOverride}
+      headerRight={
         <Button
           variant="ghost"
           size="xs"
@@ -133,153 +127,9 @@ const ChapterSidebar = memo(function ChapterSidebar({
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{exportingCourse ? 'Exporting...' : 'Course PGN'}</span>
         </Button>
-      </div>
-
-      {courseIndex.chapters.length > 5 && (
-        <div className="relative">
-          <input
-            type="text"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter chapters..."
-            aria-label="Filter chapters"
-            className="w-full rounded-lg border border-border-strong bg-surface-subtle px-2.5 py-1.5 pr-7 text-xs text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
-          />
-          {filter && (
-            <button
-              type="button"
-              onClick={() => setFilter('')}
-              aria-label="Clear chapter filter"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      )}
-
-      <div ref={listRef} className="space-y-1.5 max-h-[68vh] overflow-y-auto pr-1">
-        {visibleChapters.length === 0 ? (
-          <p className="py-4 text-center text-xs text-fg-muted">No chapters match &ldquo;{filter}&rdquo;.</p>
-        ) : (
-          visibleChapters.map((ch) => {
-            const active = ch.idx === activeChapterIdx;
-            const isEditingTitle = editingChapterIdx === ch.idx;
-            return (
-              <div
-                key={ch.id}
-                data-chapter-idx={ch.idx}
-                aria-current={active ? 'true' : undefined}
-                onClick={() => {
-                  if (!isEditingTitle) onSelectChapter(ch.idx);
-                }}
-                className={`rounded-xl border p-2.5 transition-colors ${
-                  isEditingTitle ? '' : 'cursor-pointer'
-                } ${
-                  active
-                    ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/30'
-                    : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
-                }`}
-              >
-                {isEditingTitle ? (
-                  <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                    <input
-                      type="text"
-                      value={chapterTitleDraft}
-                      onChange={(e) => setChapterTitleDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void submitRename(ch.idx);
-                        if (e.key === 'Escape') setEditingChapterIdx(null);
-                      }}
-                      aria-label={`Chapter ${ch.idx + 1} title`}
-                      className="w-full rounded border border-emerald-500 bg-surface-control px-2 py-0.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
-                      autoFocus
-                    />
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      onClick={() => void submitRename(ch.idx)}
-                      className="min-h-0 px-2 py-0.5"
-                    >
-                      Save
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setEditingChapterIdx(null)}
-                      aria-label="Cancel rename"
-                      title="Cancel"
-                      className="min-h-0 p-1 text-fg-muted"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="flex items-start justify-between gap-1">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectChapter(ch.idx);
-                      }}
-                      className="flex-1 rounded text-left text-xs font-medium leading-snug text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
-                    >
-                      <span className="text-fg-muted mr-1">{ch.idx + 1}.</span>
-                      <span>{ch.title}</span>
-                    </button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditingChapterIdx(ch.idx);
-                        setChapterTitleDraft(ch.title);
-                      }}
-                      title="Rename chapter"
-                      aria-label={`Rename chapter ${ch.idx + 1}`}
-                      className="min-h-0 p-1 text-fg-muted"
-                    >
-                      <Pencil className="h-3 w-3" aria-hidden="true" />
-                    </Button>
-                  </div>
-                )}
-
-                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-fg-muted">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span>
-                      {ch.lineCount === 1 ? '1 line' : `${ch.lineCount} lines`}
-                    </span>
-                    {ch.isExercise && (
-                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-medium text-info-text">
-                        Exercise
-                      </span>
-                    )}
-                  </div>
-                  <label
-                    className="flex items-center gap-1 shrink-0"
-                    title="Side to study and train in this chapter"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <span className="text-xs text-fg-muted">Side:</span>
-                    <select
-                      aria-label={`Color override for chapter ${ch.idx + 1}`}
-                      value={ch.colorOverride ?? 'inherit'}
-                      onChange={(e) => void onColorOverride(ch.idx, e.target.value)}
-                      className="rounded border border-border-strong bg-surface-control px-1.5 py-0.5 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
-                    >
-                      <option value="inherit">Auto ({capColor})</option>
-                      <option value="white">White</option>
-                      <option value="black">Black</option>
-                      <option value="both">Both</option>
-                    </select>
-                  </label>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-    </div>
+      }
+      maxHeightClassName="max-h-[68vh]"
+    />
   );
 });
 
@@ -303,11 +153,6 @@ export function ViewerPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'moves' | 'engine' | 'explorer'>('moves');
-
-  // Comment editing state
-  const [commentDraft, setCommentDraft] = useState('');
-  const [editingComment, setEditingComment] = useState(false);
-  const [savingComment, setSavingComment] = useState(false);
 
   // Stockfish state
   const [engineEnabled, setEngineEnabled] = useState(false);
@@ -389,13 +234,6 @@ export function ViewerPage() {
   );
   const activeNode = activeEntry?.node ?? null;
   const activeFen = activeNode?.fen ?? chapter?.startFen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-
-  useEffect(() => {
-    if (!activeNode) return;
-    const override = nodeEdits[activeNode.id];
-    setCommentDraft(override !== undefined ? override : activeNode.comments.join(' '));
-    setEditingComment(false);
-  }, [activeNode, nodeEdits]);
 
   const stockfish = useStockfish(engineEnabled, activeFen, engineDepth, multiPv);
 
@@ -526,20 +364,15 @@ export function ViewerPage() {
     setActiveNodeId(targetId);
   }, [chapter, effectiveRoot, activeNodeId]);
 
-  const handleSaveComment = async () => {
-    if (!courseId || !activeNode || !chapter || isScratchNodeId(activeNode.id)) return;
-    setSavingComment(true);
-    setActionError(null);
-    try {
-      await api.saveNodeEdit(courseId, activeNode.id, chapter.idx, commentDraft);
-      setNodeEdits((prev) => ({ ...prev, [activeNode.id]: commentDraft }));
-      setEditingComment(false);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to save comment');
-    } finally {
-      setSavingComment(false);
-    }
-  };
+  const handleSaveNote = useCallback(
+    async (nextComment: string) => {
+      if (!courseId || !activeNode || !chapter || isScratchNodeId(activeNode.id)) return;
+      setActionError(null);
+      await api.saveNodeEdit(courseId, activeNode.id, chapter.idx, nextComment);
+      setNodeEdits((prev) => ({ ...prev, [activeNode.id]: nextComment }));
+    },
+    [courseId, activeNode, chapter],
+  );
 
   const handleSelectChapter = useCallback(
     (idx: number) => {
@@ -681,6 +514,20 @@ export function ViewerPage() {
     [effectiveRoot, activeNodeId],
   );
 
+  const activeChapterAvgDepth = useMemo(() => {
+    if (!chapter) return null;
+    return computeChapterAvgDepth(enumerateChapterLines(chapter));
+  }, [chapter]);
+
+  const activeSectionTitle = useMemo(() => {
+    if (!courseIndex || !chapter) return null;
+    const groups = groupChaptersIntoSections(courseIndex.chapters);
+    const owner = groups.find(
+      (g) => g.isCollapsible && g.chapters.some((c) => c.idx === chapter.idx),
+    );
+    return owner?.title ?? null;
+  }, [courseIndex, chapter]);
+
   if (loading || (chapterLoading && !chapter)) {
     return <div className="py-16 text-center text-sm text-fg-muted">Loading study viewer...</div>;
   }
@@ -739,13 +586,48 @@ export function ViewerPage() {
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Library</span>
           </Link>
-          <h1 className="truncate text-sm sm:text-lg font-bold text-fg min-w-0">
-            <span className="hidden sm:inline">{courseIndex.name} — </span>
-            {currentMeta?.title}
-          </h1>
+          <div className="min-w-0">
+            {activeSectionTitle && (
+              <p className="hidden sm:block truncate text-[11px] font-medium text-accent-text">
+                {courseIndex.name} · {activeSectionTitle}
+              </p>
+            )}
+            <h1 className="truncate text-sm sm:text-lg font-bold text-fg min-w-0">
+              {!activeSectionTitle && (
+                <span className="hidden sm:inline">{courseIndex.name} — </span>
+              )}
+              {currentMeta?.title}
+            </h1>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {courseIndex.chapters.length > 1 && (
+            <div className="flex items-center gap-1">
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={chapter.idx <= 0}
+                onClick={() => handleSelectChapter(chapter.idx - 1)}
+                aria-label="Previous chapter"
+                title="Previous chapter"
+                className="px-1.5"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={chapter.idx >= courseIndex.chapters.length - 1}
+                onClick={() => handleSelectChapter(chapter.idx + 1)}
+                aria-label="Next chapter"
+                title="Next chapter"
+                className="px-1.5"
+              >
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          )}
           <Button
             variant="secondary"
             size="xs"
@@ -824,6 +706,7 @@ export function ViewerPage() {
           <ChapterSidebar
             courseIndex={courseIndex}
             activeChapterIdx={chapter.idx}
+            activeChapterAvgDepth={activeChapterAvgDepth}
             exportingCourse={exportingCourse}
             onSelectChapter={handleSelectChapter}
             onRenameChapter={handleChapterRename}
@@ -911,6 +794,21 @@ export function ViewerPage() {
           <p className="hidden sm:block text-center text-xs text-fg-muted">
             Shortcuts: ←/→ moves · ↑/↓ variations · F flip
           </p>
+
+          {/* Single unified note card directly under the board */}
+          {activeNode && (
+            <div className="w-full max-w-[min(68vh,560px)] mx-auto">
+              <MoveNoteCard
+                node={activeNode}
+                startFen={chapter.startFen}
+                editedComment={nodeEdits[activeNode.id]}
+                isScratch={isScratchNodeId(activeNode.id)}
+                variant="study"
+                editable={true}
+                onSaveNote={handleSaveNote}
+              />
+            </div>
+          )}
         </section>
 
         {/* Right Panel: Tabs (Moves | Engine | Explorer) + Comment Editor */}
@@ -990,7 +888,7 @@ export function ViewerPage() {
                 </div>
               )}
 
-              <div className="max-h-[42vh] overflow-y-auto pr-1">
+              <div className="max-h-[48vh] overflow-y-auto pr-1">
                 <MoveTree
                   key={chapter.id}
                   root={effectiveRoot ?? chapter.root}
@@ -1000,70 +898,6 @@ export function ViewerPage() {
                   onSelectNode={handleSelectMoveNode}
                 />
               </div>
-
-              {/* Comment Editor for active node */}
-              {activeNode && (
-                <div className="border-t border-border pt-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-fg-secondary">
-                      {activeNode.ply === 0 ? 'Chapter Note' : `Note on ${activeNode.san}`}
-                    </span>
-                    {!editingComment && !isScratchNodeId(activeNode.id) && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setEditingComment(true)}
-                        className="min-h-0 px-2 py-0.5 text-accent-text hover:bg-emerald-500/10"
-                      >
-                        <Pencil className="h-3 w-3" aria-hidden="true" />
-                        <span>Edit comment</span>
-                      </Button>
-                    )}
-                  </div>
-
-                  {isScratchNodeId(activeNode.id) ? (
-                    <p className="text-xs italic text-fg-muted">
-                      Exploratory move (not saved to course)
-                    </p>
-                  ) : editingComment ? (
-                    <div className="space-y-2">
-                      <textarea
-                        rows={3}
-                        value={commentDraft}
-                        onChange={(e) => setCommentDraft(e.target.value)}
-                        placeholder="Add your personal study note..."
-                        aria-label="Study note"
-                        className="w-full rounded-lg border border-border-strong bg-surface-control p-2 text-xs text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
-                      />
-                      <div className="flex justify-end gap-1.5">
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          onClick={() => {
-                            setEditingComment(false);
-                            setCommentDraft(nodeEdits[activeNode.id] ?? activeNode.comments.join(' '));
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          variant="primary"
-                          size="xs"
-                          disabled={savingComment}
-                          onClick={() => void handleSaveComment()}
-                        >
-                          <Save className="h-3 w-3" aria-hidden="true" />
-                          <span>{savingComment ? 'Saving...' : 'Save'}</span>
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-fg-muted min-h-[1.5rem]">
-                      {commentDraft.trim() || 'No comment on this move yet.'}
-                    </p>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -1177,6 +1011,7 @@ export function ViewerPage() {
             <ChapterSidebar
               courseIndex={courseIndex}
               activeChapterIdx={chapter.idx}
+              activeChapterAvgDepth={activeChapterAvgDepth}
               exportingCourse={exportingCourse}
               onSelectChapter={handleSelectChapter}
               onRenameChapter={handleChapterRename}

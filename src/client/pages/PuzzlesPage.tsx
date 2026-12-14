@@ -913,12 +913,12 @@ export function PuzzlesPage() {
       }
       sidePanel={
         <Card padding="md" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="hidden md:flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-fg">{activeChapterTitle}</h2>
             <span className="shrink-0 text-xs text-fg-muted">{progressText}</span>
           </div>
 
-          <p className="text-xs text-fg-secondary">{promptContent}</p>
+          <p className="hidden md:block text-xs text-fg-secondary">{promptContent}</p>
 
           {stats && (
             <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-surface-subtle p-2.5 text-center">

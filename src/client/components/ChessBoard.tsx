@@ -45,7 +45,7 @@ export const ChessBoard = memo(function ChessBoard({
   hintSquare = null,
   wrongFlashKey = 0,
   snapbackKey = 0,
-  maxSizeClassName = 'max-w-[min(68vh,560px)]',
+  maxSizeClassName = 'max-w-[min(68svh,560px)]',
   onMove,
   onTapBoard,
 }: ChessBoardProps) {

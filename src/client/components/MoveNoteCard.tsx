@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
+import { MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
 import { describeNag, formatNags } from '@shared/nags';
 import { formatMoveAtPly } from '@shared/sections';
 import type { CourseNode } from '@shared/types';
@@ -18,8 +18,6 @@ export interface MoveNoteCardProps {
   className?: string;
 }
 
-const LONG_NOTE_THRESHOLD = 320;
-
 export function MoveNoteCard({
   node,
   startFen,
@@ -29,14 +27,13 @@ export function MoveNoteCard({
   emptyMessage = 'No note on this move yet.',
   editable = false,
   onSaveNote,
-  bodyMaxHeightClassName = 'max-h-56 md:max-h-[34dvh]',
+  bodyMaxHeightClassName = 'max-h-[144px] sm:max-h-[175px] md:max-h-[26svh]',
   className = '',
 }: MoveNoteCardProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
 
   const hasPersonalEdit = editedComment !== undefined && editedComment.trim().length > 0;
   const effectiveComment =
@@ -49,7 +46,6 @@ export function MoveNoteCard({
   useEffect(() => {
     setEditing(false);
     setSaveError(null);
-    setExpanded(false);
     setDraft(editedComment !== undefined ? editedComment : (node?.comments.join(' ') ?? ''));
   }, [node?.id, editedComment, node?.comments]);
 
@@ -70,8 +66,6 @@ export function MoveNoteCard({
           .map((nag) => describeNag(nag))
           .filter((label) => !label.startsWith('NAG '))
       : [];
-
-  const isLong = effectiveComment.length > LONG_NOTE_THRESHOLD;
 
   const accentBorderClass = hasPersonalEdit
     ? 'border-l-emerald-500'
@@ -96,7 +90,7 @@ export function MoveNoteCard({
   return (
     <div
       className={[
-        'rounded-xl border border-border border-l-2 bg-surface px-3.5 py-2.5 text-fg shadow-xs',
+        'flex flex-col overflow-hidden rounded-xl border border-border border-l-2 bg-surface text-fg shadow-xs',
         accentBorderClass,
         className,
       ]
@@ -104,7 +98,7 @@ export function MoveNoteCard({
         .join(' ')}
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-border/60 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="inline-flex items-center gap-1 rounded-md bg-surface-control px-2 py-0.5 text-xs font-semibold text-fg">
             <MessageSquareText className="h-3 w-3 text-accent-text" aria-hidden="true" />
@@ -147,11 +141,13 @@ export function MoveNoteCard({
 
       {/* Body or Editor */}
       {isScratch ? (
-        <p className="mt-1.5 text-xs italic text-fg-muted">
-          Exploratory move (not saved to course)
-        </p>
+        <div className="px-3.5 py-2.5">
+          <p className="text-xs italic text-fg-muted">
+            Exploratory move (not saved to course)
+          </p>
+        </div>
       ) : editing ? (
-        <div className="mt-2 space-y-2">
+        <div className="px-3.5 py-2.5 space-y-2">
           <textarea
             rows={3}
             value={draft}
@@ -210,7 +206,9 @@ export function MoveNoteCard({
           </div>
         </div>
       ) : (
-        <div className="mt-2 space-y-2">
+        <div
+          className={`px-3.5 py-2.5 min-h-0 overflow-y-auto overscroll-contain space-y-2 ${bodyMaxHeightClassName}`}
+        >
           {preCommentsText && (
             <div className="rounded-lg border border-border bg-surface-subtle px-2.5 py-1.5 text-xs italic leading-relaxed text-fg-muted">
               <span className="font-medium not-italic text-fg-secondary">Idea before move: </span>
@@ -219,36 +217,9 @@ export function MoveNoteCard({
           )}
 
           {effectiveComment ? (
-            <div>
-              <div
-                className={`text-sm leading-relaxed text-fg-secondary overflow-y-auto ${
-                  !expanded && isLong
-                    ? `line-clamp-4 sm:line-clamp-none ${bodyMaxHeightClassName}`
-                    : 'max-h-64'
-                }`}
-              >
-                {effectiveComment}
-              </div>
-              {isLong && (
-                <button
-                  type="button"
-                  onClick={() => setExpanded((v) => !v)}
-                  className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline sm:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 rounded"
-                >
-                  {expanded ? (
-                    <>
-                      <span>Show less</span>
-                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    </>
-                  ) : (
-                    <>
-                      <span>Read full note</span>
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
+            <p className="text-sm leading-relaxed text-fg-secondary whitespace-pre-line break-words pr-1">
+              {effectiveComment}
+            </p>
           ) : (
             !preCommentsText && (
               <p className="text-xs text-fg-muted">{emptyMessage}</p>

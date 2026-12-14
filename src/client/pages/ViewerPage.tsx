@@ -7,18 +7,31 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Download,
+  GitBranch,
   GraduationCap,
   List,
+  Loader2,
   MoreHorizontal,
   Repeat,
   RotateCcw,
   Swords,
   X,
 } from 'lucide-react';
-import { findNearestCourseNodeId, isScratchNodeId, playAnalysisMove } from '@shared/analysis';
+import {
+  findNearestCourseNodeId,
+  isScratchNodeId,
+  normalizeCastlingUci,
+  playAnalysisMove,
+} from '@shared/analysis';
 import { resolveChapterColor } from '@shared/colorDetect';
+import { normalizeFenKey } from '@shared/hash';
+import {
+  exportMergedCourseToPgn,
+  getNextMovesForNode,
+  type PositionMoveOption,
+} from '@shared/mergedTree';
 import { computeChapterAvgDepth, getChapterDisplayTitle, groupChaptersIntoSections } from '@shared/sections';
-import { enumerateChapterLines } from '@shared/training';
+import { enumerateChapterLines, isUserTurn } from '@shared/training';
 import type {
   BoardArrow,
   BoardHighlight,
@@ -33,12 +46,16 @@ import { ChessBoard } from '../components/ChessBoard';
 import { EnginePanel } from '../components/EnginePanel';
 import { EvalBar } from '../components/EvalBar';
 import { ExplorerPanel } from '../components/ExplorerPanel';
+import { MergedMovesPanel } from '../components/MergedMovesPanel';
 import { MoveNoteCard } from '../components/MoveNoteCard';
 import { MoveTree } from '../components/MoveTree';
+import { TreePracticePanel } from '../components/TreePracticePanel';
 import { BottomSheet, Button, buttonClasses, FeedbackBanner } from '../components/ui';
 import { useBoardSwipe } from '../hooks/useBoardSwipe';
+import { useMergedCourse } from '../hooks/useMergedCourse';
 import { useSound } from '../hooks/useSound';
 import { useStockfish } from '../hooks/useStockfish';
+import { useTreePractice } from '../hooks/useTreePractice';
 
 interface NodeIndexEntry {
   node: CourseNode;
@@ -135,6 +152,8 @@ export function ViewerPage() {
   const rawChapterIdx = Number(searchParams.get('chapterIdx'));
   const chapterIdx = Number.isInteger(rawChapterIdx) && rawChapterIdx >= 0 ? rawChapterIdx : 0;
   const targetNodeId = searchParams.get('nodeId');
+  const isMergedMode = searchParams.get('mode') === 'merged';
+  const wantPracticeParam = searchParams.get('practice') === '1';
 
   const [courseIndex, setCourseIndex] = useState<CourseIndex | null>(null);
   const [chapter, setChapter] = useState<ChapterData | null>(null);
@@ -145,7 +164,12 @@ export function ViewerPage() {
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [rightTab, setRightTab] = useState<'moves' | 'engine' | 'explorer'>('moves');
+  const [rightTab, setRightTab] = useState<'next' | 'moves' | 'engine' | 'explorer'>('moves');
+  const [showRepertoireArrows, setShowRepertoireArrows] = useState(true);
+
+  const [mergedWorkingRoot, setMergedWorkingRoot] = useState<CourseNode | null>(null);
+  const [mergedActiveNodeId, setMergedActiveNodeId] = useState<string>('');
+  const autoStartedPracticeRef = useRef(false);
 
   // Stockfish state
   const [engineEnabled, setEngineEnabled] = useState(false);
@@ -212,36 +236,114 @@ export function ViewerPage() {
     };
   }, [courseId, chapterIdx, targetNodeId]);
 
-  const effectiveRoot = workingRoot ?? chapter?.root ?? null;
+  const merged = useMergedCourse(courseId, courseIndex, isMergedMode);
+  const practice = useTreePractice({
+    courseId: courseId ?? '',
+    courseColor: courseIndex?.color ?? 'white',
+    tree: merged.mergedTree,
+    onOrientationChange: setOrientation,
+  });
+
+  // Sync merged working root & active node when mergedTree loads or updates
+  useEffect(() => {
+    const tree = merged.mergedTree;
+    if (!isMergedMode || !tree) return;
+    setMergedWorkingRoot(tree.root);
+    setHasScratchMoves(false);
+    setMergedActiveNodeId((prev) => {
+      if (prev && tree.nodeById.has(prev)) return prev;
+      // Try to match current single-chapter node FEN in mergedTree
+      if (chapter) {
+        const chNode = indexTree(chapter.root).get(activeNodeId)?.node;
+        if (chNode) {
+          const targetKey = normalizeFenKey(chNode.fen);
+          for (const entry of tree.nodeById.values()) {
+            if (normalizeFenKey(entry.node.fen) === targetKey) {
+              return entry.node.id;
+            }
+          }
+        }
+      }
+      return tree.root.id;
+    });
+  }, [isMergedMode, merged.mergedTree, chapter, activeNodeId]);
+
+  // Auto-start practice when ?mode=merged&practice=1 is provided
+  useEffect(() => {
+    if (!isMergedMode || !wantPracticeParam || !merged.mergedTree || autoStartedPracticeRef.current) {
+      return;
+    }
+    if (merged.mergedTree.totalLines > 0) {
+      autoStartedPracticeRef.current = true;
+      practice.start(merged.mergedTree.root.id);
+    }
+  }, [isMergedMode, wantPracticeParam, merged.mergedTree, practice]);
+
+  // Stop practice and normalize rightTab when switching between chapter & merged modes
+  useEffect(() => {
+    if (!isMergedMode) {
+      if (practice.active) practice.stop();
+      setRightTab((t) => (t === 'next' ? 'moves' : t));
+    } else if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches) {
+      setRightTab('next');
+    }
+  }, [isMergedMode, practice]);
+
+  const effectiveRoot = isMergedMode
+    ? practice.active
+      ? (merged.mergedTree?.root ?? null)
+      : (mergedWorkingRoot ?? merged.mergedTree?.root ?? null)
+    : (workingRoot ?? chapter?.root ?? null);
 
   const nodeMap = useMemo(() => {
     if (!effectiveRoot) return new Map<string, NodeIndexEntry>();
     return indexTree(effectiveRoot);
   }, [effectiveRoot]);
 
+  const currentTreeActiveId = isMergedMode
+    ? practice.active
+      ? (practice.state?.currentNodeId ?? '')
+      : mergedActiveNodeId
+    : activeNodeId;
+
   const activeEntry = useMemo(
     () =>
-      nodeMap.get(activeNodeId) ??
+      nodeMap.get(currentTreeActiveId) ??
       (effectiveRoot ? { node: effectiveRoot, parent: null } : null),
-    [nodeMap, activeNodeId, effectiveRoot],
+    [nodeMap, currentTreeActiveId, effectiveRoot],
   );
-  const activeNode = activeEntry?.node ?? null;
-  const activeFen = activeNode?.fen ?? chapter?.startFen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const activeNode =
+    isMergedMode && practice.active && practice.currentNode
+      ? practice.currentNode
+      : (activeEntry?.node ?? null);
+  const activeFen =
+    activeNode?.fen ??
+    chapter?.startFen ??
+    'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-  const stockfish = useStockfish(engineEnabled, activeFen, engineDepth, multiPv);
+  const stockfish = useStockfish(engineEnabled && !practice.active, activeFen, engineDepth, multiPv);
+
+  const nextMoves: PositionMoveOption[] = useMemo(() => {
+    if (!isMergedMode || practice.active || !merged.mergedTree || !activeNode) return [];
+    return getNextMovesForNode(merged.mergedTree, activeNode.id, activeNode.fen);
+  }, [isMergedMode, practice.active, merged.mergedTree, activeNode]);
 
   const selectNode = useCallback(
     (nodeId: string, sound = true) => {
       const entry = nodeMap.get(nodeId);
       if (!entry) return;
-      setActiveNodeId(nodeId);
+      if (isMergedMode) {
+        setMergedActiveNodeId(nodeId);
+      } else {
+        setActiveNodeId(nodeId);
+      }
       if (sound && entry.node.ply > 0) {
         if (entry.node.san.includes('+') || entry.node.san.includes('#')) play('check');
         else if (entry.node.san.includes('x')) play('capture');
         else play('move');
       }
     },
-    [nodeMap, play],
+    [nodeMap, play, isMergedMode],
   );
 
   const goStart = useCallback(() => {
@@ -283,13 +385,29 @@ export function ViewerPage() {
   // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && drawerOpen) {
-        setDrawerOpen(false);
-        return;
+      if (e.key === 'Escape') {
+        if (drawerOpen) {
+          setDrawerOpen(false);
+          return;
+        }
+        if (practice.active) {
+          practice.stop();
+          return;
+        }
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (practice.active) {
+        if (e.key === 'h' || e.key === 'H') {
+          e.preventDefault();
+          practice.handleHint();
+        } else if (e.key === 'f' || e.key === 'F') {
+          setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+        }
+        return;
+      }
 
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -315,7 +433,7 @@ export function ViewerPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, goPrev, goNext, goSibling, goStart, goEnd]);
+  }, [drawerOpen, practice, goPrev, goNext, goSibling, goStart, goEnd]);
 
   const handleSelectMoveNode = useCallback(
     (id: string) => {
@@ -324,48 +442,144 @@ export function ViewerPage() {
     [selectNode],
   );
 
-  const swipeHandlers = useBoardSwipe(goNext, goPrev, { ignoreInteractiveBoard: true });
+  const swipeHandlers = useBoardSwipe(
+    practice.active ? () => {} : goNext,
+    practice.active ? () => {} : goPrev,
+    { ignoreInteractiveBoard: true },
+  );
 
   const handleBoardMove = useCallback(
     (uci: string) => {
+      if (isMergedMode && practice.active) {
+        practice.handleMove(uci);
+        return;
+      }
       if (!effectiveRoot || !activeNode) return;
+
+      if (isMergedMode) {
+        const normUci = normalizeCastlingUci(activeNode.fen, uci);
+        const direct = activeNode.children.find(
+          (c) => normalizeCastlingUci(activeNode.fen, c.uci) === normUci,
+        );
+        if (direct) {
+          selectNode(direct.id, true);
+          return;
+        }
+        const trans = nextMoves.find((m) => m.uci === normUci);
+        if (trans) {
+          selectNode(trans.targetNodeId, true);
+          return;
+        }
+      }
+
       const result = playAnalysisMove(effectiveRoot, activeNode.id, uci);
       if (!result) return;
-      if (result.created) {
-        setWorkingRoot(result.root);
-        setHasScratchMoves(true);
+      if (isMergedMode) {
+        if (result.created) {
+          setMergedWorkingRoot(result.root);
+          setHasScratchMoves(true);
+        }
+        setMergedActiveNodeId(result.nextNodeId);
+      } else {
+        if (result.created) {
+          setWorkingRoot(result.root);
+          setHasScratchMoves(true);
+        }
+        setActiveNodeId(result.nextNodeId);
       }
-      setActiveNodeId(result.nextNodeId);
       if (result.san.includes('+') || result.san.includes('#')) play('check');
       else if (result.san.includes('x')) play('capture');
       else play('move');
     },
-    [effectiveRoot, activeNode, play],
+    [isMergedMode, practice, effectiveRoot, activeNode, nextMoves, selectNode, play],
   );
 
   const handleBackToCourse = useCallback(() => {
     if (!effectiveRoot) return;
-    const targetId = findNearestCourseNodeId(effectiveRoot, activeNodeId);
+    const targetId = findNearestCourseNodeId(effectiveRoot, currentTreeActiveId);
     selectNode(targetId, false);
-  }, [effectiveRoot, activeNodeId, selectNode]);
+  }, [effectiveRoot, currentTreeActiveId, selectNode]);
 
   const handleClearAnalysis = useCallback(() => {
-    if (!chapter || !effectiveRoot) return;
-    const targetId = findNearestCourseNodeId(effectiveRoot, activeNodeId);
-    setWorkingRoot(chapter.root);
-    setHasScratchMoves(false);
-    setActiveNodeId(targetId);
-  }, [chapter, effectiveRoot, activeNodeId]);
+    if (!effectiveRoot) return;
+    const targetId = findNearestCourseNodeId(effectiveRoot, currentTreeActiveId);
+    if (isMergedMode) {
+      if (!merged.mergedTree) return;
+      setMergedWorkingRoot(merged.mergedTree.root);
+      setHasScratchMoves(false);
+      setMergedActiveNodeId(targetId);
+    } else {
+      if (!chapter) return;
+      setWorkingRoot(chapter.root);
+      setHasScratchMoves(false);
+      setActiveNodeId(targetId);
+    }
+  }, [chapter, effectiveRoot, currentTreeActiveId, isMergedMode, merged.mergedTree]);
 
   const handleSaveNote = useCallback(
     async (nextComment: string) => {
-      if (!courseId || !activeNode || !chapter || isScratchNodeId(activeNode.id)) return;
+      if (!courseId || !activeNode || isScratchNodeId(activeNode.id)) return;
       setActionError(null);
-      await api.saveNodeEdit(courseId, activeNode.id, chapter.idx, nextComment);
-      setNodeEdits((prev) => ({ ...prev, [activeNode.id]: nextComment }));
+      if (isMergedMode) {
+        const src = merged.mergedTree?.metaByNodeId.get(activeNode.id)?.sources[0];
+        if (!src) return;
+        await api.saveNodeEdit(courseId, src.originalNodeId, src.chapterIdx, nextComment);
+        merged.updateNodeEditLocal(src.originalNodeId, nextComment);
+      } else {
+        if (!chapter) return;
+        await api.saveNodeEdit(courseId, activeNode.id, chapter.idx, nextComment);
+        setNodeEdits((prev) => ({ ...prev, [activeNode.id]: nextComment }));
+      }
     },
-    [courseId, activeNode, chapter],
+    [courseId, activeNode, chapter, isMergedMode, merged],
   );
+
+  const handleModeSwitch = useCallback(
+    (nextMode: 'chapter' | 'merged') => {
+      if (nextMode === 'merged') {
+        setSearchParams({ mode: 'merged' });
+      } else {
+        practice.stop();
+        setSearchParams({ chapterIdx: String(chapterIdx) });
+      }
+    },
+    [setSearchParams, practice, chapterIdx],
+  );
+
+  const handleOpenChapterFromMerged = useCallback(
+    (targetChIdx: number, originalNodeId: string) => {
+      practice.stop();
+      setSearchParams({
+        chapterIdx: String(targetChIdx),
+        nodeId: originalNodeId,
+      });
+    },
+    [setSearchParams, practice],
+  );
+
+  const handleSelectMergedMoveOption = useCallback(
+    (opt: PositionMoveOption) => {
+      selectNode(opt.targetNodeId, true);
+    },
+    [selectNode],
+  );
+
+  const handleExportMergedPgn = useCallback(() => {
+    if (!courseIndex || !merged.mergedTree) return;
+    setActionError(null);
+    try {
+      const pgn = exportMergedCourseToPgn(courseIndex.name, merged.mergedTree);
+      const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${courseIndex.name.replace(/[^a-z0-9_-]+/gi, '_')}_merged.pgn`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to export merged PGN');
+    }
+  }, [courseIndex, merged.mergedTree]);
 
   const handleSelectChapter = useCallback(
     (idx: number) => {
@@ -466,9 +680,27 @@ export function ViewerPage() {
     }
   }, [courseId, courseIndex, exportingCourse]);
 
-  const engineBestMove = engineEnabled ? (stockfish.lines[0]?.pvUci[0] ?? '') : '';
+  const engineBestMove =
+    engineEnabled && !practice.active ? (stockfish.lines[0]?.pvUci[0] ?? '') : '';
   const arrows: BoardArrow[] = useMemo(() => {
+    if (isMergedMode && practice.active) {
+      return practice.state?.revealArrows ?? [];
+    }
     const list: BoardArrow[] = [...(activeNode?.arrows ?? [])];
+    const seenKeys = new Set(list.map((a) => `${a.orig}${a.dest}`));
+    if (isMergedMode && showRepertoireArrows && activeNode && courseIndex) {
+      const userTurn = isUserTurn(activeNode.turn, courseIndex.color);
+      const brush: BoardArrow['brush'] = userTurn ? 'green' : 'yellow';
+      for (const opt of nextMoves.slice(0, 6)) {
+        if (opt.uci.length < 4) continue;
+        const orig = opt.uci.slice(0, 2);
+        const dest = opt.uci.slice(2, 4);
+        const key = `${orig}${dest}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        list.push({ orig, dest, brush });
+      }
+    }
     if (engineBestMove.length >= 4) {
       list.push({
         orig: engineBestMove.slice(0, 2),
@@ -477,19 +709,34 @@ export function ViewerPage() {
       });
     }
     return list;
-  }, [activeNode, engineBestMove]);
+  }, [
+    isMergedMode,
+    practice.active,
+    practice.state?.revealArrows,
+    activeNode,
+    showRepertoireArrows,
+    courseIndex,
+    nextMoves,
+    engineBestMove,
+  ]);
 
-  const lastMove = useMemo<[string, string] | null>(
-    () =>
-      activeNode && activeNode.uci.length >= 4 && !activeNode.isNullMove
-        ? [activeNode.uci.slice(0, 2), activeNode.uci.slice(2, 4)]
-        : null,
-    [activeNode],
-  );
+  const lastMove = useMemo<[string, string] | null>(() => {
+    if (isMergedMode && practice.active) {
+      return practice.lastMove;
+    }
+    return activeNode && activeNode.uci.length >= 4 && !activeNode.isNullMove
+      ? [activeNode.uci.slice(0, 2), activeNode.uci.slice(2, 4)]
+      : null;
+  }, [isMergedMode, practice.active, practice.lastMove, activeNode]);
 
   const highlights = useMemo(
-    () => (activeNode?.highlights.length ? activeNode.highlights : EMPTY_HIGHLIGHTS),
-    [activeNode],
+    () =>
+      isMergedMode && practice.active
+        ? EMPTY_HIGHLIGHTS
+        : activeNode?.highlights.length
+          ? activeNode.highlights
+          : EMPTY_HIGHLIGHTS,
+    [isMergedMode, practice.active, activeNode],
   );
 
   const repertoireChildUcis = useMemo(
@@ -503,8 +750,9 @@ export function ViewerPage() {
   );
 
   const nearestCourseNodeId = useMemo(
-    () => (effectiveRoot ? findNearestCourseNodeId(effectiveRoot, activeNodeId) : activeNodeId),
-    [effectiveRoot, activeNodeId],
+    () =>
+      effectiveRoot ? findNearestCourseNodeId(effectiveRoot, currentTreeActiveId) : currentTreeActiveId,
+    [effectiveRoot, currentTreeActiveId],
   );
 
   const activeChapterAvgDepth = useMemo(() => {
@@ -543,13 +791,20 @@ export function ViewerPage() {
   const atStart = !activeEntry?.parent;
   const atEnd = !activeNode || activeNode.children.length === 0;
   const hasMoves = chapter.root.children.length > 0;
+  const mergedHasMoves = (merged.mergedTree?.totalLines ?? 0) > 0;
   const capColor = courseIndex.color.charAt(0).toUpperCase() + courseIndex.color.slice(1);
   const displayChapterTitle = currentMeta
     ? getChapterDisplayTitle(currentMeta, activeSectionTitle)
     : chapter.title;
-  const fullBreadcrumbTitle = activeSectionTitle
-    ? `${courseIndex.name} · ${activeSectionTitle} › ${displayChapterTitle}`
-    : `${courseIndex.name} — ${displayChapterTitle}`;
+  const fullBreadcrumbTitle = isMergedMode
+    ? `${courseIndex.name} — All Chapters (Merged)`
+    : activeSectionTitle
+      ? `${courseIndex.name} · ${activeSectionTitle} › ${displayChapterTitle}`
+      : `${courseIndex.name} — ${displayChapterTitle}`;
+
+  const boardInteractive = isMergedMode && practice.active
+    ? practice.isUserNext && practice.state?.phase === 'playing'
+    : true;
 
   return (
     <div className="space-y-2.5">
@@ -587,7 +842,7 @@ export function ViewerPage() {
             <span className="hidden sm:inline">Library</span>
           </Link>
 
-          {courseIndex.chapters.length > 1 && (
+          {!isMergedMode && courseIndex.chapters.length > 1 && (
             <div className="flex items-center gap-1 shrink-0">
               <Button
                 variant="secondary"
@@ -616,7 +871,15 @@ export function ViewerPage() {
 
           <div className="min-w-0 flex-1" title={fullBreadcrumbTitle}>
             <h1 className="truncate text-sm sm:text-base font-bold text-fg min-w-0">
-              {activeSectionTitle ? (
+              {isMergedMode ? (
+                <>
+                  <span>{courseIndex.name}</span>
+                  <span className="hidden md:inline text-fg-muted font-medium">
+                    {' '}
+                    · All Chapters
+                  </span>
+                </>
+              ) : activeSectionTitle ? (
                 <>
                   <span className="hidden md:inline text-fg-muted font-medium">
                     {activeSectionTitle} ›{' '}
@@ -636,39 +899,74 @@ export function ViewerPage() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <label
-            className="hidden sm:flex items-center gap-1 text-xs text-fg-muted"
-            title="Side to study and train in this chapter"
+          {/* Chapter vs All Chapters (Merged) Toggle */}
+          <div
+            role="group"
+            aria-label="Study view mode"
+            className="grid grid-cols-2 gap-0.5 rounded-xl border border-border bg-surface-subtle p-0.5 text-xs font-medium shrink-0"
           >
-            <span>Side:</span>
-            <select
-              aria-label={`Color override for chapter ${chapter.idx + 1}`}
-              value={currentMeta?.colorOverride ?? 'inherit'}
-              onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
-              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            <button
+              type="button"
+              onClick={() => handleModeSwitch('chapter')}
+              className={`rounded-lg px-2 py-1 transition-colors cursor-pointer ${
+                !isMergedMode
+                  ? 'bg-accent text-accent-fg font-semibold'
+                  : 'text-fg-muted hover:text-fg'
+              }`}
             >
-              <option value="inherit">Auto ({capColor})</option>
-              <option value="white">White</option>
-              <option value="black">Black</option>
-              <option value="both">Both</option>
-            </select>
-          </label>
+              Chapter
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeSwitch('merged')}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 transition-colors cursor-pointer ${
+                isMergedMode
+                  ? 'bg-accent text-accent-fg font-semibold'
+                  : 'text-fg-muted hover:text-fg'
+              }`}
+            >
+              <GitBranch className="h-3 w-3 hidden sm:inline" aria-hidden="true" />
+              <span>All Chapters</span>
+            </button>
+          </div>
 
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={() => setDrawerOpen(true)}
-            className="lg:hidden"
-          >
-            <List className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>
-              Chapters
-              <span className="hidden sm:inline">
-                {' '}
-                ({chapter.idx + 1}/{courseIndex.chapters.length})
+          {!isMergedMode && (
+            <label
+              className="hidden sm:flex items-center gap-1 text-xs text-fg-muted"
+              title="Side to study and train in this chapter"
+            >
+              <span>Side:</span>
+              <select
+                aria-label={`Color override for chapter ${chapter.idx + 1}`}
+                value={currentMeta?.colorOverride ?? 'inherit'}
+                onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
+                className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              >
+                <option value="inherit">Auto ({capColor})</option>
+                <option value="white">White</option>
+                <option value="black">Black</option>
+                <option value="both">Both</option>
+              </select>
+            </label>
+          )}
+
+          {!isMergedMode && (
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => setDrawerOpen(true)}
+              className="lg:hidden"
+            >
+              <List className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                Chapters
+                <span className="hidden sm:inline">
+                  {' '}
+                  ({chapter.idx + 1}/{courseIndex.chapters.length})
+                </span>
               </span>
-            </span>
-          </Button>
+            </Button>
+          )}
 
           {/* Mobile secondary actions trigger */}
           <Button
@@ -684,69 +982,163 @@ export function ViewerPage() {
           </Button>
 
           {/* Desktop/tablet inline secondary actions */}
-          <div className="hidden sm:flex sm:items-center sm:gap-1.5">
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => void handleExportChapter()}
-              title="Export current chapter PGN"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden xl:inline">Export</span>
-            </Button>
-            <Button
-              variant="primary"
-              size="xs"
-              disabled={!hasMoves}
-              title={!hasMoves ? 'No moves in this chapter' : 'Start learning from here'}
-              onClick={() =>
-                navigate(
-                  `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
-                )
-              }
-            >
-              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Learn</span>
-            </Button>
-            <Button
-              variant="warn"
-              size="xs"
-              disabled={!hasMoves}
-              title={!hasMoves ? 'No moves in this chapter' : 'Drill this line'}
-              onClick={() =>
-                navigate(
-                  `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
-                )
-              }
-            >
-              <Swords className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Drill</span>
-            </Button>
-          </div>
+          {isMergedMode ? (
+            <div className="hidden sm:flex sm:items-center sm:gap-1.5">
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!merged.mergedTree}
+                onClick={handleExportMergedPgn}
+                title="Export merged course PGN"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden xl:inline">Merged PGN</span>
+              </Button>
+              {!practice.active && (
+                <Button
+                  variant="warn"
+                  size="xs"
+                  disabled={!mergedHasMoves}
+                  title={!mergedHasMoves ? 'No moves to practice' : 'Practice variations from here'}
+                  onClick={() => {
+                    if (merged.mergedTree) {
+                      practice.start(
+                        nearestCourseNodeId || merged.mergedTree.root.id,
+                        courseIndex.color === 'both' ? orientation : undefined,
+                      );
+                    }
+                  }}
+                >
+                  <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Practice</span>
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="hidden sm:flex sm:items-center sm:gap-1.5">
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => void handleExportChapter()}
+                title="Export current chapter PGN"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden xl:inline">Export</span>
+              </Button>
+              <Button
+                variant="primary"
+                size="xs"
+                disabled={!hasMoves}
+                title={!hasMoves ? 'No moves in this chapter' : 'Start learning from here'}
+                onClick={() =>
+                  navigate(
+                    `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
+                  )
+                }
+              >
+                <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Learn</span>
+              </Button>
+              <Button
+                variant="warn"
+                size="xs"
+                disabled={!hasMoves}
+                title={!hasMoves ? 'No moves in this chapter' : 'Drill this line'}
+                onClick={() =>
+                  navigate(
+                    `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
+                  )
+                }
+              >
+                <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Drill</span>
+              </Button>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Zero-Scroll 3-Column Desktop Cockpit / Stacked Mobile Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)_390px] xl:grid-cols-[310px_minmax(0,1fr)_430px] lg:grid-rows-[auto_minmax(0,1fr)] gap-3 lg:gap-4 lg:h-[calc(100dvh-7.75rem)] items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)_390px] xl:grid-cols-[310px_minmax(0,1fr)_430px] lg:grid-rows-[minmax(0,1fr)_auto] gap-3 lg:gap-4 lg:h-[calc(100svh-8.5rem)] items-stretch">
         {/* Left Sidebar (Desktop) */}
         <aside className="hidden lg:flex lg:flex-col lg:col-start-1 lg:row-start-1 lg:row-span-2 min-h-0 rounded-2xl border border-border bg-surface p-3">
-          <ChapterSidebar
-            courseIndex={courseIndex}
-            activeChapterIdx={chapter.idx}
-            activeChapterAvgDepth={activeChapterAvgDepth}
-            exportingCourse={exportingCourse}
-            fillHeight={true}
-            onSelectChapter={handleSelectChapter}
-            onRenameChapter={handleChapterRename}
-            onExportFullCourse={handleExportFullCourse}
-          />
+          {isMergedMode ? (
+            merged.loading ? (
+              <div className="flex flex-1 items-center justify-center gap-2 text-xs text-fg-muted">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span>Merging all chapters...</span>
+              </div>
+            ) : merged.error ? (
+              <FeedbackBanner kind="error" compact>
+                {merged.error}
+              </FeedbackBanner>
+            ) : practice.active && merged.mergedTree && practice.state ? (
+              <TreePracticePanel
+                tree={merged.mergedTree}
+                state={practice.state}
+                isUserNext={practice.isUserNext}
+                remainingBranches={practice.remainingBranches}
+                canChangeSide={practice.canChangeSide}
+                updateFsrs={practice.updateFsrs}
+                fsrsLoading={practice.fsrsLoading}
+                onHint={practice.handleHint}
+                onNextSparring={practice.nextSparringLine}
+                onRestart={practice.restart}
+                onExit={practice.stop}
+                onStrategyChange={practice.setStrategy}
+                onSideChange={practice.setSide}
+                onToggleFsrs={practice.setUpdateFsrs}
+                onInspectNode={(nodeId) => {
+                  practice.stop();
+                  setMergedActiveNodeId(nodeId);
+                }}
+                onPracticeAlternative={practice.practiceAlternative}
+              />
+            ) : merged.mergedTree && activeNode ? (
+              <MergedMovesPanel
+                moves={nextMoves}
+                activeNode={activeNode}
+                courseColor={courseIndex.color}
+                showArrows={showRepertoireArrows}
+                onToggleArrows={() => setShowRepertoireArrows((v) => !v)}
+                onSelectMove={handleSelectMergedMoveOption}
+                onOpenChapter={handleOpenChapterFromMerged}
+                onStartPractice={() => {
+                  if (merged.mergedTree) {
+                    practice.start(
+                      nearestCourseNodeId || merged.mergedTree.root.id,
+                      courseIndex.color === 'both' ? orientation : undefined,
+                    );
+                  }
+                }}
+                canPractice={mergedHasMoves}
+                summaryStats={{
+                  includedChapters: merged.mergedTree.includedChapterCount,
+                  skippedExercises: merged.mergedTree.skippedExerciseCount,
+                  totalLines: merged.mergedTree.totalLines,
+                }}
+                fillHeight={true}
+              />
+            ) : null
+          ) : (
+            <ChapterSidebar
+              courseIndex={courseIndex}
+              activeChapterIdx={chapter.idx}
+              activeChapterAvgDepth={activeChapterAvgDepth}
+              exportingCourse={exportingCourse}
+              fillHeight={true}
+              onSelectChapter={handleSelectChapter}
+              onRenameChapter={handleChapterRename}
+              onExportFullCourse={handleExportFullCourse}
+            />
+          )}
         </aside>
 
         {/* Center Board + EvalBar + Thumb Controls */}
         <section className="lg:col-start-2 lg:row-start-1 lg:row-span-2 flex flex-col items-center justify-center gap-2 min-w-0">
-          <div className="flex items-stretch gap-2 w-full max-w-[min(50dvh,440px)] sm:max-w-[min(54dvh,500px)] lg:max-w-[min(calc(100dvh-12rem),580px)] mx-auto">
+          <div className="flex items-stretch gap-2 w-full max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] lg:max-w-[min(calc(100svh-12.5rem),560px)] mx-auto">
             <EvalBar
-              enabled={engineEnabled}
+              enabled={engineEnabled && !practice.active}
               topLine={stockfish.lines[0]}
               orientation={orientation}
             />
@@ -754,28 +1146,60 @@ export function ViewerPage() {
               <ChessBoard
                 fen={activeFen}
                 orientation={orientation}
-                interactive={true}
+                interactive={boardInteractive}
                 lastMove={lastMove}
                 arrows={arrows}
                 highlights={highlights}
+                hintSquare={isMergedMode && practice.active ? practice.state?.hintSquare : null}
+                wrongFlashKey={isMergedMode && practice.active ? practice.wrongFlashKey : 0}
+                snapbackKey={isMergedMode && practice.active ? practice.snapbackKey : 0}
                 maxSizeClassName="max-w-none"
                 onMove={handleBoardMove}
               />
             </div>
           </div>
 
-          {/* Thumb-friendly Navigation Controls */}
-          <div
-            className="grid grid-cols-5 gap-1.5 w-full max-w-[min(50dvh,440px)] sm:max-w-[min(54dvh,500px)] lg:max-w-[min(calc(100dvh-12rem),580px)] mx-auto"
-            {...swipeHandlers}
-          >
+          {/* Mobile TreePracticePanel right below board when practicing */}
+          {isMergedMode && practice.active && merged.mergedTree && practice.state && (
+            <div className="lg:hidden w-full rounded-2xl border border-border bg-surface p-3">
+              <TreePracticePanel
+                tree={merged.mergedTree}
+                state={practice.state}
+                isUserNext={practice.isUserNext}
+                remainingBranches={practice.remainingBranches}
+                canChangeSide={practice.canChangeSide}
+                updateFsrs={practice.updateFsrs}
+                fsrsLoading={practice.fsrsLoading}
+                onHint={practice.handleHint}
+                onNextSparring={practice.nextSparringLine}
+                onRestart={practice.restart}
+                onExit={practice.stop}
+                onStrategyChange={practice.setStrategy}
+                onSideChange={practice.setSide}
+                onToggleFsrs={practice.setUpdateFsrs}
+                onInspectNode={(nodeId) => {
+                  practice.stop();
+                  setMergedActiveNodeId(nodeId);
+                }}
+                onPracticeAlternative={practice.practiceAlternative}
+              />
+            </div>
+          )}
+
+          {/* Thumb-friendly Navigation Controls (hidden during practice) */}
+          {!practice.active && (
+            <>
+              <div
+                className="grid grid-cols-5 gap-1.5 w-full max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] lg:max-w-[min(calc(100svh-12.5rem),560px)] mx-auto"
+                {...swipeHandlers}
+              >
             <button
               type="button"
               disabled={atStart}
               onClick={goStart}
               aria-label="Start of chapter"
               title="Start of chapter (Home)"
-              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronsLeft className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -785,7 +1209,7 @@ export function ViewerPage() {
               onClick={goPrev}
               aria-label="Previous move"
               title="Previous move (←)"
-              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronLeft className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -794,7 +1218,7 @@ export function ViewerPage() {
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
               aria-label="Flip board"
               title="Flip board (F)"
-              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <Repeat className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -804,7 +1228,7 @@ export function ViewerPage() {
               onClick={goNext}
               aria-label="Next move"
               title="Next move (→)"
-              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronRight className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -814,39 +1238,69 @@ export function ViewerPage() {
               onClick={goEnd}
               aria-label="End of mainline"
               title="End of mainline (End)"
-              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronsRight className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </div>
-          <p className="hidden lg:block text-center text-[11px] text-fg-muted">
-            Shortcuts: ←/→ moves · ↑/↓ variations · F flip
-          </p>
+              </button>
+            </div>
+            <p className="hidden lg:block text-center text-[11px] text-fg-muted">
+              Shortcuts: ←/→ moves · ↑/↓ variations · F flip
+            </p>
+            </>
+          )}
+          {practice.active && (
+            <p className="hidden lg:block text-center text-[11px] text-fg-muted">
+              Shortcuts: H hint · F flip · Esc exit practice
+            </p>
+          )}
         </section>
 
-        {/* Active Move Note Card — directly under board on mobile, top-right beside board on desktop */}
+        {/* Active Move Note Card — directly under board on mobile, expands to fill top-right on desktop */}
         {activeNode && (
-          <div className="lg:col-start-3 lg:row-start-1 min-w-0">
+          <div className="lg:col-start-3 lg:row-start-1 min-w-0 min-h-0 flex flex-col">
             <MoveNoteCard
               node={activeNode}
-              startFen={chapter.startFen}
-              editedComment={nodeEdits[activeNode.id]}
+              startFen={isMergedMode ? merged.mergedTree?.root.fen : chapter.startFen}
+              editedComment={isMergedMode ? undefined : nodeEdits[activeNode.id]}
               isScratch={isScratchNodeId(activeNode.id)}
-              variant="study"
-              editable={true}
-              bodyMaxHeightClassName="max-h-48 lg:max-h-[26dvh]"
+              variant={practice.active ? 'recall' : 'study'}
+              editable={
+                !practice.active &&
+                (!isMergedMode ||
+                  Boolean(merged.mergedTree?.metaByNodeId.get(activeNode.id)?.sources.length))
+              }
+              className="lg:h-full"
+              bodyMaxHeightClassName="max-h-[136px] sm:max-h-[170px] lg:max-h-none lg:flex-1"
               onSaveNote={handleSaveNote}
             />
           </div>
         )}
 
         {/* Right Panel Bottom: Tabs (Moves | Engine | Explorer) filling remaining height */}
+        {!practice.active && (
         <section className="lg:col-start-3 lg:row-start-2 min-h-0 flex flex-col rounded-2xl border border-border bg-surface p-3 gap-2.5">
           <div
             role="tablist"
             aria-label="Study tools"
-            className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium shrink-0"
+            className={`grid gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium shrink-0 ${
+              isMergedMode ? 'grid-cols-4 lg:grid-cols-3' : 'grid-cols-3'
+            }`}
           >
+            {isMergedMode && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rightTab === 'next'}
+                onClick={() => setRightTab('next')}
+                className={`lg:hidden rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                  rightTab === 'next'
+                    ? 'bg-accent text-accent-fg font-semibold'
+                    : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                Next
+              </button>
+            )}
             <button
               type="button"
               role="tab"
@@ -858,7 +1312,7 @@ export function ViewerPage() {
                   : 'text-fg-muted hover:text-fg'
               }`}
             >
-              Moves
+              {isMergedMode ? 'Tree' : 'Moves'}
             </button>
             <button
               type="button"
@@ -888,14 +1342,48 @@ export function ViewerPage() {
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 max-h-[45dvh] lg:max-h-none overflow-y-auto pr-1">
-            {rightTab === 'moves' && (
-              <div className="space-y-2.5">
-                {(hasScratchMoves || isScratchNodeId(activeNodeId)) && (
+          <div
+            className={`min-h-0 overflow-y-auto pr-1 ${
+              rightTab === 'moves'
+                ? 'max-h-[42svh] lg:max-h-[26svh]'
+                : 'max-h-[42svh] lg:max-h-[36svh]'
+            }`}
+          >
+            {isMergedMode && rightTab === 'next' && merged.mergedTree && activeNode && (
+              <div className="lg:hidden">
+                <MergedMovesPanel
+                  moves={nextMoves}
+                  activeNode={activeNode}
+                  courseColor={courseIndex.color}
+                  showArrows={showRepertoireArrows}
+                  onToggleArrows={() => setShowRepertoireArrows((v) => !v)}
+                  onSelectMove={handleSelectMergedMoveOption}
+                  onOpenChapter={handleOpenChapterFromMerged}
+                  onStartPractice={() => {
+                    if (merged.mergedTree) {
+                      practice.start(
+                        nearestCourseNodeId || merged.mergedTree.root.id,
+                        courseIndex.color === 'both' ? orientation : undefined,
+                      );
+                    }
+                  }}
+                  canPractice={mergedHasMoves}
+                  summaryStats={{
+                    includedChapters: merged.mergedTree.includedChapterCount,
+                    skippedExercises: merged.mergedTree.skippedExerciseCount,
+                    totalLines: merged.mergedTree.totalLines,
+                  }}
+                />
+              </div>
+            )}
+
+            {(rightTab === 'moves' || (isMergedMode && rightTab === 'next')) && (
+              <div className={rightTab === 'next' ? 'hidden lg:block space-y-2.5' : 'space-y-2.5'}>
+                {(hasScratchMoves || isScratchNodeId(currentTreeActiveId)) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-xs">
                     <span className="font-medium text-info-text">Analysis mode</span>
                     <div className="flex items-center gap-1.5">
-                      {isScratchNodeId(activeNodeId) && (
+                      {isScratchNodeId(currentTreeActiveId) && (
                         <Button
                           variant="secondary"
                           size="xs"
@@ -918,14 +1406,22 @@ export function ViewerPage() {
                   </div>
                 )}
 
-                <MoveTree
-                  key={chapter.id}
-                  root={effectiveRoot ?? chapter.root}
-                  startFen={chapter.startFen}
-                  activeNodeId={activeNodeId}
-                  nodeEdits={nodeEdits}
-                  onSelectNode={handleSelectMoveNode}
-                />
+                {isMergedMode && merged.loading ? (
+                  <div className="flex items-center justify-center gap-2 py-6 text-xs text-fg-muted">
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    <span>Loading merged move tree...</span>
+                  </div>
+                ) : effectiveRoot ? (
+                  <MoveTree
+                    key={isMergedMode ? `merged-${courseIndex.id}` : chapter.id}
+                    root={effectiveRoot}
+                    startFen={isMergedMode ? merged.mergedTree?.root.fen : chapter.startFen}
+                    activeNodeId={currentTreeActiveId}
+                    nodeEdits={isMergedMode ? {} : nodeEdits}
+                    defaultCollapsed={isMergedMode}
+                    onSelectNode={handleSelectMoveNode}
+                  />
+                ) : null}
               </div>
             )}
 
@@ -953,14 +1449,54 @@ export function ViewerPage() {
             )}
           </div>
         </section>
+        )}
       </div>
 
-      {/* Mobile Chapter Actions Sheet */}
+      {/* Mobile Chapter / Merged Actions Sheet */}
       <BottomSheet
         open={actionsOpen}
         onClose={() => setActionsOpen(false)}
-        title="Chapter Actions"
+        title={isMergedMode ? 'All Chapters Actions' : 'Chapter Actions'}
       >
+        {isMergedMode ? (
+          <div className="space-y-2">
+            {!practice.active && (
+              <Button
+                variant="warn"
+                size="md"
+                fullWidth
+                disabled={!mergedHasMoves}
+                onClick={() => {
+                  setActionsOpen(false);
+                  if (merged.mergedTree) {
+                    practice.start(
+                      nearestCourseNodeId || merged.mergedTree.root.id,
+                      courseIndex.color === 'both' ? orientation : undefined,
+                    );
+                  }
+                }}
+                className="justify-start"
+              >
+                <Swords className="h-4 w-4" aria-hidden="true" />
+                <span>Practice variations from here</span>
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              disabled={!merged.mergedTree}
+              onClick={() => {
+                setActionsOpen(false);
+                handleExportMergedPgn();
+              }}
+              className="justify-start"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Export Merged PGN</span>
+            </Button>
+          </div>
+        ) : (
         <div className="space-y-3">
           <label className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs">
             <span className="font-medium text-fg-muted">Study side:</span>
@@ -1026,6 +1562,7 @@ export function ViewerPage() {
             </Button>
           </div>
         </div>
+        )}
       </BottomSheet>
 
       {/* Mobile Chapters Drawer */}

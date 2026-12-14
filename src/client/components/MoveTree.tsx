@@ -10,6 +10,7 @@ interface MoveTreeProps {
   nodeEdits: Record<string, string>;
   startFen?: string;
   showInlineComments?: boolean;
+  defaultCollapsed?: boolean;
   onSelectNode: (nodeId: string) => void;
 }
 
@@ -338,9 +339,22 @@ export const MoveTree = memo(function MoveTree({
   nodeEdits,
   startFen,
   showInlineComments,
+  defaultCollapsed = false,
   onSelectNode,
 }: MoveTreeProps) {
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const { allVariationIds, ancestorVariationsById, parentById } = useMemo(
+    () => buildTreeIndexData(root),
+    [root],
+  );
+
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => {
+    if (!defaultCollapsed) return new Set();
+    const initial = new Set(allVariationIds);
+    for (const id of ancestorVariationsById.get(activeNodeId) ?? []) {
+      initial.delete(id);
+    }
+    return initial;
+  });
   const [internalInlineComments, setInternalInlineComments] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -360,13 +374,18 @@ export const MoveTree = memo(function MoveTree({
   }, [startFen, root.fen]);
 
   useEffect(() => {
-    setCollapsedIds(new Set());
-  }, [root.id]);
-
-  const { allVariationIds, ancestorVariationsById, parentById } = useMemo(
-    () => buildTreeIndexData(root),
-    [root],
-  );
+    if (!defaultCollapsed) {
+      setCollapsedIds(new Set());
+      return;
+    }
+    const next = new Set(allVariationIds);
+    for (const id of ancestorVariationsById.get(activeNodeId) ?? []) {
+      next.delete(id);
+    }
+    setCollapsedIds(next);
+    // Only reset collapsed state when the tree root or defaultCollapsed mode changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root.id, defaultCollapsed]);
 
   const activePathIds = useMemo(() => {
     const set = new Set<string>();

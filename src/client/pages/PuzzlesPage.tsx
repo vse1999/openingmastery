@@ -861,7 +861,7 @@ export function PuzzlesPage() {
           hintSquare={hintSquare}
           wrongFlashKey={wrongFlashKey}
           snapbackKey={snapbackKey}
-          maxSizeClassName="max-w-[min(48dvh,420px)] sm:max-w-[min(54dvh,480px)] md:max-w-[min(calc(100dvh-11.5rem),580px)]"
+          maxSizeClassName="max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] md:max-w-[min(calc(100svh-11.5rem),560px)]"
           onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
         />
       }

@@ -557,6 +557,15 @@ export function LearnPage() {
     </div>
   );
 
+  const hasActiveRecallNote =
+    currentNode.ply > 0 &&
+    Boolean(
+      (nodeEdits[currentNode.id] !== undefined
+        ? nodeEdits[currentNode.id]!.trim()
+        : currentNode.comments.join(' ').trim()) ||
+        (nodeEdits[currentNode.id] === undefined && currentNode.preComments.join(' ').trim()),
+    );
+
   // Single, non-duplicated note & feedback strip directly under the board on mobile,
   // and at the top of the right column beside the board on desktop
   const feedbackStrip =
@@ -567,12 +576,13 @@ export function LearnPage() {
         editedComment={nodeEdits[currentNode.id]}
         variant="show"
         editable={true}
-        bodyMaxHeightClassName="max-h-40 md:max-h-[28dvh]"
+        className="md:h-full"
+        bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-none md:flex-1"
         emptyMessage="Study this move, then tap the board or press Next Move."
         onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
       />
     ) : (
-      <div className="space-y-2">
+      <div className="flex flex-col gap-2 min-h-0 md:h-full">
         {session.feedback && (
           <FeedbackBanner kind={session.feedback.kind} compact>
             {session.feedback.text}
@@ -585,7 +595,8 @@ export function LearnPage() {
             editedComment={nodeEdits[currentNode.id]}
             variant="recall"
             editable={true}
-            bodyMaxHeightClassName="max-h-40 md:max-h-[28dvh]"
+            className="md:flex-1 min-h-0"
+            bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-none md:flex-1"
             onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
           />
         )}
@@ -692,7 +703,14 @@ export function LearnPage() {
     session.phase === 'recall' ? Math.max(0, currentLine.nodes.length - session.stepIdx) : 0;
 
   const sidePanel = (
-    <Card padding="md" className="flex-1 min-h-0 flex flex-col gap-3">
+    <Card
+      padding="md"
+      className={
+        sideTab === 'chapters'
+          ? 'flex-1 min-h-0 flex flex-col gap-3'
+          : 'flex flex-col gap-2.5'
+      }
+    >
       {/* Desktop-only sidePanel tabs (Current Line | Chapters) */}
       <div
         role="tablist"
@@ -736,8 +754,8 @@ export function LearnPage() {
       <div
         className={
           sideTab === 'chapters'
-            ? 'md:hidden space-y-3'
-            : 'flex-1 min-h-0 flex flex-col justify-between gap-3 overflow-y-auto'
+            ? 'md:hidden space-y-2.5'
+            : 'min-h-0 flex flex-col gap-2.5 md:max-h-[26svh] overflow-y-auto'
         }
       >
         <div className="space-y-3">
@@ -894,6 +912,9 @@ export function LearnPage() {
         statusBadge={statusBadge}
         syncStatus={<SyncStatusPill />}
         hideFeedbackOnDesktop={sideTab === 'chapters'}
+        expandFeedbackOnDesktop={
+          (session.phase === 'show' || hasActiveRecallNote) && sideTab !== 'chapters'
+        }
         topBanner={
           session.commitError ? (
             <FeedbackBanner
@@ -920,7 +941,7 @@ export function LearnPage() {
             hintSquare={session.hintSquare}
             wrongFlashKey={session.wrongFlashKey}
             snapbackKey={session.snapbackKey}
-            maxSizeClassName="max-w-[min(46dvh,420px)] sm:max-w-[min(52dvh,480px)] md:max-w-[min(calc(100dvh-10rem),600px)]"
+            maxSizeClassName="max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] md:max-w-[min(calc(100svh-10.5rem),580px)]"
             onMove={session.handleMove}
             onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
           />

@@ -481,6 +481,7 @@ export function ReviewPage() {
           node={currentNode}
           startFen={currentLine.startFen}
           variant="recall"
+          bodyMaxHeightClassName="max-h-[136px] sm:max-h-[170px] md:max-h-[24svh]"
         />
       )}
     </div>
@@ -625,7 +626,7 @@ export function ReviewPage() {
           hintSquare={session.hintSquare}
           wrongFlashKey={session.wrongFlashKey}
           snapbackKey={session.snapbackKey}
-          maxSizeClassName="max-w-[min(48dvh,420px)] sm:max-w-[min(54dvh,480px)] md:max-w-[min(calc(100dvh-11rem),580px)]"
+          maxSizeClassName="max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] md:max-w-[min(calc(100svh-11rem),560px)]"
           onMove={session.handleMove}
         />
       }

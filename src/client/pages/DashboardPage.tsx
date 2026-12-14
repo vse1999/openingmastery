@@ -10,6 +10,7 @@ import {
   Download,
   Flame,
   FolderOpen,
+  GitBranch,
   GraduationCap,
   Loader2,
   Pencil,
@@ -470,6 +471,19 @@ export function DashboardPage() {
                         <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Study</span>
                       </Link>
+                      {course.lineCount > 0 && (
+                        <Link
+                          to={`/viewer/${course.id}?mode=merged`}
+                          title="View all chapters merged in one tree"
+                          className={buttonClasses({
+                            variant: 'secondary',
+                            size: 'xs',
+                          })}
+                        >
+                          <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Tree</span>
+                        </Link>
+                      )}
                       {course.dueToday === 0 && (
                         <Link
                           to={`/review?courseId=${course.id}`}

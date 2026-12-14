@@ -20,6 +20,7 @@ export interface TrainerLayoutProps {
   board: ReactNode;
   feedbackStrip?: ReactNode;
   hideFeedbackOnDesktop?: boolean;
+  expandFeedbackOnDesktop?: boolean;
   actionBar: ReactNode;
   sidePanel?: ReactNode;
   focusMode?: boolean;
@@ -41,6 +42,7 @@ export function TrainerLayout({
   board,
   feedbackStrip,
   hideFeedbackOnDesktop = false,
+  expandFeedbackOnDesktop = false,
   actionBar,
   sidePanel,
   focusMode = true,
@@ -50,6 +52,12 @@ export function TrainerLayout({
 
   const hasFilterSheet = Boolean(filterContent);
   const hasDesktopInlineFilters = Boolean(desktopFilters);
+
+  const desktopGridRowsClass = hideFeedbackOnDesktop
+    ? 'md:grid-rows-[minmax(0,1fr)_auto]'
+    : expandFeedbackOnDesktop
+      ? 'md:grid-rows-[minmax(0,1fr)_auto_auto]'
+      : 'md:grid-rows-[auto_minmax(0,1fr)_auto]';
 
   return (
     <div className="space-y-2 md:space-y-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
@@ -126,9 +134,15 @@ export function TrainerLayout({
       {topBanner && <div>{topBanner}</div>}
 
       {/* Zero-Scroll 2-Column Desktop Cockpit / Stacked Mobile Layout */}
-      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] md:grid-rows-[auto_minmax(0,1fr)_auto] gap-2.5 md:gap-4 md:h-[calc(100dvh-7.75rem)] items-stretch">
+      <div
+        className={`grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] ${desktopGridRowsClass} gap-2.5 md:gap-4 md:h-[calc(100svh-8.75rem)] items-stretch`}
+      >
         {/* Chessboard (Left Column, full height on desktop) */}
-        <div className="md:col-start-1 md:row-start-1 md:row-span-3 flex flex-col items-center justify-center min-w-0">
+        <div
+          className={`md:col-start-1 md:row-start-1 ${
+            hideFeedbackOnDesktop ? 'md:row-span-2' : 'md:row-span-3'
+          } flex flex-col items-center justify-center min-w-0`}
+        >
           <div className="w-full">{board}</div>
         </div>
 
@@ -137,21 +151,33 @@ export function TrainerLayout({
           aria-live="polite"
           aria-atomic="true"
           className={`md:col-start-2 md:row-start-1 min-w-0 ${
-            hideFeedbackOnDesktop ? 'md:hidden' : ''
+            hideFeedbackOnDesktop
+              ? 'md:hidden'
+              : expandFeedbackOnDesktop
+                ? 'min-h-0 flex flex-col'
+                : ''
           }`}
         >
           {feedbackStrip}
         </div>
 
-        {/* Side Panel (Middle of right column on desktop; stretches cleanly) */}
+        {/* Side Panel (Middle of right column on desktop; stretches when needed or stays compact) */}
         {sidePanel && (
-          <div className="md:col-start-2 md:row-start-2 min-h-0 flex flex-col">
+          <div
+            className={`md:col-start-2 min-h-0 flex flex-col ${
+              hideFeedbackOnDesktop ? 'md:row-start-1' : 'md:row-start-2'
+            }`}
+          >
             {sidePanel}
           </div>
         )}
 
         {/* Action Bar (Fixed bottom thumb bar on mobile; bottom-right anchored card on desktop) */}
-        <div className="fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/95 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-xs md:static md:col-start-2 md:row-start-3 md:rounded-2xl md:border md:border-border md:bg-surface md:p-2.5 md:backdrop-blur-none">
+        <div
+          className={`fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/95 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-xs md:static md:col-start-2 ${
+            hideFeedbackOnDesktop ? 'md:row-start-2' : 'md:row-start-3'
+          } md:rounded-2xl md:border md:border-border md:bg-surface md:p-2.5 md:backdrop-blur-none`}
+        >
           <div className="mx-auto max-w-[1520px]">{actionBar}</div>
         </div>
       </div>

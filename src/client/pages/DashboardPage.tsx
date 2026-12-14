@@ -1,19 +1,25 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
   BookOpen,
   Brain,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Download,
   Flame,
+  FolderOpen,
   GraduationCap,
+  Loader2,
   Pencil,
   Plus,
   Puzzle,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import type { CourseColor, CourseSummary, DashboardStats } from '@shared/types';
+import { groupChaptersIntoSections } from '@shared/sections';
+import type { CourseColor, CourseIndex, CourseSummary, DashboardStats } from '@shared/types';
 import { api } from '../api/client';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
 import { useAuth } from '../components/AuthGate';
@@ -39,6 +45,9 @@ export function DashboardPage() {
   const [deleteTarget, setDeleteTarget] = useState<CourseSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [exportingId, setExportingId] = useState<string | null>(null);
+  const [expandedCourses, setExpandedCourses] = useState<Record<string, boolean>>({});
+  const [courseIndices, setCourseIndices] = useState<Record<string, CourseIndex>>({});
+  const [loadingIndexId, setLoadingIndexId] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -117,6 +126,22 @@ export function DashboardPage() {
     }
   };
 
+  const handleToggleChapters = async (courseId: string) => {
+    const nextOpen = !expandedCourses[courseId];
+    setExpandedCourses((prev) => ({ ...prev, [courseId]: nextOpen }));
+    if (nextOpen && !courseIndices[courseId]) {
+      setLoadingIndexId(courseId);
+      try {
+        const idx = await api.getCourseIndex(courseId);
+        setCourseIndices((prev) => ({ ...prev, [courseId]: idx }));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load course chapters');
+      } finally {
+        setLoadingIndexId((cur) => (cur === courseId ? null : cur));
+      }
+    }
+  };
+
   const handleExportCourse = async (course: CourseSummary) => {
     setExportingId(course.id);
     try {
@@ -169,7 +194,7 @@ export function DashboardPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {stats && stats.dueToday > 0 && (
+          {stats && stats.dueToday > 0 ? (
             <Link
               to="/review"
               className={buttonClasses({ variant: 'warn', size: 'md' })}
@@ -177,6 +202,17 @@ export function DashboardPage() {
               <Brain className="h-4 w-4" aria-hidden="true" />
               <span>Review Due ({stats.dueToday})</span>
             </Link>
+          ) : (
+            stats &&
+            stats.courses.some((c) => c.learnedLines < c.lineCount) && (
+              <Link
+                to={`/learn?courseId=${stats.courses.find((c) => c.learnedLines < c.lineCount)!.id}`}
+                className={buttonClasses({ variant: 'outline', size: 'md' })}
+              >
+                <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                <span>Continue Learning</span>
+              </Link>
+            )
           )}
           <Button
             variant="primary"
@@ -195,15 +231,29 @@ export function DashboardPage() {
       {stats && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Card padding="sm" className="rounded-xl p-3.5">
-              <div className="text-xs text-fg-muted">Due Today</div>
-              <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
-                <span>{stats.dueToday}</span>
-                {stats.dueToday === 0 && (
-                  <span className="text-xs font-medium text-accent-text">No reviews due 🎉</span>
-                )}
-              </div>
-            </Card>
+            {stats.dueToday > 0 ? (
+              <Link
+                to="/review"
+                className="group rounded-xl border border-amber-500/35 bg-surface p-3.5 text-fg transition-colors hover:border-amber-500/70 hover:bg-amber-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              >
+                <div className="flex items-center justify-between text-xs text-warn-text font-medium">
+                  <span>Due Today</span>
+                  <ArrowRight
+                    className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="mt-1 text-2xl font-bold">{stats.dueToday}</div>
+              </Link>
+            ) : (
+              <Card padding="sm" className="rounded-xl p-3.5">
+                <div className="text-xs text-fg-muted">Due Today</div>
+                <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
+                  <span>0</span>
+                  <span className="text-xs font-medium text-accent-text">Caught up 🎉</span>
+                </div>
+              </Card>
+            )}
 
             <Card padding="sm" className="rounded-xl p-3.5">
               <div className="text-xs text-fg-muted">Reviews Today</div>
@@ -378,79 +428,190 @@ export function DashboardPage() {
                 </div>
 
                 {/* Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Link
-                      to={`/viewer/${course.id}`}
-                      className={buttonClasses({ variant: 'secondary', size: 'xs' })}
-                    >
-                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Study</span>
-                    </Link>
-                    <Link
-                      to={`/learn?courseId=${course.id}`}
-                      className={buttonClasses({
-                        variant: 'ghost',
-                        size: 'xs',
-                        className: 'bg-emerald-500/15 text-accent-text hover:bg-emerald-500/25',
-                      })}
-                    >
-                      <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Learn</span>
-                    </Link>
-                    <Link
-                      to={`/review?courseId=${course.id}`}
-                      className={buttonClasses({ variant: 'warn', size: 'xs' })}
-                    >
-                      <Brain className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Review</span>
-                    </Link>
-                    <Link
-                      to={`/puzzles?courseId=${course.id}`}
-                      className={buttonClasses({
-                        variant: 'ghost',
-                        size: 'xs',
-                        className: 'bg-sky-500/15 text-info-text hover:bg-sky-500/25',
-                      })}
-                    >
-                      <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Puzzles</span>
-                    </Link>
+                <div className="space-y-2.5 pt-2 border-t border-border">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {course.dueToday > 0 ? (
+                        <Link
+                          to={`/review?courseId=${course.id}`}
+                          className={buttonClasses({ variant: 'warn', size: 'xs' })}
+                        >
+                          <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Review ({course.dueToday})</span>
+                        </Link>
+                      ) : null}
+                      <Link
+                        to={`/learn?courseId=${course.id}`}
+                        className={buttonClasses({
+                          variant:
+                            course.dueToday === 0 && course.learnedLines < course.lineCount
+                              ? 'primary'
+                              : 'ghost',
+                          size: 'xs',
+                          className:
+                            course.dueToday === 0 && course.learnedLines < course.lineCount
+                              ? ''
+                              : 'bg-emerald-500/15 text-accent-text hover:bg-emerald-500/25',
+                        })}
+                      >
+                        <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Learn</span>
+                      </Link>
+                      <Link
+                        to={`/viewer/${course.id}`}
+                        className={buttonClasses({
+                          variant:
+                            course.dueToday === 0 && course.learnedLines >= course.lineCount
+                              ? 'primary'
+                              : 'secondary',
+                          size: 'xs',
+                        })}
+                      >
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Study</span>
+                      </Link>
+                      {course.dueToday === 0 && (
+                        <Link
+                          to={`/review?courseId=${course.id}`}
+                          className={buttonClasses({ variant: 'secondary', size: 'xs' })}
+                        >
+                          <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Review</span>
+                        </Link>
+                      )}
+                      <Link
+                        to={`/puzzles?courseId=${course.id}`}
+                        className={buttonClasses({
+                          variant: 'ghost',
+                          size: 'xs',
+                          className: 'bg-sky-500/15 text-info-text hover:bg-sky-500/25',
+                        })}
+                      >
+                        <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Puzzles</span>
+                      </Link>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => void handleToggleChapters(course.id)}
+                        aria-expanded={Boolean(expandedCourses[course.id])}
+                        title="Browse sections and chapters"
+                        className="min-h-0 px-2 py-1 text-xs text-fg-muted"
+                      >
+                        <span>Chapters</span>
+                        {expandedCourses[course.id] ? (
+                          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setReimportTarget(course)}
+                        title="Re-import PGN (keep progress)"
+                        aria-label={`Re-import ${course.name}`}
+                        className="min-h-0 p-1.5 text-fg-muted"
+                      >
+                        <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => void handleExportCourse(course)}
+                        disabled={exportingId === course.id}
+                        title="Export Course PGN"
+                        aria-label={`Export ${course.name}`}
+                        className="min-h-0 p-1.5 text-fg-muted"
+                      >
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setDeleteTarget(course)}
+                        title="Delete Course"
+                        aria-label={`Delete ${course.name}`}
+                        className="min-h-0 p-1.5 text-fg-muted hover:bg-red-500/15 hover:text-danger-text"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setReimportTarget(course)}
-                      title="Re-import PGN (keep progress)"
-                      aria-label={`Re-import ${course.name}`}
-                      className="min-h-0 p-1.5 text-fg-muted"
-                    >
-                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => void handleExportCourse(course)}
-                      disabled={exportingId === course.id}
-                      title="Export Course PGN"
-                      aria-label={`Export ${course.name}`}
-                      className="min-h-0 p-1.5 text-fg-muted"
-                    >
-                      <Download className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setDeleteTarget(course)}
-                      title="Delete Course"
-                      aria-label={`Delete ${course.name}`}
-                      className="min-h-0 p-1.5 text-fg-muted hover:bg-red-500/15 hover:text-danger-text"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                  </div>
+                  {expandedCourses[course.id] && (
+                    <div className="rounded-xl border border-border bg-surface-subtle p-2.5 space-y-1.5 max-h-64 overflow-y-auto">
+                      {loadingIndexId === course.id && !courseIndices[course.id] ? (
+                        <div className="flex items-center justify-center gap-2 py-4 text-xs text-fg-muted">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          <span>Loading chapters…</span>
+                        </div>
+                      ) : courseIndices[course.id] ? (
+                        groupChaptersIntoSections(courseIndices[course.id]!.chapters).map(
+                          (group) => (
+                            <div key={group.id} className="space-y-1">
+                              {group.isCollapsible && (
+                                <div className="flex items-center justify-between gap-2 px-1.5 pt-1 text-[11px] font-semibold text-accent-text">
+                                  <span className="flex items-center gap-1 min-w-0">
+                                    <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span className="truncate">{group.title}</span>
+                                  </span>
+                                  <span className="shrink-0 font-normal text-fg-muted">
+                                    {group.totalLines} vars
+                                    {typeof group.avgDepth === 'number' && group.avgDepth > 0
+                                      ? ` · ${group.avgDepth.toFixed(1)} depth`
+                                      : ''}
+                                  </span>
+                                </div>
+                              )}
+                              {group.chapters.map((ch) => (
+                                <div
+                                  key={ch.id}
+                                  className={`flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs ${
+                                    group.isCollapsible ? 'ml-2' : ''
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-medium text-fg truncate">{ch.title}</div>
+                                    <div className="text-[11px] text-fg-muted">
+                                      {ch.lineCount === 1
+                                        ? '1 variation'
+                                        : `${ch.lineCount} variations`}
+                                      {typeof ch.avgDepth === 'number' && ch.avgDepth > 0
+                                        ? `, ${ch.avgDepth.toFixed(1)} avg. depth`
+                                        : ''}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <Link
+                                      to={`/viewer/${course.id}?chapterIdx=${ch.idx}`}
+                                      className={buttonClasses({ variant: 'secondary', size: 'xs' })}
+                                    >
+                                      Study
+                                    </Link>
+                                    <Link
+                                      to={`/learn?courseId=${course.id}&chapterIdx=${ch.idx}`}
+                                      className={buttonClasses({
+                                        variant: 'ghost',
+                                        size: 'xs',
+                                        className:
+                                          'bg-emerald-500/15 text-accent-text hover:bg-emerald-500/25',
+                                      })}
+                                    >
+                                      Learn
+                                    </Link>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ),
+                        )
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               </Card>
             );

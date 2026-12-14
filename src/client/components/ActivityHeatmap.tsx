@@ -18,11 +18,22 @@ export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between text-xs text-fg-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
         <span>30-Day Activity</span>
-        <span>
-          {days.reduce((acc, d) => acc + d.count, 0)} reviews in last 30 days
-        </span>
+        <div className="flex items-center gap-3">
+          <span>
+            {days.reduce((acc, d) => acc + d.count, 0)} reviews in last 30 days
+          </span>
+          <div className="hidden sm:flex items-center gap-1" aria-hidden="true">
+            <span className="text-[11px]">Less</span>
+            <span className="h-2.5 w-2.5 rounded-xs border bg-surface-control border-border" />
+            <span className="h-2.5 w-2.5 rounded-xs border bg-emerald-500/25 border-emerald-500/40" />
+            <span className="h-2.5 w-2.5 rounded-xs border bg-emerald-500/50 border-emerald-500/60" />
+            <span className="h-2.5 w-2.5 rounded-xs border bg-emerald-500/75 border-emerald-500/80" />
+            <span className="h-2.5 w-2.5 rounded-xs border bg-accent border-accent" />
+            <span className="text-[11px]">More</span>
+          </div>
+        </div>
       </div>
       <div className="grid grid-cols-15 sm:grid-cols-30 gap-1">
         {days.map((day) => {

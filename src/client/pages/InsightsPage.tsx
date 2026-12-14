@@ -348,16 +348,12 @@ export function InsightsPage() {
     studyStatus === 'preregistered-baseline' || recData?.validated === false;
 
   if (loading) {
-    return (
-      <div className="px-4 py-6 sm:px-6">
-        <InsightsSkeleton />
-      </div>
-    );
+    return <InsightsSkeleton />;
   }
 
   if (error || !profile) {
     return (
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-8 sm:px-6">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 py-4">
         <FeedbackBanner
           kind="error"
           action={
@@ -377,7 +373,7 @@ export function InsightsPage() {
     profile.overallTrend.status === 'underperforming' ? TrendingDown : TrendingUp;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

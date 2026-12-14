@@ -17,6 +17,7 @@ export const chapterMetaSchema = z.object({
   isExercise: z.boolean(),
   startFen: z.string().min(1),
   moveCount: z.number().int().min(0),
+  avgDepth: z.number().min(0).optional(),
 });
 
 export const courseIndexSchema = z.object({

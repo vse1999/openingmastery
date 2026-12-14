@@ -48,6 +48,7 @@ export interface ChapterMeta {
   isExercise: boolean;
   startFen: string;
   moveCount: number;
+  avgDepth?: number;
 }
 
 export interface ChapterData {

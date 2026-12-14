@@ -194,18 +194,28 @@ function checkIsExercise(
   return false;
 }
 
-function countLinesAndMoves(node: CourseNode): { lines: number; moves: number } {
+function countLinesAndMoves(node: CourseNode): {
+  lines: number;
+  moves: number;
+  totalLeafDepth: number;
+} {
   if (node.children.length === 0) {
-    return { lines: node.ply > 0 ? 1 : 0, moves: node.ply > 0 ? 1 : 0 };
+    return {
+      lines: node.ply > 0 ? 1 : 0,
+      moves: node.ply > 0 ? 1 : 0,
+      totalLeafDepth: node.ply > 0 ? node.ply : 0,
+    };
   }
   let lines = 0;
   let moves = node.ply > 0 ? 1 : 0;
+  let totalLeafDepth = 0;
   for (const child of node.children) {
     const sub = countLinesAndMoves(child);
     lines += sub.lines;
     moves += sub.moves;
+    totalLeafDepth += sub.totalLeafDepth;
   }
-  return { lines, moves };
+  return { lines, moves, totalLeafDepth };
 }
 
 function applyNullMove(pos: Chess): Chess | null {
@@ -551,6 +561,8 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
     }
 
     const counts = countLinesAndMoves(root);
+    const avgDepth =
+      counts.lines > 0 ? Math.round((counts.totalLeafDepth / counts.lines) * 10) / 10 : 0;
     const detectedColor = detectChapterColor(headers, root);
     const isExercise = checkIsExercise(headers, title, startFen, root, hasTqu);
 
@@ -577,6 +589,7 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
       isExercise,
       startFen,
       moveCount: counts.moves,
+      avgDepth,
     };
 
     chapters.push(chapterData);

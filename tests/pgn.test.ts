@@ -63,6 +63,7 @@ describe('PGN decoding & parsing', () => {
     const ch0 = result.chapters[0]!;
     expect(ch0.title).toBe('Italian Game Main');
     expect(ch0.root.comments).toEqual(['Intro comment']);
+    expect(result.courseIndex.chapters[0]!.avgDepth).toBeGreaterThan(0);
     const e4 = ch0.root.children[0]!;
     expect(e4.san).toBe('e4');
     expect(e4.nags).toEqual([1]);

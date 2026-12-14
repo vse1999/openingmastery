@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { Check, ChevronDown, ChevronRight, FolderOpen, GitBranch, Pencil, X } from 'lucide-react';
 import {
   computeVariationLabels,
+  getChapterDisplayTitle,
   groupChaptersIntoSections,
   type ChapterSectionGroup,
 } from '@shared/sections';
@@ -11,7 +12,7 @@ import { Button } from './ui';
 
 export interface ChapterNavigatorProgress {
   total: number;
-  learned: number;
+  learned?: number;
   due?: number;
   avgDepth?: number | null;
   lines?: EnumeratedLine[];
@@ -22,21 +23,45 @@ export interface ChapterNavigatorProps {
   activeChapterIdx: number | 'all';
   activeLineId?: string | 'auto';
   chapterProgressMap?: ReadonlyMap<number, ChapterNavigatorProgress>;
+  depthByChapterIdx?: ReadonlyMap<number, number>;
   learnedLineIds?: ReadonlySet<string>;
   allowAllChapters?: boolean;
   allowExpandVariations?: boolean;
   showColorOverride?: boolean;
   showRename?: boolean;
+  fillHeight?: boolean;
   onSelectChapter: (idx: number | 'all') => void;
   onSelectLine?: (chapterIdx: number, lineId: string) => void;
   onRenameChapter?: (idx: number, title: string) => Promise<void>;
   onColorOverride?: (idx: number, val: string) => Promise<void>;
   headerRight?: ReactNode;
   maxHeightClassName?: string;
+  className?: string;
 }
 
 function formatVariationCount(count: number): string {
   return count === 1 ? '1 variation' : `${count} variations`;
+}
+
+function computeDefaultCollapsedSections(
+  sections: readonly ChapterSectionGroup[],
+  totalChapters: number,
+  activeChapterIdx: number | 'all',
+): Set<string> {
+  const collapsible = sections.filter((s) => s.isCollapsible);
+  if (collapsible.length <= 2 && totalChapters <= 25) {
+    return new Set();
+  }
+  const collapsed = new Set<string>();
+  for (const sec of collapsible) {
+    const containsActive =
+      typeof activeChapterIdx === 'number' &&
+      sec.chapters.some((c) => c.idx === activeChapterIdx);
+    if (!containsActive) {
+      collapsed.add(sec.id);
+    }
+  }
+  return collapsed;
 }
 
 export const ChapterNavigator = memo(function ChapterNavigator({
@@ -44,20 +69,22 @@ export const ChapterNavigator = memo(function ChapterNavigator({
   activeChapterIdx,
   activeLineId = 'auto',
   chapterProgressMap,
+  depthByChapterIdx: externalDepthMap,
   learnedLineIds,
   allowAllChapters = false,
   allowExpandVariations = false,
   showColorOverride = false,
   showRename = false,
+  fillHeight = false,
   onSelectChapter,
   onSelectLine,
   onRenameChapter,
   onColorOverride,
   headerRight,
   maxHeightClassName = 'max-h-[65vh]',
+  className = '',
 }: ChapterNavigatorProps) {
   const [filter, setFilter] = useState('');
-  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set());
   const [expandedChapters, setExpandedChapters] = useState<Set<number>>(() =>
     typeof activeChapterIdx === 'number' ? new Set([activeChapterIdx]) : new Set(),
   );
@@ -67,6 +94,11 @@ export const ChapterNavigator = memo(function ChapterNavigator({
 
   const depthByChapterIdx = useMemo(() => {
     const map = new Map<number, number>();
+    if (externalDepthMap) {
+      for (const [idx, depth] of externalDepthMap.entries()) {
+        if (typeof depth === 'number' && depth > 0) map.set(idx, depth);
+      }
+    }
     if (chapterProgressMap) {
       for (const [idx, prog] of chapterProgressMap.entries()) {
         if (typeof prog.avgDepth === 'number' && prog.avgDepth > 0) {
@@ -75,12 +107,26 @@ export const ChapterNavigator = memo(function ChapterNavigator({
       }
     }
     return map;
-  }, [chapterProgressMap]);
+  }, [chapterProgressMap, externalDepthMap]);
 
   const sections = useMemo(
     () => groupChaptersIntoSections(courseIndex.chapters, depthByChapterIdx),
     [courseIndex.chapters, depthByChapterIdx],
   );
+
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() =>
+    computeDefaultCollapsedSections(sections, courseIndex.chapters.length, activeChapterIdx),
+  );
+
+  const lastCourseIdRef = useRef(courseIndex.id);
+  useEffect(() => {
+    if (lastCourseIdRef.current !== courseIndex.id) {
+      lastCourseIdRef.current = courseIndex.id;
+      setCollapsedSections(
+        computeDefaultCollapsedSections(sections, courseIndex.chapters.length, activeChapterIdx),
+      );
+    }
+  }, [courseIndex.id, courseIndex.chapters.length, sections, activeChapterIdx]);
 
   // Auto-expand the section containing activeChapterIdx when it changes
   useEffect(() => {
@@ -140,11 +186,15 @@ export const ChapterNavigator = memo(function ChapterNavigator({
     if (!chapterProgressMap) return null;
     let total = 0;
     let learned = 0;
+    let hasLearned = false;
     for (const prog of chapterProgressMap.values()) {
       total += prog.total;
-      learned += prog.learned;
+      if (typeof prog.learned === 'number') {
+        learned += prog.learned;
+        hasLearned = true;
+      }
     }
-    return { total, learned };
+    return hasLearned ? { total, learned } : null;
   }, [chapterProgressMap]);
 
   const toggleSection = (sectionId: string) => {
@@ -175,16 +225,23 @@ export const ChapterNavigator = memo(function ChapterNavigator({
 
   const capColor = courseIndex.color.charAt(0).toUpperCase() + courseIndex.color.slice(1);
 
-  const renderChapterRow = (ch: ChapterMeta, insideSection: boolean) => {
+  const renderChapterRow = (
+    ch: ChapterMeta,
+    insideSection: boolean,
+    sectionTitle: string | null,
+  ) => {
     const active = activeChapterIdx === ch.idx;
     const isEditingTitle = editingChapterIdx === ch.idx;
     const prog = chapterProgressMap?.get(ch.idx);
     const totalLines = prog?.total ?? ch.lineCount;
-    const learnedCount = prog?.learned ?? 0;
-    const avgDepth = prog?.avgDepth ?? ch.avgDepth ?? null;
+    const hasLearnedProgress = prog !== undefined && typeof prog.learned === 'number';
+    const learnedCount = hasLearnedProgress ? prog!.learned! : 0;
+    const avgDepth =
+      prog?.avgDepth ?? depthByChapterIdx.get(ch.idx) ?? ch.avgDepth ?? null;
     const lines = prog?.lines ?? [];
     const linesExpanded = allowExpandVariations && expandedChapters.has(ch.idx) && lines.length > 0;
     const pct = totalLines > 0 ? Math.min(100, Math.round((learnedCount / totalLines) * 100)) : 0;
+    const displayTitle = insideSection ? getChapterDisplayTitle(ch, sectionTitle) : ch.title;
 
     return (
       <div
@@ -192,7 +249,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
         data-chapter-idx={ch.idx}
         aria-current={active ? 'true' : undefined}
         className={`rounded-xl border transition-colors ${
-          insideSection ? 'ml-2' : ''
+          insideSection ? 'ml-1.5' : ''
         } ${
           active
             ? 'border-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30'
@@ -203,7 +260,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
           onClick={() => {
             if (!isEditingTitle) onSelectChapter(ch.idx);
           }}
-          className={`p-2.5 ${isEditingTitle ? '' : 'cursor-pointer'}`}
+          className={`p-2 ${isEditingTitle ? '' : 'cursor-pointer'}`}
         >
           {isEditingTitle ? (
             <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -246,9 +303,10 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   e.stopPropagation();
                   onSelectChapter(ch.idx);
                 }}
+                title={ch.title}
                 className="flex-1 rounded text-left text-xs font-medium leading-snug text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
               >
-                {ch.title}
+                {displayTitle}
               </button>
 
               <div className="flex items-center gap-0.5 shrink-0">
@@ -299,7 +357,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
               <span>
                 {formatVariationCount(totalLines)}
                 {typeof avgDepth === 'number' && avgDepth > 0
-                  ? `, ${avgDepth.toFixed(1)} avg. depth`
+                  ? ` · ${avgDepth.toFixed(1)} avg. depth`
                   : ''}
               </span>
               {ch.isExercise && (
@@ -314,15 +372,15 @@ export const ChapterNavigator = memo(function ChapterNavigator({
               )}
             </div>
 
-            {prog && totalLines > 0 && (
+            {hasLearnedProgress && totalLines > 0 && (
               <span className="font-medium tabular-nums text-fg-secondary">
                 {learnedCount}/{totalLines}
               </span>
             )}
           </div>
 
-          {/* Progress Bar (when tracking learning progress) */}
-          {prog && totalLines > 0 && (
+          {/* Progress Bar (only when tracking learning progress) */}
+          {hasLearnedProgress && totalLines > 0 && (
             <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-surface-control">
               <div
                 className="h-full bg-accent transition-all"
@@ -331,7 +389,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
             </div>
           )}
 
-          {/* Optional Color Override (Viewer) */}
+          {/* Optional Color Override */}
           {showColorOverride && onColorOverride && (
             <div className="mt-1.5 flex items-center justify-end">
               <label
@@ -371,16 +429,23 @@ export const ChapterNavigator = memo(function ChapterNavigator({
   };
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2 px-0.5">
+    <div
+      className={[
+        fillHeight ? 'flex flex-col min-h-0 h-full gap-2.5' : 'space-y-2.5',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <div className="flex items-center justify-between gap-2 px-0.5 shrink-0">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-          Variation Details ({courseIndex.chapters.length})
+          Sections & Chapters ({courseIndex.chapters.length})
         </h2>
         {headerRight}
       </div>
 
       {courseIndex.chapters.length > 4 && (
-        <div className="relative">
+        <div className="relative shrink-0">
           <input
             type="text"
             value={filter}
@@ -402,13 +467,18 @@ export const ChapterNavigator = memo(function ChapterNavigator({
         </div>
       )}
 
-      <div ref={listRef} className={`space-y-1.5 ${maxHeightClassName} overflow-y-auto pr-1`}>
+      <div
+        ref={listRef}
+        className={`space-y-1.5 overflow-y-auto pr-1 ${
+          fillHeight ? 'flex-1 min-h-0' : maxHeightClassName
+        }`}
+      >
         {allowAllChapters && !normalizedFilter && (
           <button
             type="button"
             onClick={() => onSelectChapter('all')}
             aria-current={activeChapterIdx === 'all' ? 'true' : undefined}
-            className={`w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+            className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
               activeChapterIdx === 'all'
                 ? 'border-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30'
                 : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
@@ -442,7 +512,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
         ) : (
           filteredSections.map((group) => {
             if (!group.isCollapsible) {
-              return renderChapterRow(group.chapters[0]!, false);
+              return renderChapterRow(group.chapters[0]!, false, null);
             }
 
             const isCollapsed = !normalizedFilter && collapsedSections.has(group.id);
@@ -452,12 +522,16 @@ export const ChapterNavigator = memo(function ChapterNavigator({
 
             let secLearned = 0;
             let secTotal = 0;
+            let secHasLearned = false;
             if (chapterProgressMap) {
               for (const ch of group.chapters) {
                 const p = chapterProgressMap.get(ch.idx);
                 if (p) {
-                  secLearned += p.learned;
                   secTotal += p.total;
+                  if (typeof p.learned === 'number') {
+                    secLearned += p.learned;
+                    secHasLearned = true;
+                  }
                 }
               }
             }
@@ -468,7 +542,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   type="button"
                   onClick={() => toggleSection(group.id)}
                   aria-expanded={!isCollapsed}
-                  className={`w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                  className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
                     hasActiveChild
                       ? 'border-emerald-500/40 bg-emerald-500/5'
                       : 'border-border bg-surface hover:bg-surface-control/50'
@@ -499,7 +573,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                       </div>
                     </div>
 
-                    {chapterProgressMap && secTotal > 0 && (
+                    {secHasLearned && secTotal > 0 && (
                       <span className="shrink-0 rounded-md bg-surface-control px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-fg-secondary">
                         {secLearned}/{secTotal}
                       </span>
@@ -509,7 +583,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
 
                 {!isCollapsed && (
                   <div className="space-y-1 border-l border-border-strong ml-2.5 pl-1">
-                    {group.chapters.map((ch) => renderChapterRow(ch, true))}
+                    {group.chapters.map((ch) => renderChapterRow(ch, true, group.title))}
                   </div>
                 )}
               </div>

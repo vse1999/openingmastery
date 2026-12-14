@@ -4,6 +4,7 @@ import {
   computeVariationLabels,
   extractSectionPrefix,
   formatMoveAtPly,
+  getChapterDisplayTitle,
   groupChaptersIntoSections,
 } from '@shared/sections';
 import type { EnumeratedLine } from '@shared/training';
@@ -128,6 +129,54 @@ describe('groupChaptersIntoSections', () => {
     expect(byEvent[0]!.title).toBe('Open Sicilian');
     expect(byEvent[0]!.isCollapsible).toBe(true);
     expect(byEvent[0]!.chapters).toHaveLength(2);
+  });
+
+  it('groups Chessable White-vs-Black chapters and strips redundant prefixes in getChapterDisplayTitle', () => {
+    const chessable = [
+      makeMeta(0, 'Introduction vs World Championship Match preparation', {
+        headers: {
+          White: 'Introduction',
+          Black: 'World Championship Match preparation',
+        },
+      }),
+      makeMeta(1, 'Introduction vs How to study this course?', {
+        headers: {
+          White: 'Introduction',
+          Black: 'How to study this course?',
+        },
+      }),
+      makeMeta(2, 'Quickstarter vs Spielmann Variation: 4.Qb3', {
+        headers: {
+          White: 'Quickstarter',
+          Black: 'Spielmann Variation: 4.Qb3',
+        },
+      }),
+      makeMeta(3, 'Quickstarter vs Leningrad Variation: 4.Bg5', {
+        headers: {
+          White: 'Quickstarter',
+          Black: 'Leningrad Variation: 4.Bg5',
+        },
+      }),
+    ];
+
+    const groups = groupChaptersIntoSections(chessable);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]!.title).toBe('Introduction');
+    expect(groups[0]!.isCollapsible).toBe(true);
+    expect(groups[0]!.chapters).toHaveLength(2);
+    expect(groups[1]!.title).toBe('Quickstarter');
+    expect(groups[1]!.isCollapsible).toBe(true);
+    expect(groups[1]!.chapters).toHaveLength(2);
+
+    expect(getChapterDisplayTitle(chessable[2]!, 'Quickstarter')).toBe(
+      'Spielmann Variation: 4.Qb3',
+    );
+    expect(
+      getChapterDisplayTitle(
+        makeMeta(4, 'Classical Variation: 4. Qc2 O-O 5.a3'),
+        'Classical Variation',
+      ),
+    ).toBe('4. Qc2 O-O 5.a3');
   });
 
   it('keeps flat courses without shared sections ungrouped', () => {

@@ -114,6 +114,60 @@ function computeWeightedAvgDepth(
   return null;
 }
 
+function extractVsPrefix(chapter: Pick<ChapterMeta, 'title' | 'headers'>): string | null {
+  const w = chapter.headers?.White;
+  const b = chapter.headers?.Black;
+  if (!isIgnorableHeader(w) && !isIgnorableHeader(b)) {
+    const trimmed = w!.trim();
+    if (trimmed.length >= 2 && trimmed.length <= 80) {
+      return trimmed;
+    }
+  }
+
+  const vsMatch = /\s+vs\s+/i.exec(chapter.title);
+  if (vsMatch && vsMatch.index > 0) {
+    const left = chapter.title.slice(0, vsMatch.index).trim();
+    if (left.length >= 2 && left.length <= 80) {
+      return left;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns a clean variation/chapter display title when rendered inside a collapsible
+ * section, stripping redundant leading section prefixes such as "Quickstarter vs "
+ * or "Classical Variation: ".
+ */
+export function getChapterDisplayTitle(
+  chapter: Pick<ChapterMeta, 'title' | 'headers'>,
+  sectionTitle: string | null,
+): string {
+  if (!sectionTitle) return chapter.title;
+  const title = chapter.title.trim();
+  const sec = sectionTitle.trim();
+  if (!sec) return title;
+
+  const lowerTitle = title.toLowerCase();
+  const lowerSec = sec.toLowerCase();
+
+  const vsPrefix = `${lowerSec} vs `;
+  if (lowerTitle.startsWith(vsPrefix)) {
+    const rest = title.slice(vsPrefix.length).trim();
+    if (rest.length > 0) return rest;
+  }
+
+  for (const sep of [': ', ' — ', ' – ', ' - ']) {
+    const fullPrefix = `${lowerSec}${sep}`;
+    if (lowerTitle.startsWith(fullPrefix)) {
+      const rest = title.slice(fullPrefix.length).trim();
+      if (rest.length >= 3) return rest;
+    }
+  }
+
+  return title;
+}
+
 /**
  * Groups course chapters into Chessable-style collapsible sections while preserving
  * original chapter order.
@@ -122,7 +176,8 @@ function computeWeightedAvgDepth(
  * 1. Explicit `headers.Section` (or `headers.Chapter` when distinct from `ch.title`).
  * 2. Shared `headers.Event` when >= 2 distinct non-ignorable Events exist and the Event
  *    either groups >= 2 chapters or differs from `ch.title`.
- * 3. Structured title prefix via `extractSectionPrefix(ch.title)` when shared by >= 2 chapters.
+ * 3. Chessable `White vs Black` / `" vs "` prefix when shared by >= 2 chapters.
+ * 4. Structured title prefix via `extractSectionPrefix(ch.title)` when shared by >= 2 chapters.
  */
 export function groupChaptersIntoSections(
   chapters: readonly ChapterMeta[],
@@ -138,6 +193,17 @@ export function groupChaptersIntoSections(
       const key = normalizeSectionKey(ev!);
       distinctEvents.add(key);
       eventCounts.set(key, (eventCounts.get(key) ?? 0) + 1);
+    }
+  }
+
+  const vsCounts = new Map<string, number>();
+  const vsByIdx = new Map<number, string>();
+  for (const ch of chapters) {
+    const vs = extractVsPrefix(ch);
+    if (vs) {
+      const key = normalizeSectionKey(vs);
+      vsCounts.set(key, (vsCounts.get(key) ?? 0) + 1);
+      vsByIdx.set(ch.idx, vs);
     }
   }
 
@@ -194,6 +260,19 @@ export function groupChaptersIntoSections(
         candidateByIdx.set(ch.idx, {
           key: `ev:${evKey}`,
           title,
+          explicit: false,
+        });
+        continue;
+      }
+    }
+
+    const vs = vsByIdx.get(ch.idx);
+    if (vs) {
+      const vsKey = normalizeSectionKey(vs);
+      if ((vsCounts.get(vsKey) ?? 0) >= 2) {
+        candidateByIdx.set(ch.idx, {
+          key: `vs:${vsKey}`,
+          title: vs,
           explicit: false,
         });
         continue;

@@ -26,6 +26,7 @@ export interface ChessBoardProps {
   hintSquare?: string | null;
   wrongFlashKey?: number;
   snapbackKey?: number;
+  maxSizeClassName?: string;
   onMove?: (uci: string) => void;
   onTapBoard?: () => void;
 }
@@ -44,6 +45,7 @@ export const ChessBoard = memo(function ChessBoard({
   hintSquare = null,
   wrongFlashKey = 0,
   snapbackKey = 0,
+  maxSizeClassName = 'max-w-[min(68vh,560px)]',
   onMove,
   onTapBoard,
 }: ChessBoardProps) {
@@ -225,7 +227,7 @@ export const ChessBoard = memo(function ChessBoard({
 
   return (
     <div
-      className={`relative w-full aspect-square max-w-[min(68vh,560px)] mx-auto select-none ${
+      className={`relative w-full aspect-square ${maxSizeClassName} mx-auto select-none ${
         interactive ? 'touch-none' : 'touch-pan-y'
       } ${themeClass} ${pieceClass} ${coordsClass}`}
       onClick={() => {

@@ -14,7 +14,11 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { resolveChapterColor } from '@shared/colorDetect';
-import { computeChapterAvgDepth, groupChaptersIntoSections } from '@shared/sections';
+import {
+  computeChapterAvgDepth,
+  getChapterDisplayTitle,
+  groupChaptersIntoSections,
+} from '@shared/sections';
 import { isUserTurn, type EnumeratedLine } from '@shared/training';
 import type { CardRecord, CourseIndex, CourseSummary } from '@shared/types';
 import { api } from '../api/client';
@@ -328,14 +332,15 @@ export function LearnPage() {
     paused: isLoadingPage || Boolean(error),
   });
 
-  const renderChapterBrowser = (maxHeightClassName = 'max-h-[55vh]') => (
-    <div className="space-y-3">
+  const renderChapterBrowser = (fillHeight = false, maxHeightClassName = 'max-h-[55vh]') => (
+    <div className={fillHeight ? 'flex flex-col min-h-0 h-full gap-2.5' : 'space-y-3'}>
       {courses.length > 1 && (
         <Select
           label="Course"
           aria-label="Select course"
           value={selectedCourseId}
           onChange={(e) => handleSelectCourse(e.target.value)}
+          wrapperClassName="shrink-0"
         >
           {courses.map((c) => (
             <option key={c.id} value={c.id}>
@@ -353,6 +358,7 @@ export function LearnPage() {
           learnedLineIds={learnedLineIds}
           allowAllChapters={true}
           allowExpandVariations={true}
+          fillHeight={fillHeight}
           onSelectChapter={handleSelectChapterFromNav}
           onSelectLine={handleSelectLineFromNav}
           maxHeightClassName={maxHeightClassName}
@@ -447,7 +453,7 @@ export function LearnPage() {
               <span>Library</span>
             </Link>
           </div>
-          {renderChapterBrowser('max-h-[45vh]')}
+          {renderChapterBrowser(false, 'max-h-[45vh]')}
         </Card>
       </div>
     );
@@ -455,7 +461,11 @@ export function LearnPage() {
 
   const { currentItem, currentLine, currentNode } = session;
   const turnColor = formatTurnColor(currentItem.effectiveColor, currentNode.turn);
-  const currentSectionTitle = sectionTitleByChapterIdx.get(currentLine.chapterIdx);
+  const currentSectionTitle = sectionTitleByChapterIdx.get(currentLine.chapterIdx) ?? null;
+  const displayChapterTitle = getChapterDisplayTitle(
+    { title: currentLine.chapterTitle, headers: {} },
+    currentSectionTitle,
+  );
   const activeChapterProg = chapterProgressMap.get(currentLine.chapterIdx);
 
   const statusBadge =
@@ -477,15 +487,15 @@ export function LearnPage() {
       </span>
     );
 
-  const contextBar = (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2">
+  const headerContext = (
+    <div className="flex items-center justify-between gap-2 min-w-0 flex-1 rounded-xl border border-border bg-surface px-2.5 py-1">
       <div className="flex items-center gap-2 min-w-0 flex-1">
         {courses.length > 1 && (
           <select
             aria-label="Select course"
             value={selectedCourseId}
             onChange={(e) => handleSelectCourse(e.target.value)}
-            className="hidden sm:block max-w-[180px] rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            className="hidden lg:block max-w-[160px] rounded-lg border border-border-strong bg-surface-control px-2 py-0.5 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
           >
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
@@ -499,41 +509,38 @@ export function LearnPage() {
           type="button"
           onClick={() => {
             if (window.matchMedia('(min-width: 768px)').matches) {
-              setSideTab('chapters');
+              setSideTab((t) => (t === 'chapters' ? 'line' : 'chapters'));
             } else {
               setChaptersSheetOpen(true);
             }
           }}
-          className="flex items-center gap-1.5 min-w-0 text-left rounded-lg px-1.5 py-0.5 hover:bg-surface-control transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+          title={
+            currentSectionTitle
+              ? `${currentSectionTitle} › ${displayChapterTitle}`
+              : displayChapterTitle
+          }
+          className="flex items-center gap-1.5 min-w-0 text-left rounded-lg px-1 py-0.5 hover:bg-surface-control transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
         >
           <BookOpen className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1 text-xs text-fg min-w-0">
-              {currentSectionTitle && (
-                <>
-                  <span className="hidden sm:inline font-medium text-fg-muted truncate max-w-[180px]">
-                    {currentSectionTitle}
-                  </span>
-                  <ChevronRight
-                    className="hidden sm:inline h-3 w-3 shrink-0 text-fg-muted"
-                    aria-hidden="true"
-                  />
-                </>
-              )}
-              <span className="font-semibold truncate">{currentLine.chapterTitle}</span>
-            </div>
-            {activeChapterProg && (
-              <div className="text-[11px] text-fg-muted">
-                {activeChapterProg.learned}/{activeChapterProg.total} lines learned ·{' '}
-                {currentLine.nodes.length} plies
-              </div>
+          <span className="flex items-center gap-1 text-xs text-fg min-w-0 truncate">
+            {currentSectionTitle && (
+              <>
+                <span className="hidden xl:inline font-medium text-fg-muted truncate max-w-[160px]">
+                  {currentSectionTitle}
+                </span>
+                <ChevronRight
+                  className="hidden xl:inline h-3 w-3 shrink-0 text-fg-muted"
+                  aria-hidden="true"
+                />
+              </>
             )}
-          </div>
+            <span className="font-semibold truncate">{displayChapterTitle}</span>
+          </span>
         </button>
       </div>
 
       <Button
-        variant="secondary"
+        variant="ghost"
         size="xs"
         onClick={() => {
           if (window.matchMedia('(min-width: 768px)').matches) {
@@ -542,15 +549,16 @@ export function LearnPage() {
             setChaptersSheetOpen(true);
           }
         }}
-        className="shrink-0"
+        className="shrink-0 min-h-0 px-2 py-0.5 text-xs"
       >
         <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Chapters</span>
+        <span className="hidden sm:inline">Chapters</span>
       </Button>
     </div>
   );
 
-  // Single, non-duplicated note & feedback strip directly under the board
+  // Single, non-duplicated note & feedback strip directly under the board on mobile,
+  // and at the top of the right column beside the board on desktop
   const feedbackStrip =
     session.phase === 'show' ? (
       <MoveNoteCard
@@ -559,6 +567,7 @@ export function LearnPage() {
         editedComment={nodeEdits[currentNode.id]}
         variant="show"
         editable={true}
+        bodyMaxHeightClassName="max-h-40 md:max-h-[28dvh]"
         emptyMessage="Study this move, then tap the board or press Next Move."
         onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
       />
@@ -576,6 +585,7 @@ export function LearnPage() {
             editedComment={nodeEdits[currentNode.id]}
             variant="recall"
             editable={true}
+            bodyMaxHeightClassName="max-h-40 md:max-h-[28dvh]"
             onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
           />
         )}
@@ -682,12 +692,12 @@ export function LearnPage() {
     session.phase === 'recall' ? Math.max(0, currentLine.nodes.length - session.stepIdx) : 0;
 
   const sidePanel = (
-    <Card padding="md" className="space-y-3">
+    <Card padding="md" className="flex-1 min-h-0 flex flex-col gap-3">
       {/* Desktop-only sidePanel tabs (Current Line | Chapters) */}
       <div
         role="tablist"
         aria-label="Learn panel view"
-        className="hidden md:grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium"
+        className="hidden md:grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium shrink-0"
       >
         <button
           type="button"
@@ -718,138 +728,149 @@ export function LearnPage() {
       </div>
 
       {sideTab === 'chapters' ? (
-        <div className="hidden md:block">{renderChapterBrowser('max-h-[58vh]')}</div>
+        <div className="hidden md:flex md:flex-col md:flex-1 md:min-h-0">
+          {renderChapterBrowser(true)}
+        </div>
       ) : null}
 
-      <div className={sideTab === 'chapters' ? 'md:hidden space-y-3' : 'space-y-3'}>
-        {/* Desktop-only phase & line counter (already shown in mobile top header) */}
-        <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-              session.phase === 'show'
-                ? 'bg-sky-500/15 text-info-text'
-                : 'bg-emerald-500/15 text-accent-text'
-            }`}
-          >
-            {session.phase === 'show' ? (
-              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{session.phase === 'show' ? 'Phase 1: Study' : 'Phase 2: Recall'}</span>
-          </span>
-          <span className="text-xs text-fg-muted">
-            Line {session.queueIdx + 1} / {queue.length} · Move {session.stepIdx} /{' '}
-            {currentLine.nodes.length}
-          </span>
-        </div>
-
-        {/* Line Progress Bar */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-fg-muted">
-            <span>
-              {session.phase === 'show'
-                ? 'Study moves — tap any move to inspect'
-                : 'Recall progress'}
-            </span>
-            <span className="tabular-nums font-medium">{lineProgressPct}%</span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-control">
-            <div
-              className={`h-full transition-all duration-200 ${
-                session.phase === 'show' ? 'bg-sky-500' : 'bg-accent'
-              }`}
-              style={{ width: `${lineProgressPct}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Interactive Move Strip */}
-        <div className="flex flex-wrap items-center gap-1">
-          {session.phase === 'show' && (
-            <button
-              type="button"
-              onClick={() => session.jumpToShowStep(0)}
-              className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
-                session.stepIdx === 0
-                  ? 'bg-accent text-accent-fg'
-                  : 'bg-surface-control text-fg-muted hover:text-fg'
+      <div
+        className={
+          sideTab === 'chapters'
+            ? 'md:hidden space-y-3'
+            : 'flex-1 min-h-0 flex flex-col justify-between gap-3 overflow-y-auto'
+        }
+      >
+        <div className="space-y-3">
+          {/* Desktop-only phase & chapter summary */}
+          <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                session.phase === 'show'
+                  ? 'bg-sky-500/15 text-info-text'
+                  : 'bg-emerald-500/15 text-accent-text'
               }`}
             >
-              Start
-            </button>
-          )}
+              {session.phase === 'show' ? (
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{session.phase === 'show' ? 'Phase 1: Study' : 'Phase 2: Recall'}</span>
+            </span>
+            {activeChapterProg && (
+              <span className="text-xs text-fg-muted tabular-nums">
+                {activeChapterProg.learned}/{activeChapterProg.total} learned
+              </span>
+            )}
+          </div>
 
-          {visibleMoveNodes.length === 0 && session.phase === 'recall' ? (
-            <span className="text-xs text-fg-muted">Starting position</span>
-          ) : (
-            visibleMoveNodes.map((n, idx) => {
-              const parentNode = idx === 0 ? currentLine.rootNode : currentLine.nodes[idx - 1]!;
-              const mine = isUserTurn(parentNode.turn, currentItem.effectiveColor);
-              const isActive = idx + 1 === session.stepIdx;
-              const moveNum = Math.floor(idx / 2) + 1;
-              const prefix = idx % 2 === 0 ? `${moveNum}.` : '';
-              const hasNote =
-                (nodeEdits[n.id] !== undefined
-                  ? nodeEdits[n.id]!.trim().length > 0
-                  : n.comments.length > 0) || n.preComments.length > 0;
+          {/* Line Progress Bar */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-fg-muted">
+              <span>
+                {session.phase === 'show'
+                  ? 'Study moves — tap any move to inspect'
+                  : 'Recall progress'}
+              </span>
+              <span className="tabular-nums font-medium">{lineProgressPct}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-control">
+              <div
+                className={`h-full transition-all duration-200 ${
+                  session.phase === 'show' ? 'bg-sky-500' : 'bg-accent'
+                }`}
+                style={{ width: `${lineProgressPct}%` }}
+              />
+            </div>
+          </div>
 
-              if (session.phase === 'show') {
+          {/* Interactive Move Strip */}
+          <div className="flex flex-wrap items-center gap-1">
+            {session.phase === 'show' && (
+              <button
+                type="button"
+                onClick={() => session.jumpToShowStep(0)}
+                className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                  session.stepIdx === 0
+                    ? 'bg-accent text-accent-fg'
+                    : 'bg-surface-control text-fg-muted hover:text-fg'
+                }`}
+              >
+                Start
+              </button>
+            )}
+
+            {visibleMoveNodes.length === 0 && session.phase === 'recall' ? (
+              <span className="text-xs text-fg-muted">Starting position</span>
+            ) : (
+              visibleMoveNodes.map((n, idx) => {
+                const parentNode = idx === 0 ? currentLine.rootNode : currentLine.nodes[idx - 1]!;
+                const mine = isUserTurn(parentNode.turn, currentItem.effectiveColor);
+                const isActive = idx + 1 === session.stepIdx;
+                const moveNum = Math.floor(idx / 2) + 1;
+                const prefix = idx % 2 === 0 ? `${moveNum}.` : '';
+                const hasNote =
+                  (nodeEdits[n.id] !== undefined
+                    ? nodeEdits[n.id]!.trim().length > 0
+                    : n.comments.length > 0) || n.preComments.length > 0;
+
+                if (session.phase === 'show') {
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => session.jumpToShowStep(idx + 1)}
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-mono transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                        isActive
+                          ? 'bg-accent text-accent-fg font-semibold'
+                          : mine
+                            ? 'bg-emerald-500/12 text-fg hover:bg-emerald-500/20'
+                            : 'text-fg-muted hover:bg-surface-control hover:text-fg'
+                      }`}
+                    >
+                      <span>
+                        {prefix}
+                        {n.san}
+                      </span>
+                      {hasNote && (
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            isActive ? 'bg-white/90' : 'bg-sky-400'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                }
+
                 return (
-                  <button
+                  <span
                     key={n.id}
-                    type="button"
-                    onClick={() => session.jumpToShowStep(idx + 1)}
-                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-mono transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-mono ${
                       isActive
-                        ? 'bg-accent text-accent-fg font-semibold'
+                        ? 'bg-surface-control font-semibold text-fg'
                         : mine
-                          ? 'bg-emerald-500/12 text-fg hover:bg-emerald-500/20'
-                          : 'text-fg-muted hover:bg-surface-control hover:text-fg'
+                          ? 'text-accent-text'
+                          : 'text-fg-muted'
                     }`}
                   >
-                    <span>
-                      {prefix}
-                      {n.san}
-                    </span>
-                    {hasNote && (
-                      <span
-                        aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          isActive ? 'bg-white/90' : 'bg-sky-400'
-                        }`}
-                      />
-                    )}
-                  </button>
+                    {prefix}
+                    {n.san}
+                  </span>
                 );
-              }
+              })
+            )}
 
-              return (
-                <span
-                  key={n.id}
-                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-mono ${
-                    isActive
-                      ? 'bg-surface-control font-semibold text-fg'
-                      : mine
-                        ? 'text-accent-text'
-                        : 'text-fg-muted'
-                  }`}
-                >
-                  {prefix}
-                  {n.san}
-                </span>
-              );
-            })
-          )}
-
-          {remainingRecallMoves > 0 && (
-            <span className="px-1.5 text-xs text-fg-muted">
-              ••• {remainingRecallMoves} left
-            </span>
-          )}
+            {remainingRecallMoves > 0 && (
+              <span className="px-1.5 text-xs text-fg-muted">
+                ••• {remainingRecallMoves} left
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="pt-2.5 border-t border-border flex flex-wrap justify-between items-center gap-2 text-xs">
+        <div className="pt-2.5 border-t border-border flex flex-wrap justify-between items-center gap-2 text-xs shrink-0">
           <Link
             to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
             className="text-fg-muted hover:text-accent-text transition-colors"
@@ -868,11 +889,11 @@ export function LearnPage() {
     <>
       <TrainerLayout
         title="Learn"
-        subtitle={currentLine.chapterTitle}
         progressText={`Line ${session.queueIdx + 1}/${queue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+        headerContext={headerContext}
         statusBadge={statusBadge}
         syncStatus={<SyncStatusPill />}
-        contextBar={contextBar}
+        hideFeedbackOnDesktop={sideTab === 'chapters'}
         topBanner={
           session.commitError ? (
             <FeedbackBanner
@@ -899,6 +920,7 @@ export function LearnPage() {
             hintSquare={session.hintSquare}
             wrongFlashKey={session.wrongFlashKey}
             snapbackKey={session.snapbackKey}
+            maxSizeClassName="max-w-[min(46dvh,420px)] sm:max-w-[min(52dvh,480px)] md:max-w-[min(calc(100dvh-10rem),600px)]"
             onMove={session.handleMove}
             onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
           />
@@ -913,7 +935,7 @@ export function LearnPage() {
         onClose={() => setChaptersSheetOpen(false)}
         title="Chapters & Variations"
       >
-        {renderChapterBrowser('max-h-[60vh]')}
+        {renderChapterBrowser(false, 'max-h-[60vh]')}
       </BottomSheet>
     </>
   );

@@ -521,54 +521,56 @@ export function ReviewPage() {
   const remainingCount = Math.max(0, currentLine.nodes.length - session.stepIdx);
 
   const sidePanel = (
-    <Card padding="md" className="space-y-3">
-      <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
-        {statusBadge}
-        <span>
-          Line {session.queueIdx + 1} / {filteredQueue.length} · Move {session.stepIdx} /{' '}
-          {currentLine.nodes.length}
-        </span>
+    <Card padding="md" className="flex-1 min-h-0 flex flex-col justify-between gap-3">
+      <div className="space-y-3 overflow-y-auto min-h-0">
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+          {statusBadge}
+          <span>
+            Line {session.queueIdx + 1} / {filteredQueue.length} · Move {session.stepIdx} /{' '}
+            {currentLine.nodes.length}
+          </span>
+        </div>
+
+        <div className="hidden md:block">
+          {currentCourseName && (
+            <p className="text-[11px] font-medium text-accent-text mb-0.5">{currentCourseName}</p>
+          )}
+          <h2 className="text-sm font-semibold text-fg">{currentLine.chapterTitle}</h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          {playedNodes.length === 0 ? (
+            <span className="text-xs text-fg-muted">Starting position</span>
+          ) : (
+            playedNodes.map((n, idx) => {
+              const parentNode = idx === 0 ? currentLine.rootNode : currentLine.nodes[idx - 1]!;
+              const mine = isUserTurn(parentNode.turn, currentItem.effectiveColor);
+              const moveNum = Math.floor(idx / 2) + 1;
+              const prefix = idx % 2 === 0 ? `${moveNum}.` : '';
+              return (
+                <span
+                  key={n.id}
+                  className={`rounded-md px-1.5 py-0.5 text-xs font-mono ${
+                    idx + 1 === session.stepIdx
+                      ? 'bg-surface-control font-semibold text-fg'
+                      : mine
+                        ? 'text-accent-text'
+                        : 'text-fg-muted'
+                  }`}
+                >
+                  {prefix}
+                  {n.san}
+                </span>
+              );
+            })
+          )}
+          {remainingCount > 0 && (
+            <span className="px-1.5 text-xs text-fg-muted">••• {remainingCount} left</span>
+          )}
+        </div>
       </div>
 
-      <div className="hidden md:block">
-        {currentCourseName && (
-          <p className="text-[11px] font-medium text-accent-text mb-0.5">{currentCourseName}</p>
-        )}
-        <h2 className="text-sm font-semibold text-fg">{currentLine.chapterTitle}</h2>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1">
-        {playedNodes.length === 0 ? (
-          <span className="text-xs text-fg-muted">Starting position</span>
-        ) : (
-          playedNodes.map((n, idx) => {
-            const parentNode = idx === 0 ? currentLine.rootNode : currentLine.nodes[idx - 1]!;
-            const mine = isUserTurn(parentNode.turn, currentItem.effectiveColor);
-            const moveNum = Math.floor(idx / 2) + 1;
-            const prefix = idx % 2 === 0 ? `${moveNum}.` : '';
-            return (
-              <span
-                key={n.id}
-                className={`rounded-md px-1.5 py-0.5 text-xs font-mono ${
-                  idx + 1 === session.stepIdx
-                    ? 'bg-surface-control font-semibold text-fg'
-                    : mine
-                      ? 'text-accent-text'
-                      : 'text-fg-muted'
-                }`}
-              >
-                {prefix}
-                {n.san}
-              </span>
-            );
-          })
-        )}
-        {remainingCount > 0 && (
-          <span className="px-1.5 text-xs text-fg-muted">••• {remainingCount} left</span>
-        )}
-      </div>
-
-      <div className="pt-2.5 border-t border-border flex justify-between items-center text-xs">
+      <div className="pt-2.5 border-t border-border flex justify-between items-center text-xs shrink-0">
         <Link
           to={`/viewer/${currentItem.courseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
           className="text-fg-muted hover:text-accent-text transition-colors"
@@ -623,6 +625,7 @@ export function ReviewPage() {
           hintSquare={session.hintSquare}
           wrongFlashKey={session.wrongFlashKey}
           snapbackKey={session.snapbackKey}
+          maxSizeClassName="max-w-[min(48dvh,420px)] sm:max-w-[min(54dvh,480px)] md:max-w-[min(calc(100dvh-11rem),580px)]"
           onMove={session.handleMove}
         />
       }

@@ -8,6 +8,7 @@ export interface TrainerLayoutProps {
   title: string;
   subtitle?: string;
   progressText?: string;
+  headerContext?: ReactNode;
   statusBadge?: ReactNode;
   syncStatus?: ReactNode;
   exitTo?: string;
@@ -18,6 +19,7 @@ export interface TrainerLayoutProps {
   topBanner?: ReactNode;
   board: ReactNode;
   feedbackStrip?: ReactNode;
+  hideFeedbackOnDesktop?: boolean;
   actionBar: ReactNode;
   sidePanel?: ReactNode;
   focusMode?: boolean;
@@ -27,6 +29,7 @@ export function TrainerLayout({
   title,
   subtitle,
   progressText,
+  headerContext,
   statusBadge,
   syncStatus,
   exitTo = '/',
@@ -37,6 +40,7 @@ export function TrainerLayout({
   topBanner,
   board,
   feedbackStrip,
+  hideFeedbackOnDesktop = false,
   actionBar,
   sidePanel,
   focusMode = true,
@@ -48,10 +52,10 @@ export function TrainerLayout({
   const hasDesktopInlineFilters = Boolean(desktopFilters);
 
   return (
-    <div className="space-y-2.5 md:space-y-4 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
-      {/* Compact Session Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className="space-y-2 md:space-y-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
+      {/* Compact Single-Row Session Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <Link
             to={exitTo}
             aria-label="Exit session"
@@ -65,19 +69,27 @@ export function TrainerLayout({
             <span className="hidden sm:inline">Exit</span>
           </Link>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-fg truncate">
-                {title}
-              </h1>
-              {progressText && (
-                <span className="text-xs font-medium text-fg-muted shrink-0">
-                  {progressText}
-                </span>
+          <div className="min-w-0 flex items-center gap-2 flex-1">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-sm sm:text-base font-bold text-fg truncate">
+                  {title}
+                </h1>
+                {progressText && (
+                  <span className="text-xs font-medium text-fg-muted shrink-0 tabular-nums">
+                    {progressText}
+                  </span>
+                )}
+              </div>
+              {subtitle && (
+                <p className="text-xs text-fg-muted truncate">{subtitle}</p>
               )}
             </div>
-            {subtitle && (
-              <p className="text-xs text-fg-muted truncate">{subtitle}</p>
+
+            {headerContext && (
+              <div className="hidden sm:flex items-center gap-2 min-w-0 flex-1">
+                {headerContext}
+              </div>
             )}
           </div>
         </div>
@@ -101,7 +113,10 @@ export function TrainerLayout({
         </div>
       </div>
 
-      {/* Optional Context Bar (e.g. Section > Chapter breadcrumb & quick switcher) */}
+      {/* Mobile-only headerContext strip when present */}
+      {headerContext && <div className="sm:hidden">{headerContext}</div>}
+
+      {/* Optional Context Bar */}
       {contextBar && <div>{contextBar}</div>}
 
       {/* Optional Inline Desktop Filters */}
@@ -110,27 +125,35 @@ export function TrainerLayout({
       {/* Optional Top Banner (errors, warnings, mode tabs) */}
       {topBanner && <div>{topBanner}</div>}
 
-      {/* Main Responsive Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-5 items-start">
-        <div className="md:col-span-7 space-y-2.5">
-          {/* Chessboard */}
+      {/* Zero-Scroll 2-Column Desktop Cockpit / Stacked Mobile Layout */}
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] md:grid-rows-[auto_minmax(0,1fr)_auto] gap-2.5 md:gap-4 md:h-[calc(100dvh-7.75rem)] items-stretch">
+        {/* Chessboard (Left Column, full height on desktop) */}
+        <div className="md:col-start-1 md:row-start-1 md:row-span-3 flex flex-col items-center justify-center min-w-0">
           <div className="w-full">{board}</div>
-
-          {/* Inline Feedback Strip directly beneath the board (always mounted for reliable aria-live) */}
-          <div aria-live="polite" aria-atomic="true">
-            {feedbackStrip}
-          </div>
-
-          {/* Thumb-reachable pinned bottom bar on mobile; inline on desktop */}
-          <div className="fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/95 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-xs md:static md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
-            <div className="mx-auto max-w-7xl">{actionBar}</div>
-          </div>
         </div>
 
-        {/* Secondary Info Side Panel */}
+        {/* Feedback & Notes Strip (Directly below board on mobile; TOP-RIGHT beside board on desktop) */}
+        <div
+          aria-live="polite"
+          aria-atomic="true"
+          className={`md:col-start-2 md:row-start-1 min-w-0 ${
+            hideFeedbackOnDesktop ? 'md:hidden' : ''
+          }`}
+        >
+          {feedbackStrip}
+        </div>
+
+        {/* Side Panel (Middle of right column on desktop; stretches cleanly) */}
         {sidePanel && (
-          <div className="md:col-span-5 space-y-3">{sidePanel}</div>
+          <div className="md:col-start-2 md:row-start-2 min-h-0 flex flex-col">
+            {sidePanel}
+          </div>
         )}
+
+        {/* Action Bar (Fixed bottom thumb bar on mobile; bottom-right anchored card on desktop) */}
+        <div className="fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/95 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-xs md:static md:col-start-2 md:row-start-3 md:rounded-2xl md:border md:border-border md:bg-surface md:p-2.5 md:backdrop-blur-none">
+          <div className="mx-auto max-w-[1520px]">{actionBar}</div>
+        </div>
       </div>
 
       {/* Filter Bottom Sheet */}

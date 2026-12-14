@@ -14,6 +14,7 @@ export interface MoveNoteCardProps {
   emptyMessage?: string;
   editable?: boolean;
   onSaveNote?: (nextComment: string) => Promise<void>;
+  bodyMaxHeightClassName?: string;
   className?: string;
 }
 
@@ -28,6 +29,7 @@ export function MoveNoteCard({
   emptyMessage = 'No note on this move yet.',
   editable = false,
   onSaveNote,
+  bodyMaxHeightClassName = 'max-h-56 md:max-h-[34dvh]',
   className = '',
 }: MoveNoteCardProps) {
   const [editing, setEditing] = useState(false);
@@ -219,8 +221,10 @@ export function MoveNoteCard({
           {effectiveComment ? (
             <div>
               <div
-                className={`text-sm leading-relaxed text-fg-secondary ${
-                  !expanded && isLong ? 'line-clamp-4 sm:line-clamp-none sm:max-h-44 sm:overflow-y-auto' : 'max-h-56 overflow-y-auto'
+                className={`text-sm leading-relaxed text-fg-secondary overflow-y-auto ${
+                  !expanded && isLong
+                    ? `line-clamp-4 sm:line-clamp-none ${bodyMaxHeightClassName}`
+                    : 'max-h-64'
                 }`}
               >
                 {effectiveComment}

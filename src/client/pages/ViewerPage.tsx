@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { findNearestCourseNodeId, isScratchNodeId, playAnalysisMove } from '@shared/analysis';
 import { resolveChapterColor } from '@shared/colorDetect';
-import { computeChapterAvgDepth, groupChaptersIntoSections } from '@shared/sections';
+import { computeChapterAvgDepth, getChapterDisplayTitle, groupChaptersIntoSections } from '@shared/sections';
 import { enumerateChapterLines } from '@shared/training';
 import type {
   BoardArrow,
@@ -28,7 +28,7 @@ import type {
   CourseNode,
 } from '@shared/types';
 import { api } from '../api/client';
-import { ChapterNavigator, type ChapterNavigatorProgress } from '../components/ChapterNavigator';
+import { ChapterNavigator } from '../components/ChapterNavigator';
 import { ChessBoard } from '../components/ChessBoard';
 import { EnginePanel } from '../components/EnginePanel';
 import { EvalBar } from '../components/EvalBar';
@@ -72,9 +72,9 @@ interface ChapterSidebarProps {
   activeChapterIdx: number;
   activeChapterAvgDepth?: number | null;
   exportingCourse: boolean;
+  fillHeight?: boolean;
   onSelectChapter: (idx: number) => void;
   onRenameChapter: (idx: number, title: string) => Promise<void>;
-  onColorOverride: (idx: number, val: string) => Promise<void>;
   onExportFullCourse: () => Promise<void>;
 }
 
@@ -83,38 +83,31 @@ const ChapterSidebar = memo(function ChapterSidebar({
   activeChapterIdx,
   activeChapterAvgDepth,
   exportingCourse,
+  fillHeight = false,
   onSelectChapter,
   onRenameChapter,
-  onColorOverride,
   onExportFullCourse,
 }: ChapterSidebarProps) {
-  const progressMap = useMemo(() => {
-    const map = new Map<number, ChapterNavigatorProgress>();
+  const depthMap = useMemo(() => {
+    const map = new Map<number, number>();
     if (typeof activeChapterAvgDepth === 'number' && activeChapterAvgDepth > 0) {
-      const ch = courseIndex.chapters[activeChapterIdx];
-      if (ch) {
-        map.set(activeChapterIdx, {
-          total: ch.lineCount,
-          learned: 0,
-          avgDepth: activeChapterAvgDepth,
-        });
-      }
+      map.set(activeChapterIdx, activeChapterAvgDepth);
     }
     return map;
-  }, [courseIndex.chapters, activeChapterIdx, activeChapterAvgDepth]);
+  }, [activeChapterIdx, activeChapterAvgDepth]);
 
   return (
     <ChapterNavigator
       courseIndex={courseIndex}
       activeChapterIdx={activeChapterIdx}
-      chapterProgressMap={progressMap.size > 0 ? progressMap : undefined}
-      showColorOverride={true}
+      depthByChapterIdx={depthMap.size > 0 ? depthMap : undefined}
+      showColorOverride={false}
       showRename={true}
+      fillHeight={fillHeight}
       onSelectChapter={(idx) => {
         if (typeof idx === 'number') onSelectChapter(idx);
       }}
       onRenameChapter={onRenameChapter}
-      onColorOverride={onColorOverride}
       headerRight={
         <Button
           variant="ghost"
@@ -550,9 +543,16 @@ export function ViewerPage() {
   const atStart = !activeEntry?.parent;
   const atEnd = !activeNode || activeNode.children.length === 0;
   const hasMoves = chapter.root.children.length > 0;
+  const capColor = courseIndex.color.charAt(0).toUpperCase() + courseIndex.color.slice(1);
+  const displayChapterTitle = currentMeta
+    ? getChapterDisplayTitle(currentMeta, activeSectionTitle)
+    : chapter.title;
+  const fullBreadcrumbTitle = activeSectionTitle
+    ? `${courseIndex.name} · ${activeSectionTitle} › ${displayChapterTitle}`
+    : `${courseIndex.name} — ${displayChapterTitle}`;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {actionError && (
         <FeedbackBanner
           kind="error"
@@ -572,9 +572,9 @@ export function ViewerPage() {
           {actionError}
         </FeedbackBanner>
       )}
-      {/* Top breadcrumb & actions */}
-      <div className="flex items-center justify-between gap-2 sm:flex-wrap">
-        <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
+      {/* Compact Single-Row Toolbar */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <Link
             to="/"
             className={buttonClasses({
@@ -584,26 +584,11 @@ export function ViewerPage() {
             })}
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Library</span>
+            <span className="hidden sm:inline">Library</span>
           </Link>
-          <div className="min-w-0">
-            {activeSectionTitle && (
-              <p className="hidden sm:block truncate text-[11px] font-medium text-accent-text">
-                {courseIndex.name} · {activeSectionTitle}
-              </p>
-            )}
-            <h1 className="truncate text-sm sm:text-lg font-bold text-fg min-w-0">
-              {!activeSectionTitle && (
-                <span className="hidden sm:inline">{courseIndex.name} — </span>
-              )}
-              {currentMeta?.title}
-            </h1>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
           {courseIndex.chapters.length > 1 && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <Button
                 variant="secondary"
                 size="xs"
@@ -628,6 +613,47 @@ export function ViewerPage() {
               </Button>
             </div>
           )}
+
+          <div className="min-w-0 flex-1" title={fullBreadcrumbTitle}>
+            <h1 className="truncate text-sm sm:text-base font-bold text-fg min-w-0">
+              {activeSectionTitle ? (
+                <>
+                  <span className="hidden md:inline text-fg-muted font-medium">
+                    {activeSectionTitle} ›{' '}
+                  </span>
+                  <span>{displayChapterTitle}</span>
+                </>
+              ) : (
+                <>
+                  <span className="hidden md:inline text-fg-muted font-medium">
+                    {courseIndex.name} —{' '}
+                  </span>
+                  <span>{displayChapterTitle}</span>
+                </>
+              )}
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <label
+            className="hidden sm:flex items-center gap-1 text-xs text-fg-muted"
+            title="Side to study and train in this chapter"
+          >
+            <span>Side:</span>
+            <select
+              aria-label={`Color override for chapter ${chapter.idx + 1}`}
+              value={currentMeta?.colorOverride ?? 'inherit'}
+              onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
+              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            >
+              <option value="inherit">Auto ({capColor})</option>
+              <option value="white">White</option>
+              <option value="black">Black</option>
+              <option value="both">Both</option>
+            </select>
+          </label>
+
           <Button
             variant="secondary"
             size="xs"
@@ -658,20 +684,21 @@ export function ViewerPage() {
           </Button>
 
           {/* Desktop/tablet inline secondary actions */}
-          <div className="hidden sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
+          <div className="hidden sm:flex sm:items-center sm:gap-1.5">
             <Button
               variant="secondary"
               size="xs"
               onClick={() => void handleExportChapter()}
+              title="Export current chapter PGN"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Export Chapter</span>
+              <span className="hidden xl:inline">Export</span>
             </Button>
             <Button
               variant="primary"
               size="xs"
               disabled={!hasMoves}
-              title={!hasMoves ? 'No moves in this chapter' : undefined}
+              title={!hasMoves ? 'No moves in this chapter' : 'Start learning from here'}
               onClick={() =>
                 navigate(
                   `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
@@ -679,13 +706,13 @@ export function ViewerPage() {
               }
             >
               <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Start learning from here</span>
+              <span>Learn</span>
             </Button>
             <Button
               variant="warn"
               size="xs"
               disabled={!hasMoves}
-              title={!hasMoves ? 'No moves in this chapter' : undefined}
+              title={!hasMoves ? 'No moves in this chapter' : 'Drill this line'}
               onClick={() =>
                 navigate(
                   `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
@@ -693,31 +720,31 @@ export function ViewerPage() {
               }
             >
               <Swords className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Drill this line</span>
+              <span>Drill</span>
             </Button>
           </div>
         </div>
       </div>
 
-      {/* 3-column Desktop / 2-column Tablet / Stacked Mobile layout */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+      {/* Zero-Scroll 3-Column Desktop Cockpit / Stacked Mobile Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)_390px] xl:grid-cols-[310px_minmax(0,1fr)_430px] lg:grid-rows-[auto_minmax(0,1fr)] gap-3 lg:gap-4 lg:h-[calc(100dvh-7.75rem)] items-stretch">
         {/* Left Sidebar (Desktop) */}
-        <aside className="hidden lg:block lg:col-span-3 rounded-2xl border border-border bg-surface p-3">
+        <aside className="hidden lg:flex lg:flex-col lg:col-start-1 lg:row-start-1 lg:row-span-2 min-h-0 rounded-2xl border border-border bg-surface p-3">
           <ChapterSidebar
             courseIndex={courseIndex}
             activeChapterIdx={chapter.idx}
             activeChapterAvgDepth={activeChapterAvgDepth}
             exportingCourse={exportingCourse}
+            fillHeight={true}
             onSelectChapter={handleSelectChapter}
             onRenameChapter={handleChapterRename}
-            onColorOverride={handleChapterColorOverride}
             onExportFullCourse={handleExportFullCourse}
           />
         </aside>
 
         {/* Center Board + EvalBar + Thumb Controls */}
-        <section className="md:col-span-7 lg:col-span-5 space-y-2.5">
-          <div className="flex items-stretch gap-2 w-full max-w-[min(68vh,560px)] mx-auto">
+        <section className="lg:col-start-2 lg:row-start-1 lg:row-span-2 flex flex-col items-center justify-center gap-2 min-w-0">
+          <div className="flex items-stretch gap-2 w-full max-w-[min(50dvh,440px)] sm:max-w-[min(54dvh,500px)] lg:max-w-[min(calc(100dvh-12rem),580px)] mx-auto">
             <EvalBar
               enabled={engineEnabled}
               topLine={stockfish.lines[0]}
@@ -731,6 +758,7 @@ export function ViewerPage() {
                 lastMove={lastMove}
                 arrows={arrows}
                 highlights={highlights}
+                maxSizeClassName="max-w-none"
                 onMove={handleBoardMove}
               />
             </div>
@@ -738,7 +766,7 @@ export function ViewerPage() {
 
           {/* Thumb-friendly Navigation Controls */}
           <div
-            className="grid grid-cols-5 gap-1.5 w-full max-w-[min(68vh,560px)] mx-auto"
+            className="grid grid-cols-5 gap-1.5 w-full max-w-[min(50dvh,440px)] sm:max-w-[min(54dvh,500px)] lg:max-w-[min(calc(100dvh-12rem),580px)] mx-auto"
             {...swipeHandlers}
           >
             <button
@@ -747,7 +775,7 @@ export function ViewerPage() {
               onClick={goStart}
               aria-label="Start of chapter"
               title="Start of chapter (Home)"
-              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronsLeft className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -757,7 +785,7 @@ export function ViewerPage() {
               onClick={goPrev}
               aria-label="Previous move"
               title="Previous move (←)"
-              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronLeft className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -766,7 +794,7 @@ export function ViewerPage() {
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
               aria-label="Flip board"
               title="Flip board (F)"
-              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <Repeat className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -776,7 +804,7 @@ export function ViewerPage() {
               onClick={goNext}
               aria-label="Next move"
               title="Next move (→)"
-              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronRight className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -786,37 +814,38 @@ export function ViewerPage() {
               onClick={goEnd}
               aria-label="End of mainline"
               title="End of mainline (End)"
-              className="flex h-11 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <ChevronsRight className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
-          <p className="hidden sm:block text-center text-xs text-fg-muted">
+          <p className="hidden lg:block text-center text-[11px] text-fg-muted">
             Shortcuts: ←/→ moves · ↑/↓ variations · F flip
           </p>
-
-          {/* Single unified note card directly under the board */}
-          {activeNode && (
-            <div className="w-full max-w-[min(68vh,560px)] mx-auto">
-              <MoveNoteCard
-                node={activeNode}
-                startFen={chapter.startFen}
-                editedComment={nodeEdits[activeNode.id]}
-                isScratch={isScratchNodeId(activeNode.id)}
-                variant="study"
-                editable={true}
-                onSaveNote={handleSaveNote}
-              />
-            </div>
-          )}
         </section>
 
-        {/* Right Panel: Tabs (Moves | Engine | Explorer) + Comment Editor */}
-        <section className="md:col-span-5 lg:col-span-4 rounded-2xl border border-border bg-surface p-3 space-y-3">
+        {/* Active Move Note Card — directly under board on mobile, top-right beside board on desktop */}
+        {activeNode && (
+          <div className="lg:col-start-3 lg:row-start-1 min-w-0">
+            <MoveNoteCard
+              node={activeNode}
+              startFen={chapter.startFen}
+              editedComment={nodeEdits[activeNode.id]}
+              isScratch={isScratchNodeId(activeNode.id)}
+              variant="study"
+              editable={true}
+              bodyMaxHeightClassName="max-h-48 lg:max-h-[26dvh]"
+              onSaveNote={handleSaveNote}
+            />
+          </div>
+        )}
+
+        {/* Right Panel Bottom: Tabs (Moves | Engine | Explorer) filling remaining height */}
+        <section className="lg:col-start-3 lg:row-start-2 min-h-0 flex flex-col rounded-2xl border border-border bg-surface p-3 gap-2.5">
           <div
             role="tablist"
             aria-label="Study tools"
-            className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium shrink-0"
           >
             <button
               type="button"
@@ -859,36 +888,36 @@ export function ViewerPage() {
             </button>
           </div>
 
-          {rightTab === 'moves' && (
-            <div className="space-y-3">
-              {(hasScratchMoves || isScratchNodeId(activeNodeId)) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-xs">
-                  <span className="font-medium text-info-text">Analysis mode</span>
-                  <div className="flex items-center gap-1.5">
-                    {isScratchNodeId(activeNodeId) && (
+          <div className="flex-1 min-h-0 max-h-[45dvh] lg:max-h-none overflow-y-auto pr-1">
+            {rightTab === 'moves' && (
+              <div className="space-y-2.5">
+                {(hasScratchMoves || isScratchNodeId(activeNodeId)) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-xs">
+                    <span className="font-medium text-info-text">Analysis mode</span>
+                    <div className="flex items-center gap-1.5">
+                      {isScratchNodeId(activeNodeId) && (
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={handleBackToCourse}
+                          className="min-h-0 px-2 py-1"
+                        >
+                          Back to course
+                        </Button>
+                      )}
                       <Button
                         variant="secondary"
                         size="xs"
-                        onClick={handleBackToCourse}
+                        onClick={handleClearAnalysis}
                         className="min-h-0 px-2 py-1"
                       >
-                        Back to course
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Clear analysis</span>
                       </Button>
-                    )}
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={handleClearAnalysis}
-                      className="min-h-0 px-2 py-1"
-                    >
-                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                      <span>Clear analysis</span>
-                    </Button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              <div className="max-h-[48vh] overflow-y-auto pr-1">
                 <MoveTree
                   key={chapter.id}
                   root={effectiveRoot ?? chapter.root}
@@ -898,31 +927,31 @@ export function ViewerPage() {
                   onSelectNode={handleSelectMoveNode}
                 />
               </div>
-            </div>
-          )}
+            )}
 
-          {rightTab === 'engine' && (
-            <EnginePanel
-              enabled={engineEnabled}
-              onToggle={() => setEngineEnabled((v) => !v)}
-              depth={engineDepth}
-              onDepthChange={setEngineDepth}
-              multiPv={multiPv}
-              onMultiPvChange={setMultiPv}
-              searching={stockfish.searching}
-              lines={stockfish.lines}
-              error={stockfish.error}
-              onSelectUci={handleBoardMove}
-            />
-          )}
+            {rightTab === 'engine' && (
+              <EnginePanel
+                enabled={engineEnabled}
+                onToggle={() => setEngineEnabled((v) => !v)}
+                depth={engineDepth}
+                onDepthChange={setEngineDepth}
+                multiPv={multiPv}
+                onMultiPvChange={setMultiPv}
+                searching={stockfish.searching}
+                lines={stockfish.lines}
+                error={stockfish.error}
+                onSelectUci={handleBoardMove}
+              />
+            )}
 
-          {rightTab === 'explorer' && (
-            <ExplorerPanel
-              fen={activeFen}
-              repertoireChildUcis={repertoireChildUcis}
-              onSelectUci={handleBoardMove}
-            />
-          )}
+            {rightTab === 'explorer' && (
+              <ExplorerPanel
+                fen={activeFen}
+                repertoireChildUcis={repertoireChildUcis}
+                onSelectUci={handleBoardMove}
+              />
+            )}
+          </div>
         </section>
       </div>
 
@@ -932,54 +961,70 @@ export function ViewerPage() {
         onClose={() => setActionsOpen(false)}
         title="Chapter Actions"
       >
-        <div className="space-y-2">
-          <Button
-            variant="primary"
-            size="md"
-            fullWidth
-            disabled={!hasMoves}
-            title={!hasMoves ? 'No moves in this chapter' : undefined}
-            onClick={() => {
-              setActionsOpen(false);
-              navigate(
-                `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
-              );
-            }}
-            className="justify-start"
-          >
-            <GraduationCap className="h-4 w-4" aria-hidden="true" />
-            <span>Start learning from here</span>
-          </Button>
-          <Button
-            variant="warn"
-            size="md"
-            fullWidth
-            disabled={!hasMoves}
-            title={!hasMoves ? 'No moves in this chapter' : undefined}
-            onClick={() => {
-              setActionsOpen(false);
-              navigate(
-                `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
-              );
-            }}
-            className="justify-start"
-          >
-            <Swords className="h-4 w-4" aria-hidden="true" />
-            <span>Drill this line</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            fullWidth
-            onClick={() => {
-              setActionsOpen(false);
-              void handleExportChapter();
-            }}
-            className="justify-start"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>Export Chapter</span>
-          </Button>
+        <div className="space-y-3">
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs">
+            <span className="font-medium text-fg-muted">Study side:</span>
+            <select
+              aria-label={`Color override for chapter ${chapter.idx + 1}`}
+              value={currentMeta?.colorOverride ?? 'inherit'}
+              onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
+              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            >
+              <option value="inherit">Auto ({capColor})</option>
+              <option value="white">White</option>
+              <option value="black">Black</option>
+              <option value="both">Both</option>
+            </select>
+          </label>
+          <div className="space-y-2">
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              disabled={!hasMoves}
+              title={!hasMoves ? 'No moves in this chapter' : undefined}
+              onClick={() => {
+                setActionsOpen(false);
+                navigate(
+                  `/learn?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
+                );
+              }}
+              className="justify-start"
+            >
+              <GraduationCap className="h-4 w-4" aria-hidden="true" />
+              <span>Start learning from here</span>
+            </Button>
+            <Button
+              variant="warn"
+              size="md"
+              fullWidth
+              disabled={!hasMoves}
+              title={!hasMoves ? 'No moves in this chapter' : undefined}
+              onClick={() => {
+                setActionsOpen(false);
+                navigate(
+                  `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
+                );
+              }}
+              className="justify-start"
+            >
+              <Swords className="h-4 w-4" aria-hidden="true" />
+              <span>Drill this line</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              onClick={() => {
+                setActionsOpen(false);
+                void handleExportChapter();
+              }}
+              className="justify-start"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Export Chapter</span>
+            </Button>
+          </div>
         </div>
       </BottomSheet>
 
@@ -1015,7 +1060,6 @@ export function ViewerPage() {
               exportingCourse={exportingCourse}
               onSelectChapter={handleSelectChapter}
               onRenameChapter={handleChapterRename}
-              onColorOverride={handleChapterColorOverride}
               onExportFullCourse={handleExportFullCourse}
             />
           </div>

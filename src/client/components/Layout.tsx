@@ -109,7 +109,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="min-h-screen flex flex-col bg-canvas text-fg">
         {/* Top Header */}
         <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur-xs">
-          <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-3 sm:px-6">
+          <div className="mx-auto flex h-14 max-w-[1520px] items-center justify-between px-3 sm:px-6">
             <Link
               to="/"
               className="flex items-center gap-2 rounded-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
@@ -187,9 +187,9 @@ export function Layout({ children }: { children: ReactNode }) {
 
         {/* Main Content */}
         <main
-          className={`flex-1 mx-auto w-full max-w-7xl px-3 sm:px-6 ${
+          className={`flex-1 mx-auto w-full max-w-[1520px] px-3 sm:px-6 ${
             isFocusMode
-              ? 'py-2 sm:py-4 md:pb-6'
+              ? 'py-2 sm:py-3 md:pb-3'
               : 'py-4 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-6'
           }`}
         >

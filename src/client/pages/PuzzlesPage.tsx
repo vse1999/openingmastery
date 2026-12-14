@@ -861,6 +861,7 @@ export function PuzzlesPage() {
           hintSquare={hintSquare}
           wrongFlashKey={wrongFlashKey}
           snapbackKey={snapbackKey}
+          maxSizeClassName="max-w-[min(48dvh,420px)] sm:max-w-[min(54dvh,480px)] md:max-w-[min(calc(100dvh-11.5rem),580px)]"
           onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
         />
       }
@@ -912,34 +913,36 @@ export function PuzzlesPage() {
         </div>
       }
       sidePanel={
-        <Card padding="md" className="space-y-3">
-          <div className="hidden md:flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-fg">{activeChapterTitle}</h2>
-            <span className="shrink-0 text-xs text-fg-muted">{progressText}</span>
+        <Card padding="md" className="flex-1 min-h-0 flex flex-col justify-between gap-3">
+          <div className="space-y-3">
+            <div className="hidden md:flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-fg">{activeChapterTitle}</h2>
+              <span className="shrink-0 text-xs text-fg-muted">{progressText}</span>
+            </div>
+
+            <p className="hidden md:block text-xs text-fg-secondary">{promptContent}</p>
+
+            {stats && (
+              <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-surface-subtle p-2.5 text-center">
+                <div>
+                  <div className="text-xs font-semibold text-warn-text">{stats.currentStreak}</div>
+                  <div className="text-xs text-fg-muted">Streak</div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-fg">
+                    {stats.accuracy !== null ? `${stats.accuracy}%` : '—'}
+                  </div>
+                  <div className="text-xs text-fg-muted">Accuracy</div>
+                </div>
+                <div>
+                  <div className="text-xs font-semibold text-accent-text">{stats.totalSolved}</div>
+                  <div className="text-xs text-fg-muted">Solved</div>
+                </div>
+              </div>
+            )}
           </div>
 
-          <p className="hidden md:block text-xs text-fg-secondary">{promptContent}</p>
-
-          {stats && (
-            <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-surface-subtle p-2.5 text-center">
-              <div>
-                <div className="text-xs font-semibold text-warn-text">{stats.currentStreak}</div>
-                <div className="text-xs text-fg-muted">Streak</div>
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-fg">
-                  {stats.accuracy !== null ? `${stats.accuracy}%` : '—'}
-                </div>
-                <div className="text-xs text-fg-muted">Accuracy</div>
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-accent-text">{stats.totalSolved}</div>
-                <div className="text-xs text-fg-muted">Solved</div>
-              </div>
-            </div>
-          )}
-
-          <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <Link
               to={
                 tab === 'exercises'

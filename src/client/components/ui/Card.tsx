@@ -1,35 +1,15 @@
-import type { ComponentPropsWithRef } from 'react';
+import { Panel, type PanelPadding, type PanelProps } from './Panel';
 
-export type CardPadding = 'none' | 'sm' | 'md' | 'lg';
+export type CardPadding = PanelPadding;
 
-const PADDING_CLASSES: Record<CardPadding, string> = {
-  none: '',
-  sm: 'p-3',
-  md: 'p-4',
-  lg: 'p-5',
-};
-
-export interface CardProps extends ComponentPropsWithRef<'div'> {
+export interface CardProps extends Omit<PanelProps, 'emphasis'> {
   padding?: CardPadding;
 }
 
-export function Card({
-  padding = 'none',
-  className = '',
-  ref,
-  ...props
-}: CardProps) {
-  return (
-    <div
-      ref={ref}
-      className={[
-        'rounded-2xl border border-border bg-surface text-fg',
-        PADDING_CLASSES[padding],
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-      {...props}
-    />
-  );
+/**
+ * Legacy compatibility alias over Panel (emphasis="default").
+ * Prefer Panel, Section, StatBand, or DataList for new code.
+ */
+export function Card({ padding = 'none', ...props }: CardProps) {
+  return <Panel emphasis="default" padding={padding} {...props} />;
 }

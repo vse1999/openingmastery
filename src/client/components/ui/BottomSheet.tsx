@@ -35,22 +35,27 @@ export function BottomSheet({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
+        className="fixed inset-0 bg-canvas/75 backdrop-blur-xs transition-opacity"
       />
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        data-slot="bottom-sheet"
         className={[
-          'relative z-10 flex w-full max-h-[85dvh] flex-col rounded-t-2xl border border-border bg-surface text-fg shadow-2xl',
-          'md:rounded-2xl md:max-h-[80vh]',
+          'om-enter relative z-10 flex w-full max-h-[85dvh] flex-col rounded-t-panel border border-border-strong bg-surface text-fg shadow-3',
+          'md:rounded-panel md:max-h-[80vh]',
+          'style-arena:border-l-4 style-arena:border-l-accent',
           maxWidthClassName,
         ].join(' ')}
       >
         <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border-strong md:hidden" />
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <h2 id={titleId} className="text-sm font-semibold text-fg truncate">
+        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 style-console:py-2">
+          <h2
+            id={titleId}
+            className="om-display text-sm font-semibold text-fg truncate style-editorial:text-lg style-console:text-xs style-console:uppercase style-console:tracking-wider"
+          >
             {title}
           </h2>
           <div className="flex items-center gap-1.5 shrink-0">

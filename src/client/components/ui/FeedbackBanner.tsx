@@ -13,10 +13,12 @@ export interface FeedbackBannerProps {
 }
 
 const KIND_STYLES: Record<FeedbackKind, string> = {
-  info: 'border-sky-500/35 bg-sky-500/10 text-info-text',
-  warn: 'border-amber-500/35 bg-amber-500/10 text-warn-text',
-  error: 'border-red-500/35 bg-red-500/10 text-danger-text',
-  success: 'border-emerald-500/35 bg-emerald-500/10 text-success-text',
+  info: 'border-[color-mix(in_srgb,var(--om-info-text)_36%,transparent)] bg-[color-mix(in_srgb,var(--om-info-text)_11%,transparent)] text-info-text style-arena:border-l-3 style-arena:border-l-info-text',
+  warn: 'border-[color-mix(in_srgb,var(--om-warn-text)_36%,transparent)] bg-[color-mix(in_srgb,var(--om-warn-text)_11%,transparent)] text-warn-text style-arena:border-l-3 style-arena:border-l-warn-text',
+  error:
+    'border-[color-mix(in_srgb,var(--om-danger-text)_36%,transparent)] bg-[color-mix(in_srgb,var(--om-danger-text)_11%,transparent)] text-danger-text style-arena:border-l-3 style-arena:border-l-danger-text',
+  success:
+    'border-[color-mix(in_srgb,var(--om-success-text)_36%,transparent)] bg-[color-mix(in_srgb,var(--om-success-text)_11%,transparent)] text-success-text style-arena:border-l-3 style-arena:border-l-success-text',
 };
 
 const KIND_ICONS: Record<FeedbackKind, typeof Info> = {
@@ -39,11 +41,15 @@ export function FeedbackBanner({
 
   return (
     <div
+      data-slot="feedback-banner"
+      data-kind={kind}
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
       className={[
         'flex items-center justify-between gap-2.5 border',
-        compact ? 'rounded-xl px-3 py-2 text-xs' : 'rounded-2xl px-4 py-3 text-sm',
+        compact
+          ? 'rounded-control px-3 py-2 text-xs'
+          : 'rounded-inset px-4 py-3 text-sm style-console:text-xs style-console:py-2',
         KIND_STYLES[kind],
         className,
       ]
@@ -51,12 +57,7 @@ export function FeedbackBanner({
         .join(' ')}
     >
       <div className="flex min-w-0 items-center gap-2">
-        {!hideIcon ? (
-          <Icon
-            aria-hidden="true"
-            className={compact ? 'h-4 w-4 shrink-0' : 'h-4 w-4 shrink-0'}
-          />
-        ) : null}
+        {!hideIcon ? <Icon aria-hidden="true" className="h-4 w-4 shrink-0" /> : null}
         <div className="min-w-0 leading-snug">{children}</div>
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}

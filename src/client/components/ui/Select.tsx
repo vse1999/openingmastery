@@ -21,10 +21,7 @@ export function Select({
   return (
     <div className={['flex flex-col gap-1.5', wrapperClassName].filter(Boolean).join(' ')}>
       {label ? (
-        <label
-          htmlFor={selectId}
-          className="text-xs font-medium text-fg-muted"
-        >
+        <label htmlFor={selectId} className="text-xs font-medium text-fg-muted">
           {label}
         </label>
       ) : null}
@@ -32,9 +29,11 @@ export function Select({
         <select
           ref={ref}
           id={selectId}
+          data-slot="select"
           className={[
-            'w-full min-h-[38px] appearance-none rounded-xl border border-border-strong bg-surface-control pl-3 pr-9 py-1.5 text-sm text-fg transition-colors',
-            'hover:border-fg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas',
+            'w-full min-h-[38px] sm:min-h-[var(--om-control-h-sm)] appearance-none rounded-control border border-border-strong bg-surface-control pl-3 pr-9 py-1.5 text-sm style-console:text-xs text-fg transition-colors',
+            'style-editorial:bg-transparent style-editorial:border-border-strong',
+            'hover:border-fg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas',
             'disabled:opacity-40 disabled:cursor-not-allowed',
             className,
           ]

@@ -8,7 +8,7 @@ import {
 } from '@shared/sections';
 import type { EnumeratedLine } from '@shared/training';
 import type { ChapterMeta, CourseIndex } from '@shared/types';
-import { Button } from './ui';
+import { Badge, Button } from './ui';
 
 export interface ChapterNavigatorProgress {
   total: number;
@@ -361,14 +361,14 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   : ''}
               </span>
               {ch.isExercise && (
-                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-info-text">
+                <Badge tone="info" size="xs">
                   Exercise
-                </span>
+                </Badge>
               )}
               {prog && typeof prog.due === 'number' && prog.due > 0 && (
-                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-warn-text">
+                <Badge tone="warn" size="xs">
                   {prog.due} due
-                </span>
+                </Badge>
               )}
             </div>
 
@@ -438,7 +438,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
         .join(' ')}
     >
       <div className="flex items-center justify-between gap-2 px-0.5 shrink-0">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+        <h2 className="om-eyebrow">
           Sections & Chapters ({courseIndex.chapters.length})
         </h2>
         {headerRight}
@@ -452,7 +452,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter sections or chapters..."
             aria-label="Filter sections or chapters"
-            className="w-full rounded-lg border border-border-strong bg-surface-subtle px-2.5 py-1.5 pr-7 text-xs text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            className="w-full rounded-control border border-border-strong bg-surface-subtle px-2.5 py-1.5 pr-7 text-xs text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           />
           {filter && (
             <button

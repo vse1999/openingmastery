@@ -112,11 +112,11 @@ const MoveButton = memo(function MoveButton({
       type="button"
       data-node-id={nodeId}
       onClick={() => onSelectNode(nodeId)}
-      className={`inline-flex items-baseline rounded px-1.5 py-0.5 text-sm font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
+      className={`inline-flex items-baseline rounded-chip px-1.5 py-0.5 text-[13px] om-mono font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
         isActive
           ? isScratch
-            ? 'bg-sky-500 text-white font-semibold shadow-xs italic'
-            : 'bg-accent text-accent-fg font-semibold shadow-xs'
+            ? 'bg-info-text text-canvas font-semibold italic ring-1 ring-info-text/60'
+            : 'bg-accent text-accent-fg font-semibold'
           : isScratch
             ? 'hover:bg-surface-control text-info-text italic'
             : 'hover:bg-surface-control text-fg'
@@ -140,7 +140,7 @@ const MoveButton = memo(function MoveButton({
               ? 'bg-current opacity-85'
               : hasPersonalEdit
                 ? 'bg-accent-text'
-                : 'bg-sky-400/75'
+                : 'bg-info-text/80'
           }`}
         />
       )}
@@ -322,8 +322,8 @@ const LineMoves = memo(function LineMoves({
       elements.push(
         <div
           key={`${main.id}-vars`}
-          className={`my-1 ml-3 border-l-2 pl-2.5 space-y-1 ${
-            hasScratchVar ? 'border-sky-500/50' : 'border-border-strong'
+          className={`my-1.5 ml-3 border-l pl-2.5 space-y-1 ${
+            hasScratchVar ? 'border-info-text/60' : 'border-border-strong'
           }`}
         >
           {variations.map((v) => {
@@ -483,7 +483,7 @@ export const MoveTree = memo(function MoveTree({
           type="button"
           data-node-id={root.id}
           onClick={() => onSelectNode(root.id)}
-          className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
+          className={`rounded-chip px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
             activeNodeId === root.id
               ? 'bg-accent text-accent-fg'
               : 'bg-surface-control text-fg-muted hover:bg-surface-control-hover hover:text-fg'

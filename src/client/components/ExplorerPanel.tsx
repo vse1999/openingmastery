@@ -3,7 +3,7 @@ import { Globe, Loader2 } from 'lucide-react';
 import { normalizeFenKey } from '@shared/hash';
 import type { ExplorerResponse } from '@shared/types';
 import { api } from '../api/client';
-import { Button } from './ui';
+import { Badge, Button, FeedbackBanner, SegmentedControl, segmentedItemClasses } from './ui';
 
 interface ExplorerPanelProps {
   fen: string;
@@ -78,20 +78,12 @@ export const ExplorerPanel = memo(function ExplorerPanel({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <div
-          role="group"
-          aria-label="Explorer database"
-          className="inline-flex rounded-lg border border-border-strong bg-surface-subtle p-0.5 text-xs"
-        >
+        <SegmentedControl role="group" aria-label="Explorer database">
           <button
             type="button"
             aria-pressed={db === 'masters'}
             onClick={() => setDb('masters')}
-            className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
-              db === 'masters'
-                ? 'bg-accent text-accent-fg shadow-xs'
-                : 'text-fg-muted hover:text-fg'
-            }`}
+            className={segmentedItemClasses(db === 'masters')}
           >
             Masters
           </button>
@@ -99,15 +91,11 @@ export const ExplorerPanel = memo(function ExplorerPanel({
             type="button"
             aria-pressed={db === 'lichess'}
             onClick={() => setDb('lichess')}
-            className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
-              db === 'lichess'
-                ? 'bg-accent text-accent-fg shadow-xs'
-                : 'text-fg-muted hover:text-fg'
-            }`}
+            className={segmentedItemClasses(db === 'lichess')}
           >
             Lichess
           </button>
-        </div>
+        </SegmentedControl>
 
         {loading && (
           <Loader2
@@ -118,20 +106,23 @@ export const ExplorerPanel = memo(function ExplorerPanel({
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-warn-text space-y-2"
+        <FeedbackBanner
+          kind="warn"
+          compact
+          hideIcon
+          action={
+            db === 'lichess' ? (
+              <Button variant="warn" size="xs" onClick={() => setDb('masters')}>
+                Switch to Masters
+              </Button>
+            ) : undefined
+          }
         >
           <div className="flex items-start gap-2">
-            <Globe className="h-4 w-4 shrink-0 mt-0.5" />
+            <Globe className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>{error}</span>
           </div>
-          {db === 'lichess' && (
-            <Button variant="warn" size="xs" onClick={() => setDb('masters')}>
-              Switch to Masters
-            </Button>
-          )}
-        </div>
+        </FeedbackBanner>
       )}
 
       {data && data.moves.length === 0 && !loading && !error && (
@@ -139,7 +130,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({
       )}
 
       {data && data.moves.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="divide-y divide-border border-y border-border">
           {data.moves.map((m) => {
             const total = m.white + m.draws + m.black;
             const wPct = total > 0 ? Math.round((m.white / total) * 100) : 0;
@@ -152,29 +143,31 @@ export const ExplorerPanel = memo(function ExplorerPanel({
                 key={m.uci}
                 type="button"
                 onClick={() => onSelectUci?.(m.uci)}
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+                className={`w-full px-2 py-2 text-left text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${
                   inRep
-                    ? 'border-accent/40 bg-accent/10 hover:bg-accent/15'
-                    : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control'
+                    ? 'border-l-2 border-l-accent bg-accent/8 hover:bg-accent/14'
+                    : 'hover:bg-surface-subtle'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="font-semibold text-fg flex items-center gap-1.5 min-w-0">
+                  <span className="font-semibold text-fg flex items-center gap-1.5 min-w-0 om-mono">
                     <span>{m.san}</span>
                     {inRep && (
-                      <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] leading-none font-medium text-accent-text shrink-0">
+                      <Badge tone="accent" size="xs">
                         In course
-                      </span>
+                      </Badge>
                     )}
                   </span>
-                  <span className="text-fg-muted tabular-nums shrink-0">{total.toLocaleString()} games</span>
+                  <span className="text-fg-muted tabular-nums style-console:om-mono shrink-0">
+                    {total.toLocaleString()} games
+                  </span>
                 </div>
-                <div className="flex h-2 w-full overflow-hidden rounded-full border border-border-strong bg-surface-control">
+                <div className="flex h-1.5 w-full overflow-hidden rounded-full style-editorial:rounded-none style-console:rounded-none style-arena:rounded-none border border-border-strong bg-surface-control">
                   <div className="bg-white" style={{ width: `${wPct}%` }} title={`White: ${wPct}%`} />
-                  <div className="bg-slate-400" style={{ width: `${dPct}%` }} title={`Draws: ${dPct}%`} />
-                  <div className="bg-slate-800" style={{ width: `${bPct}%` }} title={`Black: ${bPct}%`} />
+                  <div className="bg-fg-muted/70" style={{ width: `${dPct}%` }} title={`Draws: ${dPct}%`} />
+                  <div className="bg-black/85" style={{ width: `${bPct}%` }} title={`Black: ${bPct}%`} />
                 </div>
-                <div className="mt-1 flex items-center justify-between text-xs text-fg-muted">
+                <div className="mt-1 flex items-center justify-between text-[11px] text-fg-muted tabular-nums style-console:om-mono">
                   <span>W {wPct}%</span>
                   <span>D {dPct}%</span>
                   <span>B {bPct}%</span>

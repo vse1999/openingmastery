@@ -1,6 +1,6 @@
 import { Cpu, Loader2 } from 'lucide-react';
 import type { EngineLine } from '../hooks/useStockfish';
-import { Button, Select } from './ui';
+import { Button, FeedbackBanner, Select } from './ui';
 
 interface EnginePanelProps {
   enabled: boolean;
@@ -87,47 +87,46 @@ export function EnginePanel({
       )}
 
       {error && (
-        <p
-          role="alert"
-          className="rounded-lg bg-red-500/10 border border-red-500/30 p-2 text-xs text-danger-text"
-        >
+        <FeedbackBanner kind="error" compact>
           {error}
-        </p>
+        </FeedbackBanner>
       )}
 
       {enabled && lines.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {onSelectUci && (
-            <p className="text-xs text-fg-muted">Click any line to play its move</p>
+            <p className="text-[11px] text-fg-muted">Click any line to play its move</p>
           )}
-          {lines.map((line) => {
-            const isWhiteAdv =
-              line.scoreMate !== null ? line.scoreMate > 0 : (line.scoreCp ?? 0) >= 0;
-            const topUci = line.pvUci[0];
-            return (
-              <button
-                key={line.multipv}
-                type="button"
-                disabled={!onSelectUci || !topUci}
-                onClick={() => topUci && onSelectUci?.(topUci)}
-                title={onSelectUci && topUci ? 'Play top move on board' : undefined}
-                className="flex w-full items-start gap-2 rounded-lg border border-border bg-surface-subtle px-2.5 py-2 text-left text-xs transition cursor-pointer hover:border-accent/50 hover:bg-surface-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas disabled:cursor-default"
-              >
-                <span
-                  className={`min-w-[3.75rem] shrink-0 rounded px-1.5 py-0.5 text-center font-mono font-bold tabular-nums ${
-                    isWhiteAdv
-                      ? 'bg-white text-slate-950 border border-slate-300'
-                      : 'engine-pill-black bg-slate-800 text-slate-100 border border-slate-700'
-                  }`}
+          <div className="divide-y divide-border border-y border-border">
+            {lines.map((line) => {
+              const isWhiteAdv =
+                line.scoreMate !== null ? line.scoreMate > 0 : (line.scoreCp ?? 0) >= 0;
+              const topUci = line.pvUci[0];
+              return (
+                <button
+                  key={line.multipv}
+                  type="button"
+                  disabled={!onSelectUci || !topUci}
+                  onClick={() => topUci && onSelectUci?.(topUci)}
+                  title={onSelectUci && topUci ? 'Play top move on board' : undefined}
+                  className="flex w-full items-start gap-2.5 px-2 py-2 text-left text-xs transition-colors cursor-pointer hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 disabled:cursor-default"
                 >
-                  {formatScore(line)}
-                </span>
-                <span className="min-w-0 flex-1 font-mono text-fg-secondary leading-relaxed break-words">
-                  {line.pvSan.join(' ')}
-                </span>
-              </button>
-            );
-          })}
+                  <span
+                    className={`min-w-[3.75rem] shrink-0 rounded-chip px-1.5 py-0.5 text-center om-mono font-bold tabular-nums ${
+                      isWhiteAdv
+                        ? 'bg-white text-black border border-border-strong'
+                        : 'engine-pill-black bg-black text-white border border-border-strong'
+                    }`}
+                  >
+                    {formatScore(line)}
+                  </span>
+                  <span className="min-w-0 flex-1 om-mono text-fg-secondary leading-relaxed break-words">
+                    {line.pvSan.join(' ')}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 

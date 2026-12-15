@@ -7,7 +7,14 @@ import type {
   TreePracticeStrategy,
 } from '@shared/treePractice';
 import { SyncStatusPill } from './SyncStatusPill';
-import { Button, FeedbackBanner } from './ui';
+import {
+  Badge,
+  Button,
+  FeedbackBanner,
+  Kbd,
+  SegmentedControl,
+  segmentedItemClasses,
+} from './ui';
 
 interface TreePracticePanelProps {
   tree: MergedCourseTree;
@@ -67,39 +74,33 @@ export function TreePracticePanel({
   const statusBadge = (() => {
     if (state.phase === 'done') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent-text">
+        <Badge tone="accent" size="sm">
           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
           <span>All Covered!</span>
-        </span>
+        </Badge>
       );
     }
     if (state.phase === 'branch_complete') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent-text">
+        <Badge tone="accent" size="sm">
           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Line Complete</span>
-        </span>
+        </Badge>
       );
     }
     if (state.phase === 'rewinding') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-xs font-semibold text-info-text">
+        <Badge tone="info" size="sm">
           <RotateCcw className="h-3 w-3 animate-spin" aria-hidden="true" />
           <span>Next branch...</span>
-        </span>
+        </Badge>
       );
     }
     return (
-      <span
-        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-          isUserNext
-            ? 'bg-accent/15 text-accent-text'
-            : 'bg-surface-control text-fg-muted'
-        }`}
-      >
+      <Badge tone={isUserNext ? 'accent' : 'neutral'} size="sm">
         <Swords className="h-3 w-3" aria-hidden="true" />
         <span>{isUserNext ? `Your turn (${sideLabel})` : 'Opponent...'}</span>
-      </span>
+      </Badge>
     );
   })();
 
@@ -121,70 +122,47 @@ export function TreePracticePanel({
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Exit</span>
+          <Kbd>Esc</Kbd>
         </Button>
       </div>
 
       {/* Mode & Side Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div
-          role="group"
-          aria-label="Practice mode"
-          className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface-subtle p-0.5 text-[11px] font-medium"
-        >
+        <SegmentedControl role="group" aria-label="Practice mode">
           <button
             type="button"
             onClick={() => onStrategyChange('coverage')}
-            className={`rounded-lg px-2 py-1 transition-colors cursor-pointer ${
-              state.strategy === 'coverage'
-                ? 'bg-accent text-accent-fg font-semibold'
-                : 'text-fg-muted hover:text-fg'
-            }`}
+            className={segmentedItemClasses(state.strategy === 'coverage', 'text-[11px] px-2 py-1')}
           >
             Coverage
           </button>
           <button
             type="button"
             onClick={() => onStrategyChange('sparring')}
-            className={`rounded-lg px-2 py-1 transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
-              state.strategy === 'sparring'
-                ? 'bg-accent text-accent-fg font-semibold'
-                : 'text-fg-muted hover:text-fg'
-            }`}
+            className={segmentedItemClasses(state.strategy === 'sparring', 'text-[11px] px-2 py-1')}
           >
             <Shuffle className="h-3 w-3" aria-hidden="true" />
             <span>Sparring</span>
           </button>
-        </div>
+        </SegmentedControl>
 
         {canChangeSide ? (
-          <div
-            role="group"
-            aria-label="Side to play"
-            className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface-subtle p-0.5 text-[11px] font-medium"
-          >
+          <SegmentedControl role="group" aria-label="Side to play">
             <button
               type="button"
               onClick={() => onSideChange('white')}
-              className={`rounded-lg px-2 py-1 transition-colors cursor-pointer ${
-                state.side === 'white'
-                  ? 'bg-surface-control text-fg font-semibold'
-                  : 'text-fg-muted hover:text-fg'
-              }`}
+              className={segmentedItemClasses(state.side === 'white', 'text-[11px] px-2 py-1')}
             >
               White
             </button>
             <button
               type="button"
               onClick={() => onSideChange('black')}
-              className={`rounded-lg px-2 py-1 transition-colors cursor-pointer ${
-                state.side === 'black'
-                  ? 'bg-surface-control text-fg font-semibold'
-                  : 'text-fg-muted hover:text-fg'
-              }`}
+              className={segmentedItemClasses(state.side === 'black', 'text-[11px] px-2 py-1')}
             >
               Black
             </button>
-          </div>
+          </SegmentedControl>
         ) : (
           <span className="text-[11px] font-medium text-fg-muted">Playing as {sideLabel}</span>
         )}
@@ -251,6 +229,7 @@ export function TreePracticePanel({
           >
             <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Hint</span>
+            <Kbd>H</Kbd>
           </Button>
         ) : null}
 

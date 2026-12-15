@@ -38,7 +38,7 @@ export function EvalBar({ topLine, orientation = 'white', enabled }: EvalBarProp
     <div
       role="meter"
       aria-label={`Position evaluation ${label}`}
-      className="eval-bar-bg relative w-7 sm:w-8 shrink-0 self-stretch overflow-hidden rounded-md border border-border-strong bg-slate-900 select-none"
+      className="eval-bar-bg relative w-6 sm:w-7 shrink-0 self-stretch overflow-hidden rounded-chip style-editorial:rounded-none style-console:w-5 style-arena:rounded-none style-arena:border-accent/50 border border-border-strong bg-slate-900 select-none"
       title={`Evaluation: ${label}`}
     >
       <div

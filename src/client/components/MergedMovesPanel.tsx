@@ -4,7 +4,7 @@ import { formatNags } from '@shared/nags';
 import { formatMoveAtPly } from '@shared/sections';
 import { isUserTurn } from '@shared/training';
 import type { CourseColor, CourseNode } from '@shared/types';
-import { Button } from './ui';
+import { Badge, Button } from './ui';
 
 interface MergedMovesPanelProps {
   moves: PositionMoveOption[];
@@ -98,12 +98,12 @@ export function MergedMovesPanel({
       <div
         className={
           fillHeight
-            ? 'flex-1 min-h-0 overflow-y-auto pr-1 space-y-1.5'
-            : 'max-h-[45vh] overflow-y-auto pr-1 space-y-1.5'
+            ? 'flex-1 min-h-0 overflow-y-auto pr-1 divide-y divide-border border-t border-border'
+            : 'max-h-[45vh] overflow-y-auto pr-1 divide-y divide-border border-t border-border'
         }
       >
         {moves.length === 0 ? (
-          <div className="rounded-xl border border-border bg-surface-subtle p-4 text-center space-y-2.5">
+          <div className="py-6 text-center space-y-2.5">
             <p className="text-xs text-fg-muted">End of line across all chapters.</p>
             {canPractice && (
               <Button variant="warn" size="xs" onClick={onStartPractice}>
@@ -131,31 +131,32 @@ export function MergedMovesPanel({
                     onSelectMove(opt);
                   }
                 }}
-                className="group rounded-xl border border-border bg-surface-subtle hover:bg-surface-control hover:border-border-strong px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                className="group hover:bg-surface-subtle px-2 py-2.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span
                       aria-hidden="true"
                       className={`h-2 w-2 rounded-full shrink-0 ${
-                        isUserMoveNext ? 'bg-emerald-400' : 'bg-amber-400'
+                        isUserMoveNext ? 'bg-accent' : 'bg-warn-text'
                       }`}
                     />
-                    <span className="font-semibold text-sm text-fg">
+                    <span className="font-semibold text-sm text-fg om-mono">
                       {moveLabel}
                       {nagStr && <span className="ml-0.5 text-xs text-warn-text">{nagStr}</span>}
                     </span>
                     {opt.isTransposition && (
-                      <span
+                      <Badge
+                        tone="info"
+                        size="xs"
                         title="Continuation found via transposition from another move order"
-                        className="inline-flex items-center gap-0.5 rounded-md border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-info-text shrink-0"
                       >
                         <ArrowRightLeft className="h-2.5 w-2.5" aria-hidden="true" />
                         <span>Transposition</span>
-                      </span>
+                      </Badge>
                     )}
                   </div>
-                  <span className="text-[11px] text-fg-muted tabular-nums shrink-0">
+                  <span className="text-[11px] text-fg-muted tabular-nums style-console:om-mono shrink-0">
                     {opt.lineCount} {opt.lineCount === 1 ? 'line' : 'lines'}
                   </span>
                 </div>
@@ -175,7 +176,7 @@ export function MergedMovesPanel({
                           onOpenChapter(ch.chapterIdx, ch.originalNodeId);
                         }}
                         title={`Open "${ch.chapterTitle}" in single-chapter view`}
-                        className="max-w-[160px] truncate rounded-md border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-secondary hover:border-accent/50 hover:text-accent-text transition-colors cursor-pointer"
+                        className="max-w-[160px] truncate rounded-chip border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-secondary hover:border-accent/50 hover:text-accent-text transition-colors cursor-pointer"
                       >
                         {ch.chapterTitle}
                       </button>

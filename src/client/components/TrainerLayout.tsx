@@ -61,7 +61,7 @@ export function TrainerLayout({
       : 'md:grid-rows-[auto_minmax(0,1fr)_auto]';
 
   return (
-    <div className="space-y-2 md:space-y-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 md:h-[calc(100svh-5.25rem)] md:flex md:flex-col md:gap-2.5">
+    <div className="space-y-2 md:space-y-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 md:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-1.75rem)] md:flex md:flex-col md:gap-2.5">
       {/* Compact Single-Row Session Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">

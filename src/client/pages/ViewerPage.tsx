@@ -823,7 +823,7 @@ export function ViewerPage() {
     : true;
 
   return (
-    <div className="flex flex-col gap-2.5 lg:h-[calc(100svh-7.25rem)]">
+    <div className="flex flex-col gap-2.5 lg:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-2.75rem)]">
       {actionError && (
         <FeedbackBanner
           kind="error"

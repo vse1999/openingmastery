@@ -238,7 +238,7 @@ export const ChessBoard = memo(function ChessBoard({
     >
       <div
         ref={containerRef}
-        className="cg-wrap w-full h-full rounded-lg overflow-hidden shadow-xl"
+        className="cg-wrap w-full h-full rounded-control style-editorial:rounded-none style-console:rounded-chip style-arena:rounded-none overflow-hidden"
       />
       {flashActive && <div key={wrongFlashKey} className="board-wrong-flash" />}
       {pendingPromo && (

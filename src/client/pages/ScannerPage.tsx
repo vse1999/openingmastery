@@ -42,7 +42,24 @@ import { createScannerCheckpointer } from '../api/scannerCheckpoints';
 import { ChessBoard } from '../components/ChessBoard';
 import { ExplorerPanel } from '../components/ExplorerPanel';
 import { SyncStatusPill } from '../components/SyncStatusPill';
-import { Button, buttonClasses, Card, FeedbackBanner } from '../components/ui';
+import {
+  Badge,
+  BentoGrid,
+  BentoItem,
+  BoardFrame,
+  Button,
+  buttonClasses,
+  DataList,
+  DataRow,
+  FeedbackBanner,
+  PageHeader,
+  Panel,
+  Section,
+  SegmentedControl,
+  segmentedItemClasses,
+  Stat,
+  StatBand,
+} from '../components/ui';
 import {
   getOptimalWorkerCount,
   runGameAnalysisPool,
@@ -685,22 +702,20 @@ export function ScannerPage() {
     analysisTotal > 0 ? Math.min(100, Math.round((analysisCompleted / analysisTotal) * 100)) : 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-fg">Game Scanner</h1>
-          <p className="text-sm text-fg-muted">
-            Sync Lichess &amp; Chess.com games, track repertoire deviations, and run background Stockfish analysis.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <SyncStatusPill />
-          <Link to="/insights" className={buttonClasses({ variant: 'outline', size: 'sm' })}>
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            Player Insights
-          </Link>
-        </div>
-      </div>
+    <div className="om-enter space-y-8 style-editorial:space-y-10 style-console:space-y-4">
+      <PageHeader
+        title="Game Scanner"
+        description="Sync Lichess & Chess.com games, track repertoire deviations, and run background Stockfish analysis."
+        actions={
+          <div className="flex items-center gap-2">
+            <SyncStatusPill />
+            <Link to="/insights" className={buttonClasses({ variant: 'outline', size: 'sm' })}>
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Player Insights
+            </Link>
+          </div>
+        }
+      />
 
       {banner && (
         <FeedbackBanner kind={banner.kind} compact>
@@ -715,474 +730,557 @@ export function ScannerPage() {
         </FeedbackBanner>
       )}
 
-      {/* 1. Linked Accounts & Incremental Sync + 3. North-Star Card */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card padding="lg" className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-fg">Linked Accounts &amp; Sync</h2>
-            <span className="text-xs text-fg-muted">
-              {importedSummaries.length} imported games
-            </span>
-          </div>
+      {/* Stepped Workflow Container with decorative vertical step rail on desktop */}
+      <div className="relative space-y-10 style-console:space-y-5 lg:pl-10">
+        <div
+          aria-hidden="true"
+          className="hidden lg:block absolute left-3.5 top-4 bottom-4 w-px bg-border"
+        />
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block space-y-1 text-xs">
-              <span className="font-medium text-fg-muted">Lichess Username</span>
-              <input
-                type="text"
-                value={lichessUsername}
-                onChange={(e) => setLichessUsername(e.target.value)}
-                placeholder="e.g. DrNykterstein"
-                disabled={loadingInit || syncingGames}
-                className="w-full rounded-xl border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/70"
-              />
-            </label>
-            <label className="block space-y-1 text-xs">
-              <span className="font-medium text-fg-muted">Chess.com Username</span>
-              <input
-                type="text"
-                value={chesscomUsername}
-                onChange={(e) => setChesscomUsername(e.target.value)}
-                placeholder="e.g. MagnusCarlsen"
-                disabled={loadingInit || syncingGames}
-                className="w-full rounded-xl border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/70"
-              />
-            </label>
-          </div>
+        {/* STEP 01: Linked Accounts & Sync + Deviation North Star */}
+        <div className="relative">
+          <span
+            aria-hidden="true"
+            className="hidden lg:flex absolute -left-10 top-1 h-7 w-7 items-center justify-center rounded-full style-editorial:rounded-none style-console:rounded-chip style-arena:rounded-none border border-accent bg-surface text-[11px] font-bold text-accent-text om-mono"
+          >
+            01
+          </span>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-fg-muted">Time controls:</span>
-              {TIME_CLASS_OPTIONS.map((tc) => {
-                const checked = timeClasses.includes(tc.value);
-                return (
-                  <label
-                    key={tc.value}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-subtle px-2.5 py-1 text-xs text-fg cursor-pointer select-none"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => handleToggleTimeClass(tc.value)}
-                      className="accent-accent"
-                    />
-                    {tc.label}
-                  </label>
-                );
-              })}
-            </div>
-
-            <label className="inline-flex items-center gap-2 text-xs text-fg cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={fsrsCreditGoodEnabled}
-                onChange={(e) => setFsrsCreditGoodEnabled(e.target.checked)}
-                className="accent-accent"
-              />
-              <span>Opt-in FSRS &ldquo;Good&rdquo; credit for verified online games</span>
-            </label>
-          </div>
-
-          {syncProgress && (
-            <div className="rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs text-fg-muted">
-              {syncProgress.stage === 'saving' ? 'Saving' : 'Fetching'}{' '}
-              {syncProgress.platform === 'lichess' ? 'Lichess' : 'Chess.com'} games:{' '}
-              <span className="font-semibold text-fg">{syncProgress.fetched}</span> fetched
-              {syncProgress.stage === 'saving' ? '…' : ''}
-              {syncProgress.archiveUrl ? ` (${syncProgress.archiveUrl.split('/').slice(-2).join('/')})` : ''}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleSaveAccounts}
-              disabled={savingAccounts || loadingInit}
-            >
-              {savingAccounts ? 'Saving…' : 'Save Account'}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={handleSyncGames}
-              disabled={syncingGames || scanningRepertoire || loadingInit}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${syncingGames ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              {syncingGames ? 'Syncing Games…' : 'Sync Games'}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleRescanRepertoire}
-              disabled={scanningRepertoire || syncingGames || loadingInit}
-            >
-              <RotateCcw
-                className={`h-3.5 w-3.5 ${scanningRepertoire ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              {scanningRepertoire ? 'Scanning…' : 'Re-scan Repertoire'}
-            </Button>
-          </div>
-        </Card>
-
-        {/* 3. North-Star Card (F6) */}
-        <Card padding="lg" className="flex flex-col justify-between space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-fg">Repertoire Deviation</h2>
-            <Activity className="h-4 w-4 text-accent-text" aria-hidden="true" />
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <div className="text-xs text-fg-muted">30-Day Rolling Deviation Rate</div>
-              <div className="text-3xl font-bold text-fg">
-                {formatPct(report?.deviationTrend.rolling30dRate)}
-              </div>
-              <div className="text-xs text-fg-muted">
-                Across {report?.deviationTrend.totalGames ?? 0} tracked games
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-surface-subtle p-3 text-xs">
-              <div>
-                <div className="text-fg-muted">Pre-Drill Rate</div>
-                <div className="text-base font-semibold text-fg">
-                  {formatPct(report?.deviationTrend.preDrillRate)}
-                </div>
-              </div>
-              <div>
-                <div className="text-fg-muted">Post-Drill Rate</div>
-                <div className="text-base font-semibold text-accent-text">
-                  {formatPct(report?.deviationTrend.postDrillRate)}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="text-xs text-fg-muted">
-            Lower deviation after drilling confirms your FSRS reviews are sticking in real games.
-          </div>
-        </Card>
-      </div>
-
-      {/* 4. Three Phase 1 Tabs */}
-      <Card padding="lg" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-          <div role="tablist" aria-label="Phase 1 Repertoire Findings" className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'lapses'}
-              onClick={() => setActiveTab('lapses')}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-                activeTab === 'lapses'
-                  ? 'bg-accent text-accent-fg'
-                  : 'bg-surface-subtle text-fg-muted hover:text-fg'
-              }`}
-            >
-              Memory Lapses ({report?.lapses.length ?? 0})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'unstudied'}
-              onClick={() => setActiveTab('unstudied')}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-                activeTab === 'unstudied'
-                  ? 'bg-accent text-accent-fg'
-                  : 'bg-surface-subtle text-fg-muted hover:text-fg'
-              }`}
-            >
-              Unstudied Lines ({report?.unstudied.length ?? 0})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'holes'}
-              onClick={() => setActiveTab('holes')}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-                activeTab === 'holes'
-                  ? 'bg-accent text-accent-fg'
-                  : 'bg-surface-subtle text-fg-muted hover:text-fg'
-              }`}
-            >
-              Opponent Holes ({rankedHoles.length})
-            </button>
-          </div>
-        </div>
-
-        {activeTab === 'lapses' && (
-          <div className="space-y-2">
-            {(!report || report.lapses.length === 0) ? (
-              <p className="py-6 text-center text-sm text-fg-muted">
-                No memory lapses detected yet. Sync games and scan against your courses.
-              </p>
-            ) : (
-              report.lapses.map((lapse, idx) => {
-                const expectedSan = uciToSanFromFenKey(lapse.fenKey, lapse.expectedUci);
-                const playedSan = uciToSanFromFenKey(lapse.fenKey, lapse.playedUci);
-                const drillHref = `/review?courseId=${encodeURIComponent(lapse.courseId)}&chapterIdx=${lapse.chapterIdx ?? 0}&drill=1`;
-                const viewerHref = `/viewer/${encodeURIComponent(lapse.courseId)}?chapterIdx=${lapse.chapterIdx ?? 0}`;
-
-                return (
-                  <div
-                    key={`${lapse.fenKey}:${lapse.playedUci}:${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle p-3"
-                  >
-                    <div className="space-y-0.5 text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded bg-red-500/15 px-1.5 py-0.5 font-semibold text-danger-text">
-                          {lapse.count}× lapse
-                        </span>
-                        <span className="font-medium text-fg">
-                          Played <span className="font-mono text-danger-text">{playedSan}</span> · Expected{' '}
-                          <span className="font-mono text-accent-text">{expectedSan}</span>
-                        </span>
-                      </div>
-                      <div className="text-fg-muted">
-                        Last seen {formatDateShort(lapse.lastSeen)} · Chapter {(lapse.chapterIdx ?? 0) + 1}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Link to={viewerHref} className={buttonClasses({ variant: 'ghost', size: 'xs' })}>
-                        View
-                      </Link>
-                      <Link to={drillHref} className={buttonClasses({ variant: 'primary', size: 'xs' })}>
-                        <Swords className="h-3.5 w-3.5" aria-hidden="true" />
-                        Drill Line
-                      </Link>
-                    </div>
+          <Section
+            index="01"
+            title="Linked Accounts & Sync"
+            actions={
+              <Badge tone="neutral" size="sm">
+                {importedSummaries.length} imported games
+              </Badge>
+            }
+          >
+            <BentoGrid gap="md">
+              <BentoItem span={{ base: 12, lg: 8 }}>
+                <Panel emphasis="default" padding="lg" className="space-y-4 h-full">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="block space-y-1 text-xs">
+                      <span className="font-medium text-fg-muted">Lichess Username</span>
+                      <input
+                        type="text"
+                        value={lichessUsername}
+                        onChange={(e) => setLichessUsername(e.target.value)}
+                        placeholder="e.g. DrNykterstein"
+                        disabled={loadingInit || syncingGames}
+                        className="w-full rounded-control border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/70"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-xs">
+                      <span className="font-medium text-fg-muted">Chess.com Username</span>
+                      <input
+                        type="text"
+                        value={chesscomUsername}
+                        onChange={(e) => setChesscomUsername(e.target.value)}
+                        placeholder="e.g. MagnusCarlsen"
+                        disabled={loadingInit || syncingGames}
+                        className="w-full rounded-control border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/70"
+                      />
+                    </label>
                   </div>
-                );
-              })
-            )}
-          </div>
-        )}
 
-        {activeTab === 'unstudied' && (
-          <div className="space-y-2">
-            {(!report || report.unstudied.length === 0) ? (
-              <p className="py-6 text-center text-sm text-fg-muted">
-                No unstudied repertoire lines encountered in your games yet.
-              </p>
-            ) : (
-              report.unstudied.map((item, idx) => {
-                const expectedSan = uciToSanFromFenKey(item.fenKey, item.expectedUci);
-                const learnHref = `/learn?courseId=${encodeURIComponent(item.courseId)}&chapterIdx=${item.chapterIdx ?? 0}`;
+                  {accounts.length > 0 && (
+                    <DataList className="border-y border-border">
+                      {accounts.map((acct) => (
+                        <DataRow
+                          key={acct.id}
+                          leading={
+                            <Badge tone="accent" size="xs">
+                              {acct.platform === 'lichess' ? 'Lichess' : 'Chess.com'}
+                            </Badge>
+                          }
+                          title={<span className="om-mono">{acct.username}</span>}
+                          meta={
+                            acct.lastSyncMs
+                              ? `Synced ${formatDateShort(acct.lastSyncMs)}`
+                              : 'Not synced yet'
+                          }
+                          className="py-2 px-2"
+                        />
+                      ))}
+                    </DataList>
+                  )}
 
-                return (
-                  <div
-                    key={`${item.fenKey}:${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle p-3"
-                  >
-                    <div className="space-y-0.5 text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-warn-text">
-                          {item.count}× reached
-                        </span>
-                        <span className="font-medium text-fg">
-                          Course move: <span className="font-mono text-accent-text">{expectedSan}</span>
-                        </span>
-                      </div>
-                      <div className="text-fg-muted">
-                        Last seen {formatDateShort(item.lastSeen)} · Chapter {(item.chapterIdx ?? 0) + 1}
-                      </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-fg-muted">Time controls:</span>
+                      {TIME_CLASS_OPTIONS.map((tc) => {
+                        const checked = timeClasses.includes(tc.value);
+                        return (
+                          <label
+                            key={tc.value}
+                            className="inline-flex items-center gap-1.5 rounded-control border border-border bg-surface-subtle px-2.5 py-1 text-xs text-fg cursor-pointer select-none"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleTimeClass(tc.value)}
+                              className="accent-accent"
+                            />
+                            {tc.label}
+                          </label>
+                        );
+                      })}
                     </div>
-                    <Link to={learnHref} className={buttonClasses({ variant: 'primary', size: 'xs' })}>
-                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      Study Line
-                    </Link>
+
+                    <label className="inline-flex items-center gap-2 text-xs text-fg cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={fsrsCreditGoodEnabled}
+                        onChange={(e) => setFsrsCreditGoodEnabled(e.target.checked)}
+                        className="accent-accent"
+                      />
+                      <span>Opt-in FSRS &ldquo;Good&rdquo; credit for verified online games</span>
+                    </label>
                   </div>
-                );
-              })
-            )}
-          </div>
-        )}
 
-        {activeTab === 'holes' && (
-          rankedHoles.length === 0 ? (
-            <p className="py-6 text-center text-sm text-fg-muted">
-              No opponent holes found yet. Sync games and scan against your repertoire.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="space-y-2 lg:col-span-5">
-                {rankedHoles.map((hole, idx) => {
-                  const moveSan = uciToSanFromFenKey(hole.fenKey, hole.opponentMoveUci);
-                  const isSelected = idx === selectedHoleIdx;
-                  return (
-                    <button
-                      key={`${hole.fenKey}:${hole.opponentMoveUci}:${idx}`}
-                      type="button"
-                      onClick={() => setSelectedHoleIdx(idx)}
-                      className={`w-full rounded-xl border p-3 text-left text-xs transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-                        isSelected
-                          ? 'border-accent bg-accent/10'
-                          : 'border-border bg-surface-subtle hover:border-border-strong'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-fg">
-                          Opponent played <span className="font-mono">{moveSan}</span>
-                        </span>
-                        <span className="rounded bg-surface-control px-1.5 py-0.5 font-medium text-fg-muted">
-                          {hole.count}×
-                        </span>
-                      </div>
-                      <div className="mt-1 text-fg-muted">
-                        Last seen {formatDateShort(hole.lastSeen)}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                  {syncProgress && (
+                    <FeedbackBanner kind="info" compact>
+                      {syncProgress.stage === 'saving' ? 'Saving' : 'Fetching'}{' '}
+                      {syncProgress.platform === 'lichess' ? 'Lichess' : 'Chess.com'} games:{' '}
+                      <span className="font-semibold text-fg">{syncProgress.fetched}</span> fetched
+                      {syncProgress.stage === 'saving' ? '…' : ''}
+                      {syncProgress.archiveUrl
+                        ? ` (${syncProgress.archiveUrl.split('/').slice(-2).join('/')})`
+                        : ''}
+                    </FeedbackBanner>
+                  )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-fg-muted">Position Preview</div>
-                  <ChessBoard fen={selectedHoleFen} interactive={false} />
-                </div>
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-fg-muted">Opening Explorer</div>
-                  <ExplorerPanel
-                    fen={selectedHoleFen}
-                    repertoireChildUcis={emptyRepertoireSet}
-                  />
-                </div>
-              </div>
-            </div>
-          )
-        )}
-      </Card>
-
-      {/* 5. Phase 2 Background Engine Scanner Card */}
-      <Card padding="lg" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-accent-text" aria-hidden="true" />
-            <div>
-              <h2 className="text-base font-semibold text-fg">Phase 2 Engine Scanner</h2>
-              <p className="text-xs text-fg-muted">
-                Runs Stockfish in Web Workers (newest games first) to tag tactical &amp; positional mistakes.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {analysisStatus === 'running' ? (
-              <Button variant="warn" size="sm" onClick={handlePauseAnalysis}>
-                <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                Pause Scan
-              </Button>
-            ) : (
-              <Button variant="primary" size="sm" onClick={handleStartOrResumeAnalysis}>
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                {analysisStatus === 'paused' ? 'Resume Scan' : 'Start Engine Scan'}
-              </Button>
-            )}
-
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleSyncMistakesCourse}
-              disabled={syncingMistakesCourse}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              {syncingMistakesCourse ? 'Syncing…' : 'Sync My Game Mistakes'}
-            </Button>
-
-            <Link
-              to={`/puzzles?courseId=${encodeURIComponent(SYSTEM_MISTAKES_COURSE_ID)}`}
-              className={buttonClasses({
-                variant: mistakesSynced ? 'primary' : 'outline',
-                size: 'sm',
-              })}
-            >
-              Practice Mistakes
-            </Link>
-          </div>
-        </div>
-
-        {(analysisStatus !== 'idle' || analysisTotal > 0) && (
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-fg-muted">
-              <span>
-                Progress: <strong className="text-fg">{analysisCompleted}</strong> / {analysisTotal} games ({analysisPct}%)
-              </span>
-              {currentGameProgress && (
-                <span className="truncate max-w-full">
-                  Current: <span className="font-mono">{currentGameProgress.gameId}</span> ·{' '}
-                  {currentGameProgress.phase} ({currentGameProgress.completedPlies}/
-                  {currentGameProgress.totalPlies} plies)
-                </span>
-              )}
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full border border-border bg-surface-subtle">
-              <div
-                className="h-full bg-accent transition-all duration-300"
-                style={{ width: `${analysisPct}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-2">
-          <div className="text-xs font-medium text-fg-muted">
-            Live Tagged Mistakes ({liveMistakes.length})
-          </div>
-          {liveMistakes.length === 0 ? (
-            <p className="rounded-xl border border-border bg-surface-subtle py-5 text-center text-xs text-fg-muted">
-              Start the engine scan to see tagged mistakes appear here in real time.
-            </p>
-          ) : (
-            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-              {liveMistakes.map((m) => {
-                const isFlagged = flaggedIds.has(m.id) || Boolean(m.userFlaggedWrong);
-                const playedSan = uciToSanFromFen(m.fen, m.playedUci);
-                const bestSan = uciToSanFromFen(m.fen, m.bestUci);
-                return (
-                  <div
-                    key={m.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle p-3 text-xs"
-                  >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-warn-text">
-                          <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                          {formatTagLabel(m.tagId)}
-                        </span>
-                        <span className="text-fg-muted capitalize">{m.phase}</span>
-                        <span className="font-medium text-fg">
-                          −{m.winPctDrop.toFixed(1)}% win prob
-                        </span>
-                      </div>
-                      <div className="text-fg-muted">
-                        Game <span className="font-mono inline-block max-w-[140px] sm:max-w-none truncate align-bottom">{m.gameId}</span> · Ply {m.ply} · Played{' '}
-                        <span className="font-mono text-danger-text">{playedSan}</span> (best{' '}
-                        <span className="font-mono text-accent-text">{bestSan}</span>)
-                      </div>
-                    </div>
-
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
-                      variant={isFlagged ? 'ghost' : 'outline'}
-                      size="xs"
-                      disabled={isFlagged || flaggingId === m.id}
-                      onClick={() => handleFlagMistake(m.id)}
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleSaveAccounts}
+                      disabled={savingAccounts || loadingInit}
                     >
-                      <Flag className="h-3 w-3" aria-hidden="true" />
-                      {isFlagged ? 'Flagged' : 'This tag is wrong'}
+                      {savingAccounts ? 'Saving…' : 'Save Account'}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={handleSyncGames}
+                      disabled={syncingGames || scanningRepertoire || loadingInit}
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${syncingGames ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      {syncingGames ? 'Syncing Games…' : 'Sync Games'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleRescanRepertoire}
+                      disabled={scanningRepertoire || syncingGames || loadingInit}
+                    >
+                      <RotateCcw
+                        className={`h-3.5 w-3.5 ${scanningRepertoire ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      {scanningRepertoire ? 'Scanning…' : 'Re-scan Repertoire'}
                     </Button>
                   </div>
-                );
-              })}
-            </div>
-          )}
+                </Panel>
+              </BentoItem>
+
+              {/* North-Star Metric Marginalia */}
+              <BentoItem span={{ base: 12, lg: 4 }}>
+                <Panel
+                  emphasis="hero"
+                  padding="lg"
+                  className="flex flex-col justify-between gap-4 h-full"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="om-eyebrow">Repertoire Deviation</span>
+                    <Activity className="h-4 w-4 text-accent-text" aria-hidden="true" />
+                  </div>
+
+                  <div className="space-y-4">
+                    <div>
+                      <div className="text-xs text-fg-muted">30-Day Rolling Deviation Rate</div>
+                      <div
+                        data-slot="stat-value"
+                        className="mt-1 text-3xl sm:text-4xl font-bold tabular-nums text-fg"
+                      >
+                        {formatPct(report?.deviationTrend.rolling30dRate)}
+                      </div>
+                      <div className="mt-0.5 text-xs text-fg-muted tabular-nums">
+                        Across {report?.deviationTrend.totalGames ?? 0} tracked games
+                      </div>
+                    </div>
+
+                    <StatBand columns={2} compact>
+                      <Stat
+                        label="Pre-Drill Rate"
+                        value={formatPct(report?.deviationTrend.preDrillRate)}
+                      />
+                      <Stat
+                        label="Post-Drill Rate"
+                        value={formatPct(report?.deviationTrend.postDrillRate)}
+                        tone="accent"
+                      />
+                    </StatBand>
+                  </div>
+
+                  <p className="text-xs text-fg-muted leading-relaxed">
+                    Lower deviation after drilling confirms your FSRS reviews are sticking in real
+                    games.
+                  </p>
+                </Panel>
+              </BentoItem>
+            </BentoGrid>
+          </Section>
         </div>
-      </Card>
+
+        {/* STEP 02: Repertoire Deviation Findings */}
+        <div className="relative">
+          <span
+            aria-hidden="true"
+            className="hidden lg:flex absolute -left-10 top-1 h-7 w-7 items-center justify-center rounded-full style-editorial:rounded-none style-console:rounded-chip style-arena:rounded-none border border-border-strong bg-surface text-[11px] font-bold text-fg-muted om-mono"
+          >
+            02
+          </span>
+
+          <Section
+            index="02"
+            title="Repertoire Deviation"
+            actions={
+              <SegmentedControl role="tablist" aria-label="Phase 1 Repertoire Findings">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'lapses'}
+                  onClick={() => setActiveTab('lapses')}
+                  className={segmentedItemClasses(activeTab === 'lapses')}
+                >
+                  Memory Lapses ({report?.lapses.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'unstudied'}
+                  onClick={() => setActiveTab('unstudied')}
+                  className={segmentedItemClasses(activeTab === 'unstudied')}
+                >
+                  Unstudied Lines ({report?.unstudied.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'holes'}
+                  onClick={() => setActiveTab('holes')}
+                  className={segmentedItemClasses(activeTab === 'holes')}
+                >
+                  Opponent Holes ({rankedHoles.length})
+                </button>
+              </SegmentedControl>
+            }
+          >
+            <Panel emphasis="default" padding="md" className="space-y-4">
+              {activeTab === 'lapses' && (
+                <div>
+                  {!report || report.lapses.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-fg-muted">
+                      No memory lapses detected yet. Sync games and scan against your courses.
+                    </p>
+                  ) : (
+                    <DataList>
+                      {report.lapses.map((lapse, idx) => {
+                        const expectedSan = uciToSanFromFenKey(lapse.fenKey, lapse.expectedUci);
+                        const playedSan = uciToSanFromFenKey(lapse.fenKey, lapse.playedUci);
+                        const drillHref = `/review?courseId=${encodeURIComponent(lapse.courseId)}&chapterIdx=${lapse.chapterIdx ?? 0}&drill=1`;
+                        const viewerHref = `/viewer/${encodeURIComponent(lapse.courseId)}?chapterIdx=${lapse.chapterIdx ?? 0}`;
+
+                        return (
+                          <DataRow
+                            key={`${lapse.fenKey}:${lapse.playedUci}:${idx}`}
+                            leading={
+                              <Badge tone="danger" size="xs">
+                                {lapse.count}× lapse
+                              </Badge>
+                            }
+                            title={
+                              <span>
+                                Played <span className="om-mono text-danger-text">{playedSan}</span>{' '}
+                                · Expected{' '}
+                                <span className="om-mono text-accent-text">{expectedSan}</span>
+                              </span>
+                            }
+                            subtitle={`Last seen ${formatDateShort(lapse.lastSeen)} · Chapter ${(lapse.chapterIdx ?? 0) + 1}`}
+                            trailing={
+                              <>
+                                <Link
+                                  to={viewerHref}
+                                  className={buttonClasses({ variant: 'ghost', size: 'xs' })}
+                                >
+                                  View
+                                </Link>
+                                <Link
+                                  to={drillHref}
+                                  className={buttonClasses({ variant: 'primary', size: 'xs' })}
+                                >
+                                  <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Drill Line
+                                </Link>
+                              </>
+                            }
+                          />
+                        );
+                      })}
+                    </DataList>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'unstudied' && (
+                <div>
+                  {!report || report.unstudied.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-fg-muted">
+                      No unstudied repertoire lines encountered in your games yet.
+                    </p>
+                  ) : (
+                    <DataList>
+                      {report.unstudied.map((item, idx) => {
+                        const expectedSan = uciToSanFromFenKey(item.fenKey, item.expectedUci);
+                        const learnHref = `/learn?courseId=${encodeURIComponent(item.courseId)}&chapterIdx=${item.chapterIdx ?? 0}`;
+
+                        return (
+                          <DataRow
+                            key={`${item.fenKey}:${idx}`}
+                            leading={
+                              <Badge tone="warn" size="xs">
+                                {item.count}× reached
+                              </Badge>
+                            }
+                            title={
+                              <span>
+                                Course move:{' '}
+                                <span className="om-mono text-accent-text">{expectedSan}</span>
+                              </span>
+                            }
+                            subtitle={`Last seen ${formatDateShort(item.lastSeen)} · Chapter ${(item.chapterIdx ?? 0) + 1}`}
+                            trailing={
+                              <Link
+                                to={learnHref}
+                                className={buttonClasses({ variant: 'primary', size: 'xs' })}
+                              >
+                                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                                Study Line
+                              </Link>
+                            }
+                          />
+                        );
+                      })}
+                    </DataList>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'holes' &&
+                (rankedHoles.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-fg-muted">
+                    No opponent holes found yet. Sync games and scan against your repertoire.
+                  </p>
+                ) : (
+                  <BentoGrid gap="md">
+                    <BentoItem span={{ base: 12, lg: 5 }}>
+                      <div className="divide-y divide-border border-y border-border max-h-[420px] overflow-y-auto">
+                        {rankedHoles.map((hole, idx) => {
+                          const moveSan = uciToSanFromFenKey(hole.fenKey, hole.opponentMoveUci);
+                          const isSelected = idx === selectedHoleIdx;
+                          return (
+                            <button
+                              key={`${hole.fenKey}:${hole.opponentMoveUci}:${idx}`}
+                              type="button"
+                              onClick={() => setSelectedHoleIdx(idx)}
+                              className={`w-full px-3 py-2.5 text-left text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${
+                                isSelected
+                                  ? 'border-l-2 border-l-accent bg-accent/10'
+                                  : 'hover:bg-surface-subtle'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-fg">
+                                  Opponent played <span className="om-mono">{moveSan}</span>
+                                </span>
+                                <Badge tone={isSelected ? 'accent' : 'neutral'} size="xs">
+                                  {hole.count}×
+                                </Badge>
+                              </div>
+                              <div className="mt-1 text-fg-muted">
+                                Last seen {formatDateShort(hole.lastSeen)}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </BentoItem>
+
+                    <BentoItem span={{ base: 12, lg: 7 }}>
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
+                        <div className="space-y-2">
+                          <div className="om-eyebrow">Position Preview</div>
+                          <BoardFrame>
+                            <ChessBoard fen={selectedHoleFen} interactive={false} />
+                          </BoardFrame>
+                        </div>
+                        <div className="space-y-2">
+                          <div className="om-eyebrow">Opening Explorer</div>
+                          <ExplorerPanel
+                            fen={selectedHoleFen}
+                            repertoireChildUcis={emptyRepertoireSet}
+                          />
+                        </div>
+                      </div>
+                    </BentoItem>
+                  </BentoGrid>
+                ))}
+            </Panel>
+          </Section>
+        </div>
+
+        {/* STEP 03: Phase 2 Background Engine Scanner */}
+        <div className="relative">
+          <span
+            aria-hidden="true"
+            className="hidden lg:flex absolute -left-10 top-1 h-7 w-7 items-center justify-center rounded-full style-editorial:rounded-none style-console:rounded-chip style-arena:rounded-none border border-border-strong bg-surface text-[11px] font-bold text-fg-muted om-mono"
+          >
+            03
+          </span>
+
+          <Section
+            index="03"
+            title="Phase 2 Engine Scanner"
+            description="Runs Stockfish in Web Workers (newest games first) to tag tactical & positional mistakes."
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                {analysisStatus === 'running' ? (
+                  <Button variant="warn" size="sm" onClick={handlePauseAnalysis}>
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                    Pause Scan
+                  </Button>
+                ) : (
+                  <Button variant="primary" size="sm" onClick={handleStartOrResumeAnalysis}>
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    {analysisStatus === 'paused' ? 'Resume Scan' : 'Start Engine Scan'}
+                  </Button>
+                )}
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleSyncMistakesCourse}
+                  disabled={syncingMistakesCourse}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {syncingMistakesCourse ? 'Syncing…' : 'Sync My Game Mistakes'}
+                </Button>
+
+                <Link
+                  to={`/puzzles?courseId=${encodeURIComponent(SYSTEM_MISTAKES_COURSE_ID)}`}
+                  className={buttonClasses({
+                    variant: mistakesSynced ? 'primary' : 'outline',
+                    size: 'sm',
+                  })}
+                >
+                  Practice Mistakes
+                </Link>
+              </div>
+            }
+          >
+            <Panel emphasis="default" padding="lg" className="space-y-4">
+              {(analysisStatus !== 'idle' || analysisTotal > 0) && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-fg-muted tabular-nums style-console:om-mono">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Cpu className="h-3.5 w-3.5 text-accent-text" aria-hidden="true" />
+                      <span>
+                        Progress: <strong className="text-fg">{analysisCompleted}</strong> /{' '}
+                        {analysisTotal} games ({analysisPct}%)
+                      </span>
+                    </span>
+                    {currentGameProgress && (
+                      <span className="truncate max-w-full">
+                        Current: <span className="om-mono">{currentGameProgress.gameId}</span> ·{' '}
+                        {currentGameProgress.phase} ({currentGameProgress.completedPlies}/
+                        {currentGameProgress.totalPlies} plies)
+                      </span>
+                    )}
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full style-editorial:rounded-none style-console:rounded-none style-arena:rounded-none bg-surface-control">
+                    <div
+                      className="h-full bg-accent transition-[width] duration-300"
+                      style={{ width: `${analysisPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="om-eyebrow">Live Tagged Mistakes ({liveMistakes.length})</div>
+                {liveMistakes.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-fg-muted border-t border-border">
+                    Start the engine scan to see tagged mistakes appear here in real time.
+                  </p>
+                ) : (
+                  <DataList className="max-h-80 overflow-y-auto">
+                    {liveMistakes.map((m) => {
+                      const isFlagged = flaggedIds.has(m.id) || Boolean(m.userFlaggedWrong);
+                      const playedSan = uciToSanFromFen(m.fen, m.playedUci);
+                      const bestSan = uciToSanFromFen(m.fen, m.bestUci);
+                      return (
+                        <DataRow
+                          key={m.id}
+                          leading={
+                            <Badge tone="warn" size="xs">
+                              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                              {formatTagLabel(m.tagId)}
+                            </Badge>
+                          }
+                          title={
+                            <span className="text-xs">
+                              <span className="text-fg-muted capitalize mr-2">{m.phase}</span>
+                              <span className="font-semibold text-fg tabular-nums">
+                                −{m.winPctDrop.toFixed(1)}% win prob
+                              </span>
+                            </span>
+                          }
+                          subtitle={
+                            <span>
+                              Game{' '}
+                              <span className="om-mono inline-block max-w-[140px] sm:max-w-none truncate align-bottom">
+                                {m.gameId}
+                              </span>{' '}
+                              · Ply {m.ply} · Played{' '}
+                              <span className="om-mono text-danger-text">{playedSan}</span> (best{' '}
+                              <span className="om-mono text-accent-text">{bestSan}</span>)
+                            </span>
+                          }
+                          trailing={
+                            <Button
+                              variant={isFlagged ? 'ghost' : 'outline'}
+                              size="xs"
+                              disabled={isFlagged || flaggingId === m.id}
+                              onClick={() => handleFlagMistake(m.id)}
+                            >
+                              <Flag className="h-3 w-3" aria-hidden="true" />
+                              {isFlagged ? 'Flagged' : 'This tag is wrong'}
+                            </Button>
+                          }
+                        />
+                      );
+                    })}
+                  </DataList>
+                )}
+              </div>
+            </Panel>
+          </Section>
+        </div>
+      </div>
     </div>
   );
 }

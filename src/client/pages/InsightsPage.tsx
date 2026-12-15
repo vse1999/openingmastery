@@ -24,7 +24,24 @@ import type {
   TagPrecisionStat,
 } from '@shared/types';
 import { api } from '../api/client';
-import { Button, buttonClasses, Card, FeedbackBanner, Select, Skeleton } from '../components/ui';
+import {
+  Badge,
+  type BadgeTone,
+  BentoGrid,
+  BentoItem,
+  Button,
+  buttonClasses,
+  DataList,
+  DataRow,
+  FeedbackBanner,
+  PageHeader,
+  Panel,
+  Section,
+  Select,
+  Skeleton,
+  Stat,
+  StatBand,
+} from '../components/ui';
 
 type FamilyFilter = 'all' | StyleCategoryStat['family'];
 
@@ -53,59 +70,26 @@ const FAMILY_LABELS: Record<StyleCategoryStat['family'], string> = {
 
 const TREND_BADGES: Record<
   PlayerProfile['overallTrend']['status'],
-  { label: string; className: string }
+  { label: string; tone: BadgeTone }
 > = {
-  outperforming: {
-    label: 'Outperforming',
-    className: 'border-emerald-500/35 bg-emerald-500/15 text-success-text',
-  },
-  underperforming: {
-    label: 'Underperforming',
-    className: 'border-red-500/35 bg-red-500/15 text-danger-text',
-  },
-  on_rating: {
-    label: 'On Rating',
-    className: 'border-border bg-surface-control text-fg-secondary',
-  },
+  outperforming: { label: 'Outperforming', tone: 'accent' },
+  underperforming: { label: 'Underperforming', tone: 'danger' },
+  on_rating: { label: 'On Rating', tone: 'neutral' },
 };
 
 const STYLE_BADGES: Record<
   StyleCategoryStat['status'],
-  { label: string; className: string; barColor: string }
+  { label: string; tone: BadgeTone; barColor: string }
 > = {
-  strength: {
-    label: 'Strength',
-    className: 'border-emerald-500/35 bg-emerald-500/15 text-success-text',
-    barColor: 'bg-emerald-500',
-  },
-  weakness: {
-    label: 'Weakness',
-    className: 'border-red-500/35 bg-red-500/15 text-danger-text',
-    barColor: 'bg-red-500',
-  },
-  neutral: {
-    label: 'Neutral',
-    className: 'border-border bg-surface-control text-fg-muted',
-    barColor: 'bg-fg-muted',
-  },
+  strength: { label: 'Strength', tone: 'accent', barColor: 'bg-success-text' },
+  weakness: { label: 'Weakness', tone: 'danger', barColor: 'bg-danger-text' },
+  neutral: { label: 'Neutral', tone: 'neutral', barColor: 'bg-fg-muted' },
 };
 
-const SEVERITY_BADGES: Record<
-  CoachClaim['severity'],
-  { label: string; className: string }
-> = {
-  high: {
-    label: 'High',
-    className: 'border-red-500/35 bg-red-500/15 text-danger-text',
-  },
-  medium: {
-    label: 'Medium',
-    className: 'border-amber-500/35 bg-amber-500/15 text-warn-text',
-  },
-  low: {
-    label: 'Low',
-    className: 'border-sky-500/35 bg-sky-500/15 text-info-text',
-  },
+const SEVERITY_BADGES: Record<CoachClaim['severity'], { label: string; tone: BadgeTone }> = {
+  high: { label: 'High', tone: 'danger' },
+  medium: { label: 'Medium', tone: 'warn' },
+  low: { label: 'Low', tone: 'info' },
 };
 
 const PROVIDER_LABELS: Record<CoachReport['provider'], string> = {
@@ -154,22 +138,20 @@ function StyleIntervalBar({
   const widthPct = Math.max(1.5, rightPct - leftPct);
 
   return (
-    <div className="rounded-xl border border-border bg-surface-control/40 p-3">
+    <div className="px-4 py-3 style-editorial:px-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium text-fg">
             {formatIdentifier(stat.category)}
           </span>
-          <span className="rounded-md border border-border bg-surface px-1.5 py-0.5 text-[11px] text-fg-muted">
+          <Badge tone="neutral" size="xs">
             {FAMILY_LABELS[stat.family]}
-          </span>
-          <span
-            className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${styleMeta.className}`}
-          >
+          </Badge>
+          <Badge tone={styleMeta.tone} size="xs">
             {styleMeta.label}
-          </span>
+          </Badge>
         </div>
-        <div className="flex items-center gap-3 text-xs tabular-nums text-fg-secondary">
+        <div className="flex items-center gap-3 text-xs tabular-nums style-console:om-mono text-fg-secondary">
           <span>
             Delta:{' '}
             <strong className="text-fg">
@@ -184,7 +166,7 @@ function StyleIntervalBar({
       {/* Horizontal CI bar centered at personal baseline 0 */}
       <div className="mt-2.5">
         <div
-          className="relative h-4 w-full overflow-hidden rounded-full bg-surface-control"
+          className="relative h-4 w-full overflow-hidden rounded-full style-editorial:rounded-none style-console:rounded-none style-arena:rounded-none bg-surface-control"
           aria-label={`Credible interval ${formatSignedPct(stat.ciLow)} to ${formatSignedPct(stat.ciHigh)}`}
         >
           {/* Baseline 0 marker */}
@@ -195,7 +177,7 @@ function StyleIntervalBar({
           {/* Credible interval range */}
           <div
             aria-hidden="true"
-            className={`absolute top-1.5 h-1 rounded-full opacity-70 ${styleMeta.barColor}`}
+            className={`absolute top-1.5 h-1 rounded-full opacity-75 ${styleMeta.barColor}`}
             style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
           />
           {/* Point estimate */}
@@ -205,8 +187,10 @@ function StyleIntervalBar({
             style={{ left: `${pointPct}%` }}
           />
         </div>
-        <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-fg-muted">
-          <span>CI: [{formatSignedPct(stat.ciLow)}, {formatSignedPct(stat.ciHigh)}]</span>
+        <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums style-console:om-mono text-fg-muted">
+          <span>
+            CI: [{formatSignedPct(stat.ciLow)}, {formatSignedPct(stat.ciHigh)}]
+          </span>
           <span>Baseline 0</span>
         </div>
       </div>
@@ -216,17 +200,17 @@ function StyleIntervalBar({
 
 function InsightsSkeleton() {
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+    <div className="flex w-full flex-col gap-6 style-console:gap-3">
       <div className="flex items-center justify-between">
         <Skeleton className="h-8 w-56" />
-        <Skeleton className="h-9 w-32 rounded-xl" />
+        <Skeleton className="h-9 w-32" />
       </div>
-      <Skeleton className="h-32 w-full rounded-2xl" />
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Skeleton className="h-36 rounded-2xl" />
-        <Skeleton className="h-36 rounded-2xl" />
+      <Skeleton className="h-28 w-full rounded-panel" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <Skeleton className="h-56 lg:col-span-8 rounded-panel" />
+        <Skeleton className="h-56 lg:col-span-4 rounded-panel" />
       </div>
-      <Skeleton className="h-64 w-full rounded-2xl" />
+      <Skeleton className="h-48 w-full rounded-panel" />
     </div>
   );
 }
@@ -394,37 +378,29 @@ export function InsightsPage() {
     profile.overallTrend.status === 'underperforming' ? TrendingDown : TrendingUp;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-fg">
-            Player Insights
-          </h1>
-          <p className="mt-0.5 text-sm text-fg-muted">
-            {profile.analyzedGamesCount} analyzed of {profile.gamesCount} games
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={syncingMistakes}
-            onClick={() => void handleOpenMistakePuzzles()}
-          >
-            Practice My Mistakes
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void loadInsights()}
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Refresh
-          </Button>
-        </div>
-      </div>
+    <div className="om-enter flex w-full flex-col gap-8 style-editorial:gap-12 style-console:gap-4">
+      {/* Analyst Report PageHeader */}
+      <PageHeader
+        title="Player Insights"
+        description={`${profile.analyzedGamesCount} analyzed of ${profile.gamesCount} games`}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={syncingMistakes}
+              onClick={() => void handleOpenMistakePuzzles()}
+            >
+              Practice My Mistakes
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void loadInsights()}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Refresh
+            </Button>
+          </div>
+        }
+      />
 
       {/* Empty analyzed-games guidance */}
       {profile.analyzedGamesCount === 0 && (
@@ -436,115 +412,65 @@ export function InsightsPage() {
             </Link>
           }
         >
-          Sync your Lichess or Chess.com games and run the Phase 2 Engine Scanner to unlock your personal style profile, weakness clusters, and AI coaching report.
+          Sync your Lichess or Chess.com games and run the Phase 2 Engine Scanner to unlock your
+          personal style profile, weakness clusters, and AI coaching report.
         </FeedbackBanner>
       )}
 
-      {/* 1. Overall Rating Trend Headline Card (F3) */}
-      <Card padding="lg" className="border-border-strong">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-control text-accent-text">
-              <TrendIcon className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-fg">
-                  Overall Rating Trend
-                </h2>
-                <span
-                  className={`rounded-md border px-2 py-0.5 text-xs font-medium ${trendBadge.className}`}
-                >
-                  {trendBadge.label}
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-fg-muted">
-                Pooled win-probability residual across all analyzed games, separate from
-                your relative style profile.
-              </p>
-            </div>
+      {/* Headline Key Metrics StatBand + Overall Trend */}
+      <Panel emphasis="hero" padding="none" className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 style-editorial:px-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <TrendIcon className="h-4 w-4 shrink-0 text-accent-text" aria-hidden="true" />
+            <h2 className="om-display text-sm sm:text-base text-fg">Overall Rating Trend</h2>
+            <Badge tone={trendBadge.tone} size="sm">
+              {trendBadge.label}
+            </Badge>
           </div>
-
-          <div className="flex flex-wrap items-baseline gap-6 tabular-nums">
-            <div>
-              <div className="text-xs text-fg-muted">Pooled Residual</div>
-              <div className="text-2xl font-semibold text-fg">
-                {formatSignedPct(profile.overallTrend.pooledResidual)}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-fg-muted">Elo Delta</div>
-              <div className="text-2xl font-semibold text-fg">
-                {formatSignedElo(profile.overallTrend.eloDelta)}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-fg-muted">95% Credible Interval</div>
-              <div className="text-sm font-medium text-fg-secondary">
-                [{formatSignedPct(profile.overallTrend.ciLow)},{' '}
-                {formatSignedPct(profile.overallTrend.ciHigh)}]
-              </div>
-            </div>
-          </div>
+          <span className="text-xs text-fg-muted tabular-nums style-console:om-mono">
+            95% Credible Interval: [{formatSignedPct(profile.overallTrend.ciLow)},{' '}
+            {formatSignedPct(profile.overallTrend.ciHigh)}]
+          </span>
         </div>
-      </Card>
 
-      {/* 3. Conversion Metrics */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card padding="md">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-fg">
-              Advantage Capitalization
-            </h2>
-            <span className="rounded-md border border-border bg-surface-control px-2 py-0.5 text-xs text-fg-muted">
-              Eval &ge; +5
-            </span>
-          </div>
-          <div className="mt-3 flex items-baseline justify-between gap-4 tabular-nums">
-            <div className="text-3xl font-semibold text-fg">
-              {formatRate(profile.conversion.advantageCapitalization.rate)}
-            </div>
-            <div className="text-sm text-fg-secondary">
-              {profile.conversion.advantageCapitalization.wins} wins /{' '}
-              {profile.conversion.advantageCapitalization.games} games
-            </div>
-          </div>
-        </Card>
+        <StatBand
+          columns={4}
+          className="style-studio:border-0 style-studio:bg-transparent style-studio:shadow-none style-editorial:border-t-0 style-arena:border-0 style-arena:bg-transparent"
+        >
+          <Stat
+            label="Pooled Residual"
+            value={formatSignedPct(profile.overallTrend.pooledResidual)}
+          />
+          <Stat
+            label="Elo Delta"
+            value={formatSignedElo(profile.overallTrend.eloDelta)}
+            tone={
+              profile.overallTrend.status === 'outperforming'
+                ? 'accent'
+                : profile.overallTrend.status === 'underperforming'
+                  ? 'danger'
+                  : 'default'
+            }
+          />
+          <Stat
+            label="Advantage Capitalization"
+            value={formatRate(profile.conversion.advantageCapitalization.rate)}
+            hint={`${profile.conversion.advantageCapitalization.wins}/${profile.conversion.advantageCapitalization.games} (≥ +5)`}
+          />
+          <Stat
+            label="Resourcefulness"
+            value={formatRate(profile.conversion.resourcefulness.rate)}
+            hint={`${profile.conversion.resourcefulness.saved}/${profile.conversion.resourcefulness.games} (≤ −5)`}
+          />
+        </StatBand>
+      </Panel>
 
-        <Card padding="md">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-fg">Resourcefulness</h2>
-            <span className="rounded-md border border-border bg-surface-control px-2 py-0.5 text-xs text-fg-muted">
-              Eval &le; -5
-            </span>
-          </div>
-          <div className="mt-3 flex items-baseline justify-between gap-4 tabular-nums">
-            <div className="text-3xl font-semibold text-fg">
-              {formatRate(profile.conversion.resourcefulness.rate)}
-            </div>
-            <div className="text-sm text-fg-secondary">
-              {profile.conversion.resourcefulness.saved} saved /{' '}
-              {profile.conversion.resourcefulness.games} games
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      {/* 2. Relative Style Profile (Fay-Herriot + Morris 1983 CIs) */}
-      <Card padding="lg">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-accent-text" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-fg">
-                Relative Style Profile
-              </h2>
-            </div>
-            <p className="mt-0.5 text-xs text-fg-muted">
-              Fay–Herriot empirical Bayes shrinkage with Morris (1983) 95% credible
-              intervals relative to your personal baseline (0).
-            </p>
-          </div>
+      {/* 01 Relative Style Profile (8/4 Main + Marginalia) */}
+      <Section
+        index="01"
+        title="Relative Style Profile"
+        description="Fay–Herriot empirical Bayes shrinkage with Morris (1983) 95% credible intervals relative to your personal baseline (0)."
+        actions={
           <Select
             aria-label="Filter style profile by family"
             wrapperClassName="w-48"
@@ -557,40 +483,64 @@ export function InsightsPage() {
               </option>
             ))}
           </Select>
-        </div>
+        }
+      >
+        <BentoGrid gap="md">
+          <BentoItem span={{ base: 12, lg: 8 }}>
+            <Panel emphasis="default" padding="none" className="divide-y divide-border">
+              {filteredCategories.length === 0 ? (
+                <p className="px-4 py-8 text-center text-sm text-fg-muted">
+                  No style categories available for this filter yet.
+                </p>
+              ) : (
+                filteredCategories.map((stat) => (
+                  <StyleIntervalBar
+                    key={`${stat.family}:${stat.category}`}
+                    stat={stat}
+                    maxAbs={maxAbsInterval}
+                  />
+                ))
+              )}
+            </Panel>
+          </BentoItem>
 
-        <div className="mt-4 flex flex-col gap-3">
-          {filteredCategories.length === 0 ? (
-            <p className="rounded-xl border border-border bg-surface-control/30 px-4 py-6 text-center text-sm text-fg-muted">
-              No style categories available for this filter yet.
-            </p>
-          ) : (
-            filteredCategories.map((stat) => (
-              <StyleIntervalBar
-                key={`${stat.family}:${stat.category}`}
-                stat={stat}
-                maxAbs={maxAbsInterval}
-              />
-            ))
-          )}
-        </div>
-      </Card>
+          <BentoItem span={{ base: 12, lg: 4 }}>
+            <Panel emphasis="flat" padding="md" className="space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-fg">
+                <BarChart3 className="h-4 w-4 text-accent-text" aria-hidden="true" />
+                <span>Conversion &amp; Baseline Notes</span>
+              </div>
+              <p className="text-xs text-fg-muted leading-relaxed">
+                Pooled win-probability residual across all analyzed games, separate from your
+                relative style profile.
+              </p>
+              <div className="divide-y divide-border border-t border-border text-xs">
+                <div className="flex items-center justify-between py-2">
+                  <span className="text-fg-muted">Advantage Capitalization (Eval &ge; +5)</span>
+                  <span className="font-semibold tabular-nums text-fg">
+                    {profile.conversion.advantageCapitalization.wins} wins /{' '}
+                    {profile.conversion.advantageCapitalization.games} games
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <span className="text-fg-muted">Resourcefulness (Eval &le; -5)</span>
+                  <span className="font-semibold tabular-nums text-fg">
+                    {profile.conversion.resourcefulness.saved} saved /{' '}
+                    {profile.conversion.resourcefulness.games} games
+                  </span>
+                </div>
+              </div>
+            </Panel>
+          </BentoItem>
+        </BentoGrid>
+      </Section>
 
-      {/* 4. Weakness Clusters & Tag Quality (F6 + Live Precision) */}
-      <Card padding="lg">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-warn-text" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-fg">
-                Weakness Clusters &amp; Tag Quality
-              </h2>
-            </div>
-            <p className="mt-0.5 text-xs text-fg-muted">
-              Recurring mistake patterns, staggered training recurrence, and live tag
-              precision.
-            </p>
-          </div>
+      {/* 02 Weakness Clusters & Tag Quality (8/4 Main + Marginalia) */}
+      <Section
+        index="02"
+        title="Weakness Clusters & Tag Quality"
+        description="Recurring mistake patterns, staggered training recurrence, and live tag precision."
+        actions={
           <Button
             variant="primary"
             size="sm"
@@ -600,305 +550,288 @@ export function InsightsPage() {
             Train My Game Mistakes
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
-        </div>
-
+        }
+      >
         {flagFeedback ? (
-          <FeedbackBanner kind="info" compact className="mt-3">
+          <FeedbackBanner kind="info" compact>
             {flagFeedback}
           </FeedbackBanner>
         ) : null}
 
-        {/* Top Weaknesses */}
-        <div className="mt-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-            Top Weaknesses
-          </h3>
-          {profile.topWeaknesses.length === 0 ? (
-            <p className="mt-2 text-sm text-fg-muted">
-              No weakness clusters recorded yet.
-            </p>
-          ) : (
-            <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
-              {profile.topWeaknesses.map((w) => (
-                <div
-                  key={w.tagId}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface-control/40 p-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-fg">
-                          {formatIdentifier(w.tagId)}
-                        </span>
-                        {w.autoDisabled ? (
-                          <span className="rounded-md border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-warn-text">
-                            Auto-disabled
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="mt-1 text-xs tabular-nums text-fg-secondary">
-                        {w.count} mistakes &middot; Avg Win% drop:{' '}
-                        <strong className="text-danger-text">
-                          -{w.avgWinPctDrop.toFixed(1)}%
-                        </strong>
-                      </div>
-                    </div>
-                  </div>
-
-                  {w.recentSampleIds.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {w.recentSampleIds.slice(0, 3).map((sampleId, idx) => {
-                        const isFlagged = Boolean(flaggedSamples[sampleId]);
-                        return (
-                          <Button
-                            key={sampleId}
-                            size="xs"
-                            variant={isFlagged ? 'ghost' : 'warn'}
-                            disabled={isFlagged || flaggingId === sampleId}
-                            onClick={() => void handleFlagSample(sampleId)}
+        <BentoGrid gap="md">
+          {/* Main 8 cols: Ranked Top Weaknesses */}
+          <BentoItem span={{ base: 12, lg: 8 }}>
+            <Panel emphasis="default" padding="none">
+              <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 style-editorial:px-0">
+                <ShieldAlert className="h-4 w-4 text-warn-text" aria-hidden="true" />
+                <h3 className="om-eyebrow">Top Weaknesses</h3>
+              </div>
+              {profile.topWeaknesses.length === 0 ? (
+                <p className="px-4 py-8 text-center text-sm text-fg-muted">
+                  No weakness clusters recorded yet.
+                </p>
+              ) : (
+                <DataList className="style-console:border-0">
+                  {profile.topWeaknesses.map((w, rankIdx) => {
+                    const severityTone: BadgeTone =
+                      w.avgWinPctDrop >= 25 ? 'danger' : w.avgWinPctDrop >= 15 ? 'warn' : 'info';
+                    return (
+                      <DataRow
+                        key={w.tagId}
+                        leading={
+                          <span
+                            aria-hidden="true"
+                            className="om-mono text-xs font-semibold text-fg-muted w-5 text-right inline-block"
                           >
-                            <Flag className="h-3 w-3" aria-hidden="true" />
-                            {isFlagged
-                              ? `Flagged #${idx + 1}`
-                              : w.recentSampleIds.length === 1
-                                ? 'This tag is wrong'
-                                : `This tag is wrong (#${idx + 1})`}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* North-Star Staggered Tag Recurrence & Live Precision */}
-        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {/* Staggered Tag Recurrence (F6) */}
-          <div className="rounded-xl border border-border bg-surface-control/30 p-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-              Staggered Tag Recurrence (Trained vs. Untrained)
-            </h3>
-            {profile.tagRecurrence.length === 0 ? (
-              <p className="mt-2 text-xs text-fg-muted">
-                No recurrence telemetry available yet.
-              </p>
-            ) : (
-              <div className="mt-2.5 flex flex-col gap-2">
-                {profile.tagRecurrence.map((rec) => (
-                  <div
-                    key={rec.tagId}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-2 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-fg">
-                        {formatIdentifier(rec.tagId)}
-                      </span>
-                      <span
-                        className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${
-                          rec.trained
-                            ? 'border-accent/35 bg-accent/15 text-accent-text'
-                            : 'border-border bg-surface-control text-fg-muted'
-                        }`}
-                      >
-                        {rec.trained ? 'Trained' : 'Not yet trained'}
-                      </span>
-                    </div>
-                    <div className="tabular-nums text-fg-secondary">
-                      <strong className="text-fg">
-                        {rec.mistakesPer100Eligible.toFixed(1)}
-                      </strong>{' '}
-                      / 100 eligible ({rec.mistakeCount}/{rec.eligiblePositions})
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Tag Precision Observability */}
-          <div className="rounded-xl border border-border bg-surface-control/30 p-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-              Tag Precision Observability
-            </h3>
-            {profile.tagPrecision.length === 0 ? (
-              <p className="mt-2 text-xs text-fg-muted">
-                No tag precision telemetry recorded yet.
-              </p>
-            ) : (
-              <div className="mt-2.5 flex flex-col gap-2">
-                {profile.tagPrecision.map((prec) => {
-                  const precisionPct = prec.livePrecision * 100;
-                  const isLowPrecision = prec.autoDisabled || precisionPct < 70;
-                  return (
-                    <div
-                      key={prec.tagId}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-2 text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-fg">
-                          {formatIdentifier(prec.tagId)}
-                        </span>
-                        {isLowPrecision ? (
-                          <span className="rounded-md border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-warn-text">
-                            autoDisabled (&lt; 70%)
+                            {String(rankIdx + 1).padStart(2, '0')}
                           </span>
-                        ) : null}
+                        }
+                        title={
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span>{formatIdentifier(w.tagId)}</span>
+                            <Badge tone={severityTone} size="xs">
+                              -{w.avgWinPctDrop.toFixed(1)}% avg
+                            </Badge>
+                            {w.autoDisabled ? (
+                              <Badge tone="warn" size="xs">
+                                Auto-disabled
+                              </Badge>
+                            ) : null}
+                          </span>
+                        }
+                        subtitle={
+                          <span className="tabular-nums">
+                            {w.count} mistakes &middot; Avg Win% drop:{' '}
+                            <strong className="text-danger-text">
+                              -{w.avgWinPctDrop.toFixed(1)}%
+                            </strong>
+                          </span>
+                        }
+                        trailing={
+                          w.recentSampleIds.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {w.recentSampleIds.slice(0, 3).map((sampleId, idx) => {
+                                const isFlagged = Boolean(flaggedSamples[sampleId]);
+                                return (
+                                  <Button
+                                    key={sampleId}
+                                    size="xs"
+                                    variant={isFlagged ? 'ghost' : 'warn'}
+                                    disabled={isFlagged || flaggingId === sampleId}
+                                    onClick={() => void handleFlagSample(sampleId)}
+                                  >
+                                    <Flag className="h-3 w-3" aria-hidden="true" />
+                                    {isFlagged
+                                      ? `Flagged #${idx + 1}`
+                                      : w.recentSampleIds.length === 1
+                                        ? 'This tag is wrong'
+                                        : `This tag is wrong (#${idx + 1})`}
+                                  </Button>
+                                );
+                              })}
+                            </div>
+                          ) : undefined
+                        }
+                      />
+                    );
+                  })}
+                </DataList>
+              )}
+            </Panel>
+          </BentoItem>
+
+          {/* Marginalia 4 cols: Recurrence & Precision Telemetry */}
+          <BentoItem span={{ base: 12, lg: 4 }}>
+            <div className="space-y-4">
+              <Panel emphasis="flat" padding="md" className="space-y-2.5">
+                <h3 className="om-eyebrow">
+                  Staggered Tag Recurrence (Trained vs. Untrained)
+                </h3>
+                {profile.tagRecurrence.length === 0 ? (
+                  <p className="text-xs text-fg-muted">No recurrence telemetry available yet.</p>
+                ) : (
+                  <div className="divide-y divide-border text-xs">
+                    {profile.tagRecurrence.map((rec) => (
+                      <div
+                        key={rec.tagId}
+                        className="flex items-center justify-between gap-2 py-2"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-medium text-fg truncate">
+                            {formatIdentifier(rec.tagId)}
+                          </span>
+                          <Badge tone={rec.trained ? 'accent' : 'neutral'} size="xs">
+                            {rec.trained ? 'Trained' : 'Not yet trained'}
+                          </Badge>
+                        </div>
+                        <div className="tabular-nums style-console:om-mono text-fg-secondary shrink-0">
+                          <strong className="text-fg">
+                            {rec.mistakesPer100Eligible.toFixed(1)}
+                          </strong>{' '}
+                          / 100 ({rec.mistakeCount}/{rec.eligiblePositions})
+                        </div>
                       </div>
-                      <div className="tabular-nums text-fg-secondary">
-                        <strong
-                          className={
-                            isLowPrecision ? 'text-warn-text' : 'text-accent-text'
-                          }
+                    ))}
+                  </div>
+                )}
+              </Panel>
+
+              <Panel emphasis="flat" padding="md" className="space-y-2.5">
+                <h3 className="om-eyebrow">Tag Precision Observability</h3>
+                {profile.tagPrecision.length === 0 ? (
+                  <p className="text-xs text-fg-muted">
+                    No tag precision telemetry recorded yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-border text-xs">
+                    {profile.tagPrecision.map((prec) => {
+                      const precisionPct = prec.livePrecision * 100;
+                      const isLowPrecision = prec.autoDisabled || precisionPct < 70;
+                      return (
+                        <div
+                          key={prec.tagId}
+                          className="flex items-center justify-between gap-2 py-2"
                         >
-                          {precisionPct.toFixed(0)}%
-                        </strong>{' '}
-                        ({prec.flaggedWrong}/{prec.totalShown} flagged)
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      </Card>
-
-      {/* 5. Choice-Node Opening Recommendations */}
-      <Card padding="lg">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Compass className="h-4 w-4 text-accent-text" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-fg">
-                Choice-Node Opening Recommendations
-              </h2>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-medium text-fg truncate">
+                              {formatIdentifier(prec.tagId)}
+                            </span>
+                            {isLowPrecision ? (
+                              <Badge tone="warn" size="xs">
+                                autoDisabled (&lt; 70%)
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <div className="tabular-nums style-console:om-mono text-fg-secondary shrink-0">
+                            <strong
+                              className={
+                                isLowPrecision ? 'text-warn-text' : 'text-accent-text'
+                              }
+                            >
+                              {precisionPct.toFixed(0)}%
+                            </strong>{' '}
+                            ({prec.flaggedWrong}/{prec.totalShown} flagged)
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Panel>
             </div>
-            <p className="mt-0.5 text-xs text-fg-muted">
-              Matched to your style profile and daily SRS study capacity.
-            </p>
-          </div>
-          {typeof recData?.theoryCapacity === 'number' ? (
-            <div className="rounded-xl border border-border bg-surface-control px-3 py-1.5 text-xs tabular-nums">
-              <span className="text-fg-muted">Theory Capacity: </span>
-              <strong className="text-fg">
-                {(recData.theoryCapacity * 100).toFixed(0)}%
-              </strong>
-            </div>
-          ) : null}
-        </div>
+          </BentoItem>
+        </BentoGrid>
+      </Section>
 
+      {/* 03 Choice-Node Opening Recommendations */}
+      <Section
+        index="03"
+        title="Choice-Node Opening Recommendations"
+        description="Matched to your style profile and daily SRS study capacity."
+        actions={
+          typeof recData?.theoryCapacity === 'number' ? (
+            <Badge tone="neutral" size="sm">
+              Theory Capacity: {(recData.theoryCapacity * 100).toFixed(0)}%
+            </Badge>
+          ) : undefined
+        }
+      >
         {isBaselinePending ? (
-          <FeedbackBanner kind="warn" compact className="mt-3">
+          <FeedbackBanner kind="warn" compact>
             <span>
-              <strong>Preregistered Baseline:</strong> Phase 0.5b population validation is
-              pending. Recommendations reflect baseline priors until validated.
+              <strong>Preregistered Baseline:</strong> Phase 0.5b population validation is pending.
+              Recommendations reflect baseline priors until validated.
             </span>
           </FeedbackBanner>
         ) : null}
 
-        {reviewSwitchNodes.length > 0 ? (
-          <div className="mt-4 flex flex-col gap-2.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-warn-text">
-              Review / Consider Switching
-            </h3>
-            {reviewSwitchNodes.map((rec) => (
-              <div
-                key={rec.node.id}
-                className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <AlertTriangle
-                      className="h-4 w-4 shrink-0 text-warn-text"
-                      aria-hidden="true"
-                    />
-                    <span className="text-sm font-semibold text-fg">
-                      {rec.node.name}
-                    </span>
-                    <span className="rounded-md border border-border bg-surface px-1.5 py-0.5 text-[11px] uppercase text-fg-muted">
-                      {rec.node.color} &middot; {rec.node.eco}
-                    </span>
-                    <span className="rounded-md border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-warn-text">
-                      Review / Consider Switching
-                    </span>
-                  </div>
-                  <div className="text-xs tabular-nums text-fg-secondary">
-                    Match {(rec.matchScore * 100).toFixed(0)}% &middot; Theory fit{' '}
-                    {(rec.theoryFit * 100).toFixed(0)}%
-                  </div>
-                </div>
-                <p className="mt-1.5 text-xs text-fg-secondary">{rec.reason}</p>
-                <p className="mt-1 font-mono text-[11px] text-fg-muted break-words">
-                  Branch: {rec.node.branchKey} &middot; {rec.node.movesSan}
-                </p>
+        <Panel emphasis="default" padding="md" className="space-y-5">
+          {reviewSwitchNodes.length > 0 ? (
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1.5 om-eyebrow text-warn-text">
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Review / Consider Switching</span>
               </div>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="mt-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-            Recommended Choice Nodes
-          </h3>
-          {recommendedNodes.length === 0 ? (
-            <p className="mt-2 text-sm text-fg-muted">
-              No choice-node recommendations available yet. Analyze more games to unlock
-              opening matches.
-            </p>
-          ) : (
-            <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
-              {recommendedNodes.map((rec) => (
-                <div
-                  key={rec.node.id}
-                  className="rounded-xl border border-border bg-surface-control/40 p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-fg">
-                        {rec.node.name}
+              <DataList>
+                {reviewSwitchNodes.map((rec) => (
+                  <DataRow
+                    key={rec.node.id}
+                    title={
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span>{rec.node.name}</span>
+                        <Badge tone="neutral" size="xs">
+                          {rec.node.color} &middot; {rec.node.eco}
+                        </Badge>
+                        <Badge tone="warn" size="xs">
+                          Review / Consider Switching
+                        </Badge>
                       </span>
-                      <span className="rounded-md border border-border bg-surface px-1.5 py-0.5 text-[11px] uppercase text-fg-muted">
-                        {rec.node.color} &middot; {rec.node.eco}
+                    }
+                    subtitle={
+                      <span className="block space-y-1">
+                        <span className="block text-fg-secondary">{rec.reason}</span>
+                        <span className="block om-mono text-[11px] text-fg-muted break-words">
+                          Branch: {rec.node.branchKey} &middot; {rec.node.movesSan}
+                        </span>
                       </span>
-                    </div>
-                    <span className="rounded-md border border-accent/35 bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
-                      Recommended
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-fg-secondary">{rec.reason}</p>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-fg-muted">
-                    <span className="font-mono min-w-0 break-words">
-                      {rec.node.branchKey}: {rec.node.movesSan}
-                    </span>
-                    <span className="tabular-nums">
-                      Match {(rec.matchScore * 100).toFixed(0)}% &middot; Fit{' '}
-                      {(rec.theoryFit * 100).toFixed(0)}%
-                    </span>
-                  </div>
-                </div>
-              ))}
+                    }
+                    meta={`Match ${(rec.matchScore * 100).toFixed(0)}% · Theory fit ${(rec.theoryFit * 100).toFixed(0)}%`}
+                  />
+                ))}
+              </DataList>
             </div>
-          )}
-        </div>
-      </Card>
+          ) : null}
 
-      {/* 6. AI Coaching Report (A11 + F8) */}
-      <Card padding="lg">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-accent-text" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-fg">
-                AI Coaching Report
-              </h2>
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5 om-eyebrow">
+              <Compass className="h-3.5 w-3.5 text-accent-text" aria-hidden="true" />
+              <span>Recommended Choice Nodes</span>
             </div>
-            <p className="mt-0.5 text-xs text-fg-muted">
-              Evidence-grounded claims and curated remediation checklists.
-            </p>
+            {recommendedNodes.length === 0 ? (
+              <p className="text-sm text-fg-muted py-4">
+                No choice-node recommendations available yet. Analyze more games to unlock opening
+                matches.
+              </p>
+            ) : (
+              <DataList>
+                {recommendedNodes.map((rec) => (
+                  <DataRow
+                    key={rec.node.id}
+                    title={
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span>{rec.node.name}</span>
+                        <Badge tone="neutral" size="xs">
+                          {rec.node.color} &middot; {rec.node.eco}
+                        </Badge>
+                        <Badge tone="accent" size="xs">
+                          Recommended
+                        </Badge>
+                      </span>
+                    }
+                    subtitle={
+                      <span className="block space-y-1">
+                        <span className="block text-fg-secondary">{rec.reason}</span>
+                        <span className="block om-mono text-[11px] text-fg-muted break-words">
+                          {rec.node.branchKey}: {rec.node.movesSan}
+                        </span>
+                      </span>
+                    }
+                    meta={`Match ${(rec.matchScore * 100).toFixed(0)}% · Fit ${(rec.theoryFit * 100).toFixed(0)}%`}
+                    tocLeader
+                  />
+                ))}
+              </DataList>
+            )}
           </div>
+        </Panel>
+      </Section>
+
+      {/* 04 AI Coaching Report (Editorial reading measure <= 68ch, 1.6 line-height) */}
+      <Section
+        index="04"
+        title="AI Coaching Report"
+        description="Evidence-grounded claims and curated remediation checklists."
+        actions={
           <Button
             size="sm"
             variant="primary"
@@ -911,140 +844,123 @@ export function InsightsPage() {
             />
             {coachLoading ? 'Generating...' : 'Generate / Refresh Coach Report'}
           </Button>
-        </div>
-
+        }
+      >
         {coachError ? (
-          <FeedbackBanner kind="error" compact className="mt-3">
+          <FeedbackBanner kind="error" compact>
             {coachError}
           </FeedbackBanner>
         ) : null}
 
-        {!coachReport ? (
-          <p className="mt-4 rounded-xl border border-border bg-surface-control/30 px-4 py-6 text-center text-sm text-fg-muted">
-            Click &ldquo;Generate / Refresh Coach Report&rdquo; to synthesize claims and
-            training remediations from your analyzed games.
-          </p>
-        ) : (
-          <div className="mt-4 flex flex-col gap-5">
-            {/* Provider & Fallback Transparency */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-control/40 px-3 py-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="text-fg-muted">Provider:</span>
-                <span className="rounded-md border border-border bg-surface px-2 py-0.5 font-medium text-fg">
-                  {PROVIDER_LABELS[coachReport.provider]}
+        <Panel emphasis="default" padding="lg">
+          {!coachReport ? (
+            <div className="flex flex-col items-center justify-center py-8 text-center space-y-2">
+              <Sparkles className="h-6 w-6 text-accent-text" aria-hidden="true" />
+              <p className="max-w-[56ch] text-sm text-fg-muted leading-relaxed">
+                Click &ldquo;Generate / Refresh Coach Report&rdquo; to synthesize claims and
+                training remediations from your analyzed games.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Provider & Fallback Transparency */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="text-fg-muted">Provider:</span>
+                  <Badge tone="neutral" size="sm">
+                    {PROVIDER_LABELS[coachReport.provider]}
+                  </Badge>
+                </div>
+                <span className="text-fg-muted tabular-nums style-console:om-mono">
+                  Generated {new Date(coachReport.generatedAt).toLocaleString()}
                 </span>
               </div>
-              <span className="text-fg-muted">
-                Generated {new Date(coachReport.generatedAt).toLocaleString()}
-              </span>
-            </div>
 
-            {coachReport.provider === 'template-fallback' ? (
-              <FeedbackBanner kind="warn" compact>
-                <span>
-                  <strong>Template Fallback Active:</strong>{' '}
-                  {coachReport.fallbackReason ??
-                    'LLM coaching provider unavailable; showing deterministic template guidance.'}
-                </span>
-              </FeedbackBanner>
-            ) : null}
+              {coachReport.provider === 'template-fallback' ? (
+                <FeedbackBanner kind="warn" compact>
+                  <span>
+                    <strong>Template Fallback Active:</strong>{' '}
+                    {coachReport.fallbackReason ??
+                      'LLM coaching provider unavailable; showing deterministic template guidance.'}
+                  </span>
+                </FeedbackBanner>
+              ) : null}
 
-            {/* Evidence-grounded claims */}
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                Coaching Claims
-              </h3>
-              {coachReport.claims.length === 0 ? (
-                <p className="mt-2 text-sm text-fg-muted">
-                  No coaching claims generated.
-                </p>
-              ) : (
-                <div className="mt-2 flex flex-col gap-2.5">
-                  {coachReport.claims.map((claim, idx) => {
-                    const sev = SEVERITY_BADGES[claim.severity];
-                    return (
-                      <div
-                        key={`${claim.tagId}-${idx}`}
-                        className="rounded-xl border border-border bg-surface-control/40 p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${sev.className}`}
-                            >
+              {/* Evidence-grounded claims */}
+              <div className="space-y-3">
+                <h3 className="om-eyebrow">Coaching Claims</h3>
+                {coachReport.claims.length === 0 ? (
+                  <p className="text-sm text-fg-muted">No coaching claims generated.</p>
+                ) : (
+                  <DataList>
+                    {coachReport.claims.map((claim, idx) => {
+                      const sev = SEVERITY_BADGES[claim.severity];
+                      return (
+                        <DataRow
+                          key={`${claim.tagId}-${idx}`}
+                          leading={
+                            <Badge tone={sev.tone} size="xs">
                               {sev.label}
+                            </Badge>
+                          }
+                          title={formatIdentifier(claim.tagId)}
+                          subtitle={
+                            <span className="block max-w-[68ch] text-sm leading-[1.6] text-fg-secondary pt-1">
+                              {claim.summary}
                             </span>
-                            <span className="text-sm font-medium text-fg">
-                              {formatIdentifier(claim.tagId)}
-                            </span>
-                          </div>
-                          <span className="text-xs tabular-nums text-fg-muted">
-                            {claim.evidenceIds.length} evidence{' '}
-                            {claim.evidenceIds.length === 1 ? 'sample' : 'samples'}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-sm text-fg-secondary">
-                          {claim.summary}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Curated Remediations */}
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                Curated Remediations
-              </h3>
-              {coachReport.remediations.length === 0 ? (
-                <p className="mt-2 text-sm text-fg-muted">
-                  No remediations available.
-                </p>
-              ) : (
-                <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {coachReport.remediations.map((rem, idx) => (
-                    <div
-                      key={`${rem.tagId}-${idx}`}
-                      className="rounded-xl border border-border bg-surface-control/40 p-3"
-                    >
-                      <div className="flex items-center gap-2">
-                        <BookOpen
-                          className="h-4 w-4 shrink-0 text-accent-text"
-                          aria-hidden="true"
+                          }
+                          meta={`${claim.evidenceIds.length} evidence ${claim.evidenceIds.length === 1 ? 'sample' : 'samples'}`}
                         />
-                        <h4 className="text-sm font-semibold text-fg">
-                          {rem.title}
-                        </h4>
-                      </div>
-                      <p className="mt-1.5 text-xs text-fg-secondary">
-                        {rem.lesson}
-                      </p>
-                      {rem.checklist.length > 0 ? (
-                        <ul className="mt-2.5 flex flex-col gap-1.5">
-                          {rem.checklist.map((item, cIdx) => (
-                            <li
-                              key={cIdx}
-                              className="flex items-start gap-1.5 text-xs text-fg"
-                            >
-                              <CheckCircle2
-                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-text"
-                                aria-hidden="true"
-                              />
-                              <span>{item}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
+                      );
+                    })}
+                  </DataList>
+                )}
+              </div>
+
+              {/* Curated Remediations */}
+              <div className="space-y-3 pt-2 border-t border-border">
+                <h3 className="om-eyebrow">Curated Remediations</h3>
+                {coachReport.remediations.length === 0 ? (
+                  <p className="text-sm text-fg-muted">No remediations available.</p>
+                ) : (
+                  <div className="divide-y divide-border">
+                    {coachReport.remediations.map((rem, idx) => (
+                      <article key={`${rem.tagId}-${idx}`} className="py-4 first:pt-1 last:pb-0">
+                        <div className="flex items-center gap-2">
+                          <BookOpen
+                            className="h-4 w-4 shrink-0 text-accent-text"
+                            aria-hidden="true"
+                          />
+                          <h4 className="om-display text-base text-fg">{rem.title}</h4>
+                        </div>
+                        <p className="mt-1.5 max-w-[68ch] text-sm leading-[1.6] text-fg-secondary">
+                          {rem.lesson}
+                        </p>
+                        {rem.checklist.length > 0 ? (
+                          <ul className="mt-3 max-w-[68ch] space-y-1.5">
+                            {rem.checklist.map((item, cIdx) => (
+                              <li
+                                key={cIdx}
+                                className="flex items-start gap-2 text-xs leading-relaxed text-fg"
+                              >
+                                <CheckCircle2
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-text"
+                                  aria-hidden="true"
+                                />
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
-      </Card>
+          )}
+        </Panel>
+      </Section>
     </div>
   );
 }

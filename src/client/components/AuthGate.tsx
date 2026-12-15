@@ -9,10 +9,11 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
-import { BookOpen, Loader2, Lock } from 'lucide-react';
+import { Loader2, Lock } from 'lucide-react';
 import type { AppSettings, DashboardStats } from '@shared/types';
 import { api, ApiError } from '../api/client';
-import { Button, Card, FeedbackBanner } from './ui';
+import { BrandMark } from './Layout';
+import { Button, FeedbackBanner, Panel } from './ui';
 
 type AuthMode = 'bypass' | 'password' | 'access';
 
@@ -198,21 +199,26 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (mode === 'password' && !authenticated) {
     return (
       <div className="min-h-screen bg-canvas text-fg flex items-center justify-center p-4">
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-2xl space-y-5"
+        <Panel
+          as="form"
+          emphasis="hero"
+          padding="lg"
+          onSubmit={(e: FormEvent) => void handleSubmit(e)}
+          className="om-enter w-full max-w-sm space-y-6 shadow-3 style-editorial:border style-editorial:border-border-strong style-editorial:bg-surface style-editorial:p-7"
         >
-          <div className="text-center space-y-2">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15 text-accent-text">
-              <BookOpen className="h-6 w-6" aria-hidden="true" />
+          <div className="flex flex-col items-center text-center space-y-3">
+            <BrandMark size="lg" />
+            <div className="space-y-1">
+              <h1 className="om-display text-2xl text-fg style-editorial:text-3xl style-arena:text-3xl">
+                Opening Mastery
+              </h1>
+              <p className="text-xs text-fg-muted">
+                Enter your personal passphrase to unlock your courses.
+              </p>
             </div>
-            <h1 className="text-xl font-bold tracking-tight">Opening Mastery</h1>
-            <p className="text-xs text-fg-muted">
-              Enter your personal passphrase to unlock your courses.
-            </p>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <label className="block">
               <span className="sr-only">Passphrase</span>
               <input
@@ -222,7 +228,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Passphrase"
-                className="w-full rounded-xl border border-border-strong bg-canvas px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                className="w-full rounded-control border border-border-strong bg-canvas px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               />
             </label>
 
@@ -251,7 +257,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           <p className="text-center text-xs text-fg-muted">
             Stays unlocked for 30 days on this browser.
           </p>
-        </form>
+        </Panel>
       </div>
     );
   }
@@ -259,12 +265,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!authenticated) {
     return (
       <div className="min-h-screen bg-canvas text-fg flex items-center justify-center p-4">
-        <Card padding="lg" className="w-full max-w-sm p-6 shadow-2xl space-y-4 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/15 text-warn-text">
+        <Panel
+          emphasis="default"
+          padding="lg"
+          className="om-enter w-full max-w-sm shadow-3 space-y-4 text-center style-editorial:border style-editorial:border-border-strong style-editorial:bg-surface style-editorial:p-6"
+        >
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-inset bg-[color-mix(in_srgb,var(--om-warn-text)_14%,transparent)] text-warn-text">
             <Lock className="h-6 w-6" aria-hidden="true" />
           </div>
           <div className="space-y-1">
-            <h1 className="text-lg font-bold tracking-tight">Authentication Required</h1>
+            <h1 className="om-display text-lg text-fg">Authentication Required</h1>
             <p className="text-xs text-fg-muted">
               {mode === 'access'
                 ? 'Sign in through Cloudflare Access or check your server Access configuration.'
@@ -284,7 +294,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           >
             Retry
           </Button>
-        </Card>
+        </Panel>
       </div>
     );
   }

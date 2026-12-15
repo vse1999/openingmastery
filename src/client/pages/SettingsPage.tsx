@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Save } from 'lucide-react';
-import type { AppSettings, BoardTheme, PieceTheme, ReviewStartMode } from '@shared/types';
+import type {
+  AppSettings,
+  BoardTheme,
+  PieceTheme,
+  ReviewStartMode,
+  SiteTheme,
+} from '@shared/types';
 import { ChessBoard } from '../components/ChessBoard';
+import { SiteThemeCards } from '../components/ThemePicker';
 import { Button, Card, FeedbackBanner, Select } from '../components/ui';
 import { useSettings } from '../hooks/useSettings';
 
@@ -12,7 +19,8 @@ function clampInt(raw: string, min: number, max: number, fallback: number): numb
 }
 
 export function SettingsPage() {
-  const { settings, loaded, updateSettings, patchSettings } = useSettings();
+  const { settings, loaded, updateSettings, patchSettings, setSiteTheme, toggleDarkMode } =
+    useSettings();
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [dailyReviewLimitInput, setDailyReviewLimitInput] = useState(
     String(settings.dailyReviewLimit),
@@ -44,9 +52,11 @@ export function SettingsPage() {
 
   useEffect(() => {
     setDraft((prev) =>
-      prev.darkMode === settings.darkMode ? prev : { ...prev, darkMode: settings.darkMode },
+      prev.darkMode === settings.darkMode && prev.siteTheme === settings.siteTheme
+        ? prev
+        : { ...prev, darkMode: settings.darkMode, siteTheme: settings.siteTheme },
     );
-  }, [settings.darkMode]);
+  }, [settings.darkMode, settings.siteTheme]);
 
   const showSavedToast = () => {
     dirtyRef.current = false;
@@ -62,6 +72,29 @@ export function SettingsPage() {
       showSavedToast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update setting');
+    }
+  };
+
+  const handleSiteThemeChange = async (siteTheme: SiteTheme) => {
+    setError(null);
+    dirtyRef.current = true;
+    setDraft((prev) => ({ ...prev, siteTheme, darkMode: siteTheme !== 'light' }));
+    try {
+      await setSiteTheme(siteTheme);
+      showSavedToast();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update site theme');
+    }
+  };
+
+  const handleToggleDarkMode = async () => {
+    setError(null);
+    dirtyRef.current = true;
+    try {
+      await toggleDarkMode();
+      showSavedToast();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle dark mode');
     }
   };
 
@@ -86,7 +119,7 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
           <p className="text-sm text-fg-muted">
@@ -111,6 +144,21 @@ export function SettingsPage() {
       </div>
 
       {error && <FeedbackBanner kind="error">{error}</FeedbackBanner>}
+
+      <Card padding="md" className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+            Site Theme
+          </h2>
+          <span className="text-xs text-fg-muted">
+            Choose a dark palette or switch to Light mode
+          </span>
+        </div>
+        <SiteThemeCards
+          value={settings.siteTheme}
+          onChange={(theme) => void handleSiteThemeChange(theme)}
+        />
+      </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card padding="md" className="space-y-4">
@@ -137,7 +185,7 @@ export function SettingsPage() {
                   void handlePatch({ dailyReviewLimit: clamped });
                 }
               }}
-              className="w-full rounded-xl border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="w-full rounded-xl border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
             <span className="block text-xs text-fg-muted">
               Maximum due lines queued per Review session (1–500).
@@ -163,7 +211,7 @@ export function SettingsPage() {
                   void handlePatch({ newLinesPerDay: clamped });
                 }
               }}
-              className="w-full rounded-xl border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="w-full rounded-xl border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
             <span className="block text-xs text-fg-muted">
               Number of unlearned lines queued per Learn session (1–100).
@@ -190,7 +238,7 @@ export function SettingsPage() {
               onKeyUp={() => {
                 void handlePatch({ autoPlayDelayMs: draft.autoPlayDelayMs });
               }}
-              className="w-full rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="w-full rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
           </label>
 
@@ -229,7 +277,7 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, autoPlayKnownPrefix }));
                 void handlePatch({ autoPlayKnownPrefix });
               }}
-              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
           </label>
 
@@ -249,7 +297,7 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, fastEasyEnabled }));
                 void handlePatch({ fastEasyEnabled });
               }}
-              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
           </label>
         </Card>
@@ -292,7 +340,7 @@ export function SettingsPage() {
             </Select>
           </div>
 
-          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+          <label className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 hover:bg-surface-subtle transition-colors cursor-pointer">
             <span className="text-sm">Move sounds</span>
             <input
               type="checkbox"
@@ -303,11 +351,11 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, soundEnabled }));
                 void handlePatch({ soundEnabled });
               }}
-              className="h-4 w-4 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="h-4 w-4 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
           </label>
 
-          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+          <label className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 hover:bg-surface-subtle transition-colors cursor-pointer">
             <span className="text-sm">Show board coordinates</span>
             <input
               type="checkbox"
@@ -318,27 +366,22 @@ export function SettingsPage() {
                 setDraft((prev) => ({ ...prev, showCoordinates }));
                 void handlePatch({ showCoordinates });
               }}
-              className="h-4 w-4 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="h-4 w-4 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
           </label>
 
-          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+          <label className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 hover:bg-surface-subtle transition-colors cursor-pointer">
             <span className="text-sm">Dark mode</span>
             <input
               type="checkbox"
               checked={draft.darkMode}
-              onChange={(e) => {
-                const darkMode = e.target.checked;
-                dirtyRef.current = true;
-                setDraft((prev) => ({ ...prev, darkMode }));
-                void handlePatch({ darkMode });
-              }}
-              className="h-4 w-4 rounded accent-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              onChange={() => void handleToggleDarkMode()}
+              className="h-4 w-4 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             />
           </label>
 
-          <div className="pt-2">
-            <p className="text-xs text-fg-muted mb-2">Live Board Preview</p>
+          <div className="rounded-2xl border border-border bg-surface-subtle p-4">
+            <p className="text-xs font-medium text-fg-muted mb-3 text-center">Live Board Preview</p>
             <div className="max-w-[220px] mx-auto">
               <ChessBoard
                 fen="r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"

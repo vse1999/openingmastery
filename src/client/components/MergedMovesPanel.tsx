@@ -67,7 +67,7 @@ export function MergedMovesPanel({
             onClick={onToggleArrows}
             title={showArrows ? 'Hide repertoire move arrows' : 'Show repertoire move arrows'}
             aria-pressed={showArrows}
-            className={`min-h-0 px-2 py-1 ${showArrows ? 'text-accent-text bg-emerald-500/10' : 'text-fg-muted'}`}
+            className={`min-h-0 px-2 py-1 ${showArrows ? 'text-accent-text bg-accent/10' : 'text-fg-muted'}`}
           >
             {showArrows ? (
               <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -131,7 +131,7 @@ export function MergedMovesPanel({
                     onSelectMove(opt);
                   }
                 }}
-                className="group rounded-xl border border-border bg-surface-subtle hover:bg-surface-control hover:border-border-strong px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                className="group rounded-xl border border-border bg-surface-subtle hover:bg-surface-control hover:border-border-strong px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">

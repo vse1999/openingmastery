@@ -15,6 +15,7 @@ import {
   type CourseIndex,
 } from '@shared/types';
 import { api, runPool } from '../api/client';
+import { useModalDialog } from '../hooks/useModalDialog';
 import type { ParseWorkerRequest, ParseWorkerResponse } from '../workers/pgnParser.worker';
 import { Button } from './ui';
 
@@ -32,6 +33,7 @@ export function ImportModal({
   onSuccess,
 }: ImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const [courseName, setCourseName] = useState(reimportCourseName ?? '');
   const [status, setStatus] = useState<'idle' | 'parsing' | 'uploading' | 'done' | 'error'>('idle');
@@ -42,22 +44,18 @@ export function ImportModal({
 
   const busy = status === 'parsing' || status === 'uploading';
 
+  useModalDialog({
+    open: true,
+    onClose: busy ? undefined : onClose,
+    containerRef: dialogRef,
+  });
+
   useEffect(() => {
     return () => {
       workerRef.current?.terminate();
       workerRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
 
   const handleFiles = async (fileList: File[] | FileList | null) => {
     const files = fileList ? Array.from(fileList) : [];
@@ -290,8 +288,9 @@ export function ImportModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl border border-border-strong bg-surface p-5 text-fg shadow-2xl"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-border-strong bg-surface p-5 text-fg shadow-2xl"
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">
@@ -324,7 +323,7 @@ export function ImportModal({
             value={courseName}
             onChange={(e) => setCourseName(e.target.value)}
             placeholder="e.g. Italian Game Repertoire"
-            className="w-full rounded-lg border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:border-accent"
+            className="w-full rounded-lg border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:border-accent"
           />
         </label>
 
@@ -337,7 +336,7 @@ export function ImportModal({
           onDragEnter={onDragEnter}
           onDragLeave={onDragLeave}
           onDrop={onDrop}
-          className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
+          className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
             isDragging
               ? 'border-accent bg-accent/10'
               : 'border-border-strong bg-surface-subtle hover:border-accent/60 hover:bg-surface-control'

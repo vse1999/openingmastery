@@ -27,7 +27,7 @@ export function SyncStatusPill() {
       type="button"
       onClick={flushNow}
       title={lastError ? `${lastError} — click to retry` : 'Pending sync — click to retry'}
-      className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-warn-text hover:bg-amber-500/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+      className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-warn-text hover:bg-amber-500/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
     >
       <CloudOff className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span className="hidden sm:inline">{pendingCount} unsaved · Retry</span>

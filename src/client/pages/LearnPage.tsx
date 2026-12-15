@@ -38,6 +38,7 @@ import {
   Select,
   TrainerSkeleton,
 } from '../components/ui';
+import { useBoardSwipe } from '../hooks/useBoardSwipe';
 import { useSettings } from '../hooks/useSettings';
 import {
   useTrainingSession,
@@ -262,6 +263,24 @@ export function LearnPage() {
 
   const handleCommitLine = useCallback(
     ({ item, updatedCards }: CommitLinePayload<TrainingQueueItem>) => {
+      if (practiceLearned && learnedLineIds.has(item.line.lineId)) {
+        // Non-destructive practice: preserve line_progress.learned_at and mature FSRS intervals;
+        // only record cards where the user actually made a mistake (rating === 1).
+        const missedCards = updatedCards.filter((c) => c.rating === 1);
+        if (missedCards.length > 0) {
+          setCardsMap((prev) => {
+            const next = new Map(prev);
+            for (const c of missedCards) next.set(c.id, c);
+            return next;
+          });
+          void trainingOutbox.enqueueCompleteReview({
+            courseId: item.courseId,
+            cards: missedCards,
+          });
+        }
+        return;
+      }
+
       setLearnedLineIds((prev) => new Set(prev).add(item.line.lineId));
       setCardsMap((prev) => {
         const next = new Map(prev);
@@ -275,7 +294,7 @@ export function LearnPage() {
         cards: updatedCards,
       });
     },
-    [],
+    [practiceLearned, learnedLineIds],
   );
 
   const handleSaveNote = useCallback(
@@ -331,6 +350,8 @@ export function LearnPage() {
     optimisticCommit: true,
     paused: isLoadingPage || Boolean(error),
   });
+
+  const showSwipeHandlers = useBoardSwipe(session.handleShowNext, session.handleShowPrev);
 
   const renderChapterBrowser = (fillHeight = false, maxHeightClassName = 'max-h-[55vh]') => (
     <div className={fillHeight ? 'flex flex-col min-h-0 h-full gap-2.5' : 'space-y-3'}>
@@ -426,6 +447,11 @@ export function LearnPage() {
           <p className="text-sm text-fg-muted">
             Learned {learnedLineIds.size} {learnedLineIds.size === 1 ? 'line' : 'lines'} in{' '}
             <strong className="text-fg">{courseIndex?.name ?? 'this course'}</strong>.
+            {practiceLearned && (
+              <span className="block mt-1 text-xs text-accent-text">
+                Practice mode — existing FSRS intervals preserved.
+              </span>
+            )}
           </p>
           <div className="flex flex-wrap justify-center gap-2 pt-2">
             {queue.length === 0 && !practiceLearned && (
@@ -478,7 +504,7 @@ export function LearnPage() {
       <span
         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
           session.isUserNext
-            ? 'bg-emerald-500/15 text-accent-text'
+            ? 'bg-accent/15 text-accent-text'
             : 'bg-surface-control text-fg-muted'
         }`}
       >
@@ -495,7 +521,7 @@ export function LearnPage() {
             aria-label="Select course"
             value={selectedCourseId}
             onChange={(e) => handleSelectCourse(e.target.value)}
-            className="hidden lg:block max-w-[160px] rounded-lg border border-border-strong bg-surface-control px-2 py-0.5 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            className="hidden lg:block max-w-[160px] rounded-lg border border-border-strong bg-surface-control px-2 py-0.5 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           >
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
@@ -519,7 +545,7 @@ export function LearnPage() {
               ? `${currentSectionTitle} › ${displayChapterTitle}`
               : displayChapterTitle
           }
-          className="flex items-center gap-1.5 min-w-0 text-left rounded-lg px-1 py-0.5 hover:bg-surface-control transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+          className="flex items-center gap-1.5 min-w-0 text-left rounded-lg px-1 py-0.5 hover:bg-surface-control transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
           <BookOpen className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
           <span className="flex items-center gap-1 text-xs text-fg min-w-0 truncate">
@@ -542,6 +568,7 @@ export function LearnPage() {
       <Button
         variant="ghost"
         size="xs"
+        aria-label="Browse chapters"
         onClick={() => {
           if (window.matchMedia('(min-width: 768px)').matches) {
             setSideTab((t) => (t === 'chapters' ? 'line' : 'chapters'));
@@ -566,6 +593,8 @@ export function LearnPage() {
         (nodeEdits[currentNode.id] === undefined && currentNode.preComments.join(' ').trim()),
     );
 
+  const showRecallStrip = Boolean(session.feedback) || hasActiveRecallNote;
+
   // Single, non-duplicated note & feedback strip directly under the board on mobile,
   // and at the top of the right column beside the board on desktop
   const feedbackStrip =
@@ -576,13 +605,12 @@ export function LearnPage() {
         editedComment={nodeEdits[currentNode.id]}
         variant="show"
         editable={true}
-        className="md:h-full"
-        bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-none md:flex-1"
+        bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-[28svh]"
         emptyMessage="Study this move, then tap the board or press Next Move."
         onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
       />
-    ) : (
-      <div className="flex flex-col gap-2 min-h-0 md:h-full">
+    ) : showRecallStrip ? (
+      <div className="flex flex-col gap-2 min-h-0">
         {session.feedback && (
           <FeedbackBanner kind={session.feedback.kind} compact>
             {session.feedback.text}
@@ -595,13 +623,12 @@ export function LearnPage() {
             editedComment={nodeEdits[currentNode.id]}
             variant="recall"
             editable={true}
-            className="md:flex-1 min-h-0"
-            bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-none md:flex-1"
+            bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-[24svh]"
             onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
           />
         )}
       </div>
-    );
+    ) : undefined;
 
   const actionBar =
     session.phase === 'show' ? (
@@ -705,11 +732,7 @@ export function LearnPage() {
   const sidePanel = (
     <Card
       padding="md"
-      className={
-        sideTab === 'chapters'
-          ? 'flex-1 min-h-0 flex flex-col gap-3'
-          : 'flex flex-col gap-2.5'
-      }
+      className="flex-1 min-h-0 flex flex-col justify-between gap-2.5"
     >
       {/* Desktop-only sidePanel tabs (Current Line | Chapters) */}
       <div
@@ -722,7 +745,7 @@ export function LearnPage() {
           role="tab"
           aria-selected={sideTab === 'line'}
           onClick={() => setSideTab('line')}
-          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
             sideTab === 'line'
               ? 'bg-accent text-accent-fg font-semibold'
               : 'text-fg-muted hover:text-fg'
@@ -735,7 +758,7 @@ export function LearnPage() {
           role="tab"
           aria-selected={sideTab === 'chapters'}
           onClick={() => setSideTab('chapters')}
-          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
             sideTab === 'chapters'
               ? 'bg-accent text-accent-fg font-semibold'
               : 'text-fg-muted hover:text-fg'
@@ -754,8 +777,8 @@ export function LearnPage() {
       <div
         className={
           sideTab === 'chapters'
-            ? 'md:hidden space-y-2.5'
-            : 'min-h-0 flex flex-col gap-2.5 md:max-h-[26svh] overflow-y-auto'
+            ? 'md:hidden flex-1 min-h-0 flex flex-col justify-between gap-2.5'
+            : 'min-h-0 flex-1 flex flex-col justify-between gap-2.5 overflow-y-auto'
         }
       >
         <div className="space-y-3">
@@ -765,7 +788,7 @@ export function LearnPage() {
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                 session.phase === 'show'
                   ? 'bg-sky-500/15 text-info-text'
-                  : 'bg-emerald-500/15 text-accent-text'
+                  : 'bg-accent/15 text-accent-text'
               }`}
             >
               {session.phase === 'show' ? (
@@ -808,7 +831,7 @@ export function LearnPage() {
               <button
                 type="button"
                 onClick={() => session.jumpToShowStep(0)}
-                className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                   session.stepIdx === 0
                     ? 'bg-accent text-accent-fg'
                     : 'bg-surface-control text-fg-muted hover:text-fg'
@@ -838,11 +861,11 @@ export function LearnPage() {
                       key={n.id}
                       type="button"
                       onClick={() => session.jumpToShowStep(idx + 1)}
-                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-mono transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-mono transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                         isActive
                           ? 'bg-accent text-accent-fg font-semibold'
                           : mine
-                            ? 'bg-emerald-500/12 text-fg hover:bg-emerald-500/20'
+                            ? 'bg-accent/12 text-fg hover:bg-accent/20'
                             : 'text-fg-muted hover:bg-surface-control hover:text-fg'
                       }`}
                     >
@@ -854,7 +877,7 @@ export function LearnPage() {
                         <span
                           aria-hidden="true"
                           className={`h-1.5 w-1.5 rounded-full ${
-                            isActive ? 'bg-white/90' : 'bg-sky-400'
+                            isActive ? 'bg-current opacity-85' : 'bg-sky-400'
                           }`}
                         />
                       )}
@@ -912,9 +935,7 @@ export function LearnPage() {
         statusBadge={statusBadge}
         syncStatus={<SyncStatusPill />}
         hideFeedbackOnDesktop={sideTab === 'chapters'}
-        expandFeedbackOnDesktop={
-          (session.phase === 'show' || hasActiveRecallNote) && sideTab !== 'chapters'
-        }
+        expandFeedbackOnDesktop={false}
         topBanner={
           session.commitError ? (
             <FeedbackBanner
@@ -931,20 +952,22 @@ export function LearnPage() {
           ) : undefined
         }
         board={
-          <ChessBoard
-            fen={currentNode.fen}
-            orientation={session.orientation}
-            interactive={session.phase === 'recall' && session.isUserNext && !session.saving}
-            lastMove={session.lastMove}
-            arrows={session.arrows}
-            highlights={session.highlights}
-            hintSquare={session.hintSquare}
-            wrongFlashKey={session.wrongFlashKey}
-            snapbackKey={session.snapbackKey}
-            maxSizeClassName="max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] md:max-w-[min(calc(100svh-10.5rem),580px)]"
-            onMove={session.handleMove}
-            onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
-          />
+          <div {...(session.phase === 'show' ? showSwipeHandlers : {})}>
+            <ChessBoard
+              fen={currentNode.fen}
+              orientation={session.orientation}
+              interactive={session.phase === 'recall' && session.isUserNext && !session.saving}
+              lastMove={session.lastMove}
+              arrows={session.arrows}
+              highlights={session.highlights}
+              hintSquare={session.hintSquare}
+              wrongFlashKey={session.wrongFlashKey}
+              snapbackKey={session.snapbackKey}
+              maxSizeClassName="max-w-[min(100%,50svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-10.5rem),560px)]"
+              onMove={session.handleMove}
+              onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
+            />
+          </div>
         }
         feedbackStrip={feedbackStrip}
         actionBar={actionBar}

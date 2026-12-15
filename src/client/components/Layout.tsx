@@ -23,7 +23,8 @@ import {
   Sun,
 } from 'lucide-react';
 import { useAuth } from './AuthGate';
-import { BottomSheet, Button } from './ui';
+import { HeaderThemePicker } from './ThemePicker';
+import { BottomSheet, Button, buttonClasses } from './ui';
 import { useSettings } from '../hooks/useSettings';
 
 const NAV_ITEMS = [
@@ -84,7 +85,7 @@ export function useFocusMode(active: boolean): void {
 
 export function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const { settings, toggleDarkMode } = useSettings();
+  const { settings, setSiteTheme, toggleDarkMode } = useSettings();
   const { mode: authMode, logout } = useAuth();
   const [focusCount, setFocusCount] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -112,15 +113,15 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="mx-auto flex h-12 md:h-14 max-w-[1520px] items-center justify-between px-3 sm:px-6">
             <Link
               to="/"
-              className="flex items-center gap-2 rounded-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="flex items-center gap-2 rounded-lg font-bold tracking-tight min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-accent-text">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent-text">
                 <BookOpen className="h-4 w-4" aria-hidden="true" />
               </span>
-              <span className="text-base sm:text-lg">Opening Mastery</span>
+              <span className="text-sm sm:text-lg truncate">Opening Mastery</span>
             </Link>
 
-            <nav aria-label="Main navigation" className="hidden md:flex items-center gap-1">
+            <nav aria-label="Main navigation" className="hidden md:flex items-center gap-0.5 lg:gap-1">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.to);
@@ -129,13 +130,13 @@ export function Layout({ children }: { children: ReactNode }) {
                     key={item.to}
                     to={item.to}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+                    className={`flex items-center gap-1.5 rounded-lg px-2 lg:px-3 py-1.5 text-xs lg:text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
                       active
-                        ? 'bg-emerald-500/15 text-accent-text'
+                        ? 'bg-accent/15 text-accent-text'
                         : 'text-fg-muted hover:bg-surface-control hover:text-fg'
                     }`}
                   >
-                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    <Icon className="hidden lg:block h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{item.label}</span>
                   </Link>
                 );
@@ -147,11 +148,15 @@ export function Layout({ children }: { children: ReactNode }) {
                 to="/settings"
                 aria-label="Settings"
                 title="Settings"
-                className={`md:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
-                  isActive('/settings')
-                    ? 'bg-emerald-500/15 text-accent-text'
-                    : 'text-fg-muted hover:bg-surface-control hover:text-fg'
-                }`}
+                className={buttonClasses({
+                  variant: 'ghost',
+                  size: 'icon',
+                  className: `md:hidden ${
+                    isActive('/settings')
+                      ? 'bg-accent/15 text-accent-text hover:bg-accent/20 hover:text-accent-text'
+                      : 'text-fg-muted'
+                  }`,
+                })}
               >
                 <Settings className="h-4 w-4" aria-hidden="true" />
               </Link>
@@ -167,13 +172,17 @@ export function Layout({ children }: { children: ReactNode }) {
                   <Lock className="h-4 w-4" aria-hidden="true" />
                 </Button>
               )}
+              <HeaderThemePicker
+                value={settings.siteTheme}
+                onChange={(theme) => void setSiteTheme(theme).catch(() => {})}
+              />
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={() => void toggleDarkMode().catch(() => {})}
                 aria-label="Toggle dark or light mode"
                 title={settings.darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="text-fg-muted"
+                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 text-fg-muted"
               >
                 {settings.darkMode ? (
                   <Sun className="h-4 w-4" aria-hidden="true" />
@@ -211,11 +220,17 @@ export function Layout({ children }: { children: ReactNode }) {
                     key={item.to}
                     to={item.to}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/70 ${
+                    className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${
                       active ? 'text-accent-text' : 'text-fg-muted hover:text-fg'
                     }`}
                   >
-                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    <span
+                      className={`flex items-center justify-center rounded-full px-3 py-0.5 transition-colors ${
+                        active ? 'bg-accent/15' : ''
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </span>
                     <span>{item.label}</span>
                   </Link>
                 );
@@ -226,13 +241,21 @@ export function Layout({ children }: { children: ReactNode }) {
                 onClick={() => setMoreOpen(true)}
                 aria-haspopup="dialog"
                 aria-expanded={moreOpen}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/70 ${
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${
                   isActive('/scanner') || isActive('/insights') || isActive('/settings')
                     ? 'text-accent-text'
                     : 'text-fg-muted hover:text-fg'
                 }`}
               >
-                <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                <span
+                  className={`flex items-center justify-center rounded-full px-3 py-0.5 transition-colors ${
+                    isActive('/scanner') || isActive('/insights') || isActive('/settings')
+                      ? 'bg-accent/15'
+                      : ''
+                  }`}
+                >
+                  <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                </span>
                 <span>More</span>
               </button>
             </div>
@@ -255,7 +278,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   onClick={() => setMoreOpen(false)}
                   className={`flex items-center justify-between gap-3 rounded-xl border p-3 transition-colors ${
                     active
-                      ? 'border-emerald-500 bg-emerald-500/12 text-fg'
+                      ? 'border-accent bg-accent/12 text-fg'
                       : 'border-border bg-surface-subtle hover:bg-surface-control text-fg'
                   }`}
                 >
@@ -263,7 +286,7 @@ export function Layout({ children }: { children: ReactNode }) {
                     <span
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
                         active
-                          ? 'bg-emerald-500/20 text-accent-text'
+                          ? 'bg-accent/20 text-accent-text'
                           : 'bg-surface-control text-fg-muted'
                       }`}
                     >

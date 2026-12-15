@@ -461,7 +461,7 @@ export function ReviewPage() {
     <span
       className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
         session.isUserNext
-          ? 'bg-emerald-500/15 text-accent-text'
+          ? 'bg-accent/15 text-accent-text'
           : 'bg-surface-control text-fg-muted'
       }`}
     >
@@ -469,7 +469,53 @@ export function ReviewPage() {
     </span>
   );
 
-  const feedbackStrip = (
+  const headerFilters = (
+    <div className="hidden md:flex items-center gap-1.5 min-w-0">
+      <select
+        aria-label="Filter course for review"
+        value={selectedCourseId}
+        onChange={(e) => handleCourseChange(e.target.value)}
+        className="max-w-[180px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+      >
+        <option value="all">All courses</option>
+        {courses.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+
+      {!isDrillMode && selectedCourseId !== 'all' && chapterGroups.length > 0 && (
+        <select
+          aria-label="Filter chapter for review"
+          value={selectedChapterIdx}
+          onChange={(e) => setSelectedChapterIdx(e.target.value)}
+          className="max-w-[200px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        >
+          <option value="all">All chapters ({queue.length} due)</option>
+          {chapterGroups.map((grp) =>
+            grp.isCollapsible ? (
+              <optgroup key={grp.id} label={grp.title}>
+                {grp.chapters.map((ch) => (
+                  <option key={ch.idx} value={String(ch.idx)}>
+                    {ch.title}
+                  </option>
+                ))}
+              </optgroup>
+            ) : (
+              <option key={grp.chapters[0]!.idx} value={String(grp.chapters[0]!.idx)}>
+                {grp.chapters[0]!.title}
+              </option>
+            ),
+          )}
+        </select>
+      )}
+    </div>
+  );
+
+  const hasFeedbackContent = Boolean(session.feedback) || currentNode.ply > 0;
+
+  const feedbackStrip = hasFeedbackContent ? (
     <div className="space-y-2">
       {session.feedback && (
         <FeedbackBanner kind={session.feedback.kind} compact>
@@ -485,7 +531,7 @@ export function ReviewPage() {
         />
       )}
     </div>
-  );
+  ) : undefined;
 
   const actionBar = (
     <div className="flex items-center justify-center gap-2">
@@ -596,11 +642,11 @@ export function ReviewPage() {
       title={isDrillMode ? 'Drill Line' : 'Review'}
       subtitle={currentLine.chapterTitle}
       progressText={`Line ${session.queueIdx + 1}/${filteredQueue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+      headerContext={headerFilters}
       statusBadge={statusBadge}
       syncStatus={<SyncStatusPill />}
-      filterTriggerLabel="Course"
+      filterTriggerLabel="Filter"
       filterContent={courseFilter}
-      desktopFilters={courseFilter}
       topBanner={
         session.commitError ? (
           <FeedbackBanner
@@ -626,7 +672,7 @@ export function ReviewPage() {
           hintSquare={session.hintSquare}
           wrongFlashKey={session.wrongFlashKey}
           snapbackKey={session.snapbackKey}
-          maxSizeClassName="max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] md:max-w-[min(calc(100svh-11rem),560px)]"
+          maxSizeClassName="max-w-[min(100%,50svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-10.5rem),560px)]"
           onMove={session.handleMove}
         />
       }

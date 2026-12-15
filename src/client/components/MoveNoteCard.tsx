@@ -68,7 +68,7 @@ export function MoveNoteCard({
       : [];
 
   const accentBorderClass = hasPersonalEdit
-    ? 'border-l-emerald-500'
+    ? 'border-l-accent'
     : variant === 'show'
       ? 'border-l-sky-500'
       : 'border-l-border-strong';
@@ -90,7 +90,7 @@ export function MoveNoteCard({
   return (
     <div
       className={[
-        'flex flex-col overflow-hidden rounded-xl border border-border border-l-2 bg-surface text-fg shadow-xs',
+        'flex flex-col overflow-hidden rounded-xl border border-border border-l-[3px] bg-surface text-fg shadow-xs',
         accentBorderClass,
         className,
       ]
@@ -116,7 +116,7 @@ export function MoveNoteCard({
           ))}
 
           {hasPersonalEdit && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
+            <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
               <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
               <span>Personal note</span>
             </span>
@@ -131,7 +131,7 @@ export function MoveNoteCard({
               setSaveError(null);
               setEditing(true);
             }}
-            className="min-h-0 px-2 py-0.5 text-xs text-accent-text hover:bg-emerald-500/10"
+            className="min-h-0 px-2 py-0.5 text-xs text-accent-text hover:bg-accent/10"
           >
             <Pencil className="h-3 w-3" aria-hidden="true" />
             <span>{effectiveComment ? 'Edit note' : 'Add note'}</span>
@@ -166,7 +166,7 @@ export function MoveNoteCard({
             }}
             placeholder="Add your personal study note or memory cue..."
             aria-label="Study note"
-            className="w-full rounded-lg border border-border-strong bg-surface-control p-2.5 text-sm leading-relaxed text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            className="w-full rounded-lg border border-border-strong bg-surface-control p-2.5 text-sm leading-relaxed text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             autoFocus
           />
           {saveError && (

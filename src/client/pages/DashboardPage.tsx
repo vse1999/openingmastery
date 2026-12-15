@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -13,6 +13,7 @@ import {
   GitBranch,
   GraduationCap,
   Loader2,
+  MoreHorizontal,
   Pencil,
   Plus,
   Puzzle,
@@ -20,11 +21,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { groupChaptersIntoSections } from '@shared/sections';
-import type { CourseColor, CourseIndex, CourseSummary, DashboardStats } from '@shared/types';
+import { CHAPTER_CHUNK_SIZE, type CourseColor, type CourseIndex, type CourseSummary, type DashboardStats } from '@shared/types';
 import { api } from '../api/client';
+import { trainingOutbox, useOutboxStatus } from '../api/outbox';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
 import { useAuth } from '../components/AuthGate';
-import { Button, buttonClasses, Card, FeedbackBanner, Select } from '../components/ui';
+import { BottomSheet, Button, buttonClasses, Card, FeedbackBanner, Select } from '../components/ui';
+import { useModalDialog } from '../hooks/useModalDialog';
 
 const ImportModal = lazy(() =>
   import('../components/ImportModal').then((m) => ({ default: m.ImportModal })),
@@ -49,10 +52,30 @@ export function DashboardPage() {
   const [expandedCourses, setExpandedCourses] = useState<Record<string, boolean>>({});
   const [courseIndices, setCourseIndices] = useState<Record<string, CourseIndex>>({});
   const [loadingIndexId, setLoadingIndexId] = useState<string | null>(null);
+  const [loadingStarter, setLoadingStarter] = useState(false);
+  const [manageTarget, setManageTarget] = useState<CourseSummary | null>(null);
+
+  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+  const consumedBootstrapRef = useRef(false);
+
+  const outboxStatus = useOutboxStatus();
+  const prevPendingRef = useRef(outboxStatus.pendingCount);
+
+  useModalDialog({
+    open: Boolean(deleteTarget),
+    onClose: deleting ? undefined : () => setDeleteTarget(null),
+    containerRef: deleteDialogRef,
+  });
 
   const loadDashboard = useCallback(async () => {
     try {
       setError(null);
+      if (trainingOutbox.getSnapshot().pendingCount > 0) {
+        await Promise.race([
+          trainingOutbox.flush(),
+          new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      }
       const data = await api.getDashboard();
       api.setCachedDashboard(data);
       setStats(data);
@@ -64,7 +87,13 @@ export function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (initialDashboard && api.consumeBootstrapDashboard()) {
+    if (consumedBootstrapRef.current) return;
+    if (
+      initialDashboard &&
+      trainingOutbox.getSnapshot().pendingCount === 0 &&
+      api.consumeBootstrapDashboard()
+    ) {
+      consumedBootstrapRef.current = true;
       api.setCachedDashboard(initialDashboard);
       return;
     }
@@ -75,15 +104,12 @@ export function DashboardPage() {
   }, [initialDashboard, initialStats, loadDashboard]);
 
   useEffect(() => {
-    if (!deleteTarget) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !deleting) {
-        setDeleteTarget(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [deleteTarget, deleting]);
+    const prev = prevPendingRef.current;
+    prevPendingRef.current = outboxStatus.pendingCount;
+    if (prev > 0 && outboxStatus.pendingCount === 0) {
+      void loadDashboard();
+    }
+  }, [outboxStatus.pendingCount, loadDashboard]);
 
   const handleRenameSave = async (courseId: string) => {
     const trimmed = editName.trim();
@@ -175,6 +201,36 @@ export function DashboardPage() {
     }
   };
 
+  const handleLoadStarterCourse = async () => {
+    if (loadingStarter) return;
+    setLoadingStarter(true);
+    setError(null);
+    try {
+      const [{ parsePgnCourse }, { STARTER_COURSE_NAME, STARTER_COURSE_PGN }] = await Promise.all([
+        import('@shared/pgn'),
+        import('../data/starterCourse'),
+      ]);
+      const parsed = parsePgnCourse(STARTER_COURSE_PGN, { courseName: STARTER_COURSE_NAME });
+      parsed.courseIndex.chunkSize = CHAPTER_CHUNK_SIZE;
+      const rawBytes = new TextEncoder().encode(STARTER_COURSE_PGN);
+      await api.createCourse(parsed.courseIndex, rawBytes.byteLength);
+      await api.uploadCourseSource(parsed.courseIndex.id, rawBytes);
+      for (let i = 0; i < parsed.chapters.length; i += CHAPTER_CHUNK_SIZE) {
+        const chunkIdx = Math.floor(i / CHAPTER_CHUNK_SIZE);
+        await api.uploadChapterChunk(
+          parsed.courseIndex.id,
+          chunkIdx,
+          parsed.chapters.slice(i, i + CHAPTER_CHUNK_SIZE),
+        );
+      }
+      await loadDashboard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load starter course');
+    } finally {
+      setLoadingStarter(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="py-16 text-center text-sm text-fg-muted">
@@ -184,7 +240,7 @@ export function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -194,36 +250,52 @@ export function DashboardPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {stats && stats.dueToday > 0 ? (
-            <Link
-              to="/review"
-              className={buttonClasses({ variant: 'warn', size: 'md' })}
-            >
-              <Brain className="h-4 w-4" aria-hidden="true" />
-              <span>Review Due ({stats.dueToday})</span>
-            </Link>
-          ) : (
-            stats &&
-            stats.courses.some((c) => c.learnedLines < c.lineCount) && (
+        {stats && stats.courses.length > 0 && (
+          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
+            {stats.dueToday > 0 ? (
               <Link
-                to={`/learn?courseId=${stats.courses.find((c) => c.learnedLines < c.lineCount)!.id}`}
-                className={buttonClasses({ variant: 'outline', size: 'md' })}
+                to="/review"
+                className={buttonClasses({ variant: 'warn', size: 'md' })}
               >
-                <GraduationCap className="h-4 w-4" aria-hidden="true" />
-                <span>Continue Learning</span>
+                <Brain className="h-4 w-4" aria-hidden="true" />
+                <span>Review Due ({stats.dueToday})</span>
               </Link>
-            )
-          )}
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => setImportOpen(true)}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Import PGN</span>
-          </Button>
-        </div>
+            ) : (
+              stats.courses.some((c) => c.learnedLines < c.lineCount) && (
+                <Link
+                  to={`/learn?courseId=${stats.courses.find((c) => c.learnedLines < c.lineCount)!.id}`}
+                  className={buttonClasses({ variant: 'outline', size: 'md' })}
+                >
+                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                  <span>Continue Learning</span>
+                </Link>
+              )
+            )}
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setImportOpen(true)}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Import PGN</span>
+            </Button>
+            {!stats.courses.some((c) => c.name.toLowerCase().includes('starter')) && (
+              <Button
+                variant="ghost"
+                size="md"
+                disabled={loadingStarter}
+                onClick={() => void handleLoadStarterCourse()}
+              >
+                {loadingStarter ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>{loadingStarter ? 'Loading...' : 'Load Sample'}</span>
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {error && <FeedbackBanner kind="error">{error}</FeedbackBanner>}
@@ -235,7 +307,7 @@ export function DashboardPage() {
             {stats.dueToday > 0 ? (
               <Link
                 to="/review"
-                className="group rounded-xl border border-amber-500/35 bg-surface p-3.5 text-fg transition-colors hover:border-amber-500/70 hover:bg-amber-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                className="group rounded-xl border border-amber-500/35 bg-surface p-3.5 text-fg transition-colors hover:border-amber-500/70 hover:bg-amber-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               >
                 <div className="flex items-center justify-between text-xs text-warn-text font-medium">
                   <span>Due Today</span>
@@ -295,17 +367,32 @@ export function DashboardPage() {
             Upload any ChessBase, Lichess, or Chessable-style PGN file (up to 8 MB) to study lines,
             train with spaced repetition, and solve puzzles.
           </p>
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => setImportOpen(true)}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Import PGN</span>
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setImportOpen(true)}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Import PGN</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="md"
+              disabled={loadingStarter}
+              onClick={() => void handleLoadStarterCourse()}
+            >
+              {loadingStarter ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <BookOpen className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>{loadingStarter ? 'Loading Sample...' : 'Load Sample Repertoire'}</span>
+            </Button>
+          </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {stats?.courses.map((course) => {
             const pct =
               course.lineCount > 0
@@ -335,7 +422,7 @@ export function DashboardPage() {
                             }}
                             autoFocus
                             aria-label="Course name"
-                            className="w-full rounded-lg border border-emerald-500 bg-surface-control px-2 py-1 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 disabled:opacity-50"
+                            className="w-full rounded-lg border border-accent bg-surface-control px-2 py-1 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-50"
                           />
                           <Button
                             variant="primary"
@@ -358,7 +445,7 @@ export function DashboardPage() {
                         <div className="flex items-center gap-2">
                           <Link
                             to={`/viewer/${course.id}`}
-                            className="truncate rounded text-lg font-semibold text-fg hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                            className="truncate rounded text-lg font-semibold text-fg hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                           >
                             {course.name}
                           </Link>
@@ -394,17 +481,19 @@ export function DashboardPage() {
                       </div>
                     </div>
 
-                    <Select
-                      aria-label={`Color for ${course.name}`}
-                      title="Repertoire side for this course"
-                      value={course.color}
-                      onChange={(e) => void handleColorChange(course.id, e.target.value as CourseColor)}
-                      className="min-h-[32px] rounded-lg py-1 pl-2.5 pr-8 text-xs font-medium"
-                    >
-                      <option value="white">Play as White</option>
-                      <option value="black">Play as Black</option>
-                      <option value="both">Play Both Sides</option>
-                    </Select>
+                    {!isEditing && (
+                      <Select
+                        aria-label={`Color for ${course.name}`}
+                        title="Repertoire side for this course"
+                        value={course.color}
+                        onChange={(e) => void handleColorChange(course.id, e.target.value as CourseColor)}
+                        className="min-h-[32px] rounded-lg py-1 pl-2.5 pr-8 text-xs font-medium"
+                      >
+                        <option value="white">White</option>
+                        <option value="black">Black</option>
+                        <option value="both">Both Sides</option>
+                      </Select>
+                    )}
                   </div>
 
                   {/* Progress bar */}
@@ -452,7 +541,7 @@ export function DashboardPage() {
                           className:
                             course.dueToday === 0 && course.learnedLines < course.lineCount
                               ? ''
-                              : 'bg-emerald-500/15 text-accent-text hover:bg-emerald-500/25',
+                              : 'bg-accent/15 text-accent-text hover:bg-accent/25',
                         })}
                       >
                         <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
@@ -524,35 +613,47 @@ export function DashboardPage() {
                       </Button>
                       <Button
                         variant="ghost"
-                        size="xs"
-                        onClick={() => setReimportTarget(course)}
-                        title="Re-import PGN (keep progress)"
-                        aria-label={`Re-import ${course.name}`}
-                        className="min-h-0 p-1.5 text-fg-muted"
+                        size="icon"
+                        onClick={() => setManageTarget(course)}
+                        aria-label={`Manage ${course.name}`}
+                        aria-haspopup="dialog"
+                        className="sm:hidden text-fg-muted"
                       >
-                        <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => void handleExportCourse(course)}
-                        disabled={exportingId === course.id}
-                        title="Export Course PGN"
-                        aria-label={`Export ${course.name}`}
-                        className="min-h-0 p-1.5 text-fg-muted"
-                      >
-                        <Download className="h-4 w-4" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setDeleteTarget(course)}
-                        title="Delete Course"
-                        aria-label={`Delete ${course.name}`}
-                        className="min-h-0 p-1.5 text-fg-muted hover:bg-red-500/15 hover:text-danger-text"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </Button>
+                      <div className="hidden sm:flex items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setReimportTarget(course)}
+                          title="Re-import PGN (keep progress)"
+                          aria-label={`Re-import ${course.name}`}
+                          className="min-h-[32px] px-2 text-fg-muted"
+                        >
+                          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => void handleExportCourse(course)}
+                          disabled={exportingId === course.id}
+                          title="Export Course PGN"
+                          aria-label={`Export ${course.name}`}
+                          className="min-h-[32px] px-2 text-fg-muted"
+                        >
+                          <Download className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setDeleteTarget(course)}
+                          title="Delete Course"
+                          aria-label={`Delete ${course.name}`}
+                          className="min-h-[32px] px-2 text-fg-muted hover:bg-red-500/15 hover:text-danger-text"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
 
@@ -612,7 +713,7 @@ export function DashboardPage() {
                                         variant: 'ghost',
                                         size: 'xs',
                                         className:
-                                          'bg-emerald-500/15 text-accent-text hover:bg-emerald-500/25',
+                                          'bg-accent/15 text-accent-text hover:bg-accent/25',
                                       })}
                                     >
                                       Learn
@@ -653,6 +754,75 @@ export function DashboardPage() {
         </Suspense>
       )}
 
+      <BottomSheet
+        open={Boolean(manageTarget)}
+        onClose={() => setManageTarget(null)}
+        title={manageTarget ? `Manage "${manageTarget.name}"` : 'Manage Course'}
+      >
+        {manageTarget && (
+          <div className="space-y-2">
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              className="justify-start"
+              onClick={() => {
+                const target = manageTarget;
+                setManageTarget(null);
+                setEditingId(target.id);
+                setEditName(target.name);
+              }}
+            >
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+              <span>Rename Course</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              className="justify-start"
+              onClick={() => {
+                const target = manageTarget;
+                setManageTarget(null);
+                setReimportTarget(target);
+              }}
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              <span>Re-import PGN (Keep Progress)</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              disabled={exportingId === manageTarget.id}
+              className="justify-start"
+              onClick={() => {
+                const target = manageTarget;
+                setManageTarget(null);
+                void handleExportCourse(target);
+              }}
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Export Course PGN</span>
+            </Button>
+            <Button
+              variant="danger"
+              size="md"
+              fullWidth
+              className="justify-start"
+              onClick={() => {
+                const target = manageTarget;
+                setManageTarget(null);
+                setDeleteTarget(target);
+              }}
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <span>Delete Course</span>
+            </Button>
+          </div>
+        )}
+      </BottomSheet>
+
       {deleteTarget && (
         <div
           role="dialog"
@@ -663,35 +833,40 @@ export function DashboardPage() {
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
         >
-          <Card
-            padding="lg"
+          <div
+            ref={deleteDialogRef}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm border-border-strong shadow-2xl space-y-4"
+            className="w-full max-w-sm"
           >
-            <h3 className="text-lg font-semibold">Delete Course?</h3>
-            <p className="text-sm text-fg-muted">
-              Delete <strong className="text-fg">{deleteTarget.name}</strong> and all its
-              review progress? This cannot be undone.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={deleting}
-                onClick={() => void handleDeleteConfirm()}
-              >
-                {deleting ? 'Deleting...' : 'Delete'}
-              </Button>
-            </div>
-          </Card>
+            <Card
+              padding="lg"
+              className="w-full border-border-strong shadow-2xl space-y-4"
+            >
+              <h3 className="text-lg font-semibold">Delete Course?</h3>
+              <p className="text-sm text-fg-muted">
+                Delete <strong className="text-fg">{deleteTarget.name}</strong> and all its
+                review progress? This cannot be undone.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={() => void handleDeleteConfirm()}
+                >
+                  {deleting ? 'Deleting...' : 'Delete'}
+                </Button>
+              </div>
+            </Card>
+          </div>
         </div>
       )}
     </div>

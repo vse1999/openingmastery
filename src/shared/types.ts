@@ -8,6 +8,8 @@ export type BoardTheme = 'brown' | 'blue' | 'green' | 'slate';
 export type PieceTheme = 'cburnett' | 'merida' | 'alpha';
 export type ReviewStartMode = 'start' | 'near-due';
 export type TrainingMode = 'learn' | 'review' | 'puzzle';
+export type SiteTheme = 'midnight' | 'obsidian' | 'walnut' | 'royal' | 'light';
+export type DarkSiteTheme = Exclude<SiteTheme, 'light'>;
 
 export interface BoardArrow {
   orig: string;
@@ -119,6 +121,7 @@ export interface AppSettings {
   soundEnabled: boolean;
   showCoordinates: boolean;
   darkMode: boolean;
+  siteTheme: SiteTheme;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -133,6 +136,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundEnabled: true,
   showCoordinates: true,
   darkMode: true,
+  siteTheme: 'midnight',
 };
 
 export interface HeatmapDay {

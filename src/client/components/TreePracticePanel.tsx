@@ -67,7 +67,7 @@ export function TreePracticePanel({
   const statusBadge = (() => {
     if (state.phase === 'done') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-accent-text">
+        <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent-text">
           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
           <span>All Covered!</span>
         </span>
@@ -75,7 +75,7 @@ export function TreePracticePanel({
     }
     if (state.phase === 'branch_complete') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-accent-text">
+        <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent-text">
           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Line Complete</span>
         </span>
@@ -93,7 +93,7 @@ export function TreePracticePanel({
       <span
         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
           isUserNext
-            ? 'bg-emerald-500/15 text-accent-text'
+            ? 'bg-accent/15 text-accent-text'
             : 'bg-surface-control text-fg-muted'
         }`}
       >
@@ -217,7 +217,7 @@ export function TreePracticePanel({
             type="checkbox"
             checked={updateFsrs}
             onChange={(e) => onToggleFsrs(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-border-strong accent-emerald-500"
+            className="h-3.5 w-3.5 rounded border-border-strong accent-accent"
           />
           <span className="text-fg-secondary">
             Update FSRS {fsrsLoading ? '(loading...)' : ''}
@@ -309,7 +309,7 @@ export function TreePracticePanel({
                         key={`${choice.parentNodeId}:${mv.nodeId}`}
                         type="button"
                         onClick={() => onPracticeAlternative(choice.parentNodeId)}
-                        className="rounded-lg border border-border bg-surface px-2 py-1 text-xs font-medium text-accent-text hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                        className="rounded-lg border border-border bg-surface px-2 py-1 text-xs font-medium text-accent-text hover:bg-accent/10 transition-colors cursor-pointer"
                       >
                         Practice {formatMoveAtPly(mv.san, choice.parentPly + 1, tree.root.fen)}
                       </button>

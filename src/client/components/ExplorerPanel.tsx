@@ -87,7 +87,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({
             type="button"
             aria-pressed={db === 'masters'}
             onClick={() => setDb('masters')}
-            className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+            className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
               db === 'masters'
                 ? 'bg-accent text-accent-fg shadow-xs'
                 : 'text-fg-muted hover:text-fg'
@@ -99,7 +99,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({
             type="button"
             aria-pressed={db === 'lichess'}
             onClick={() => setDb('lichess')}
-            className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+            className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
               db === 'lichess'
                 ? 'bg-accent text-accent-fg shadow-xs'
                 : 'text-fg-muted hover:text-fg'
@@ -152,27 +152,27 @@ export const ExplorerPanel = memo(function ExplorerPanel({
                 key={m.uci}
                 type="button"
                 onClick={() => onSelectUci?.(m.uci)}
-                className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
                   inRep
                     ? 'border-accent/40 bg-accent/10 hover:bg-accent/15'
                     : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control'
                 }`}
               >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-semibold text-fg">
-                    {m.san}{' '}
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-semibold text-fg flex items-center gap-1.5 min-w-0">
+                    <span>{m.san}</span>
                     {inRep && (
-                      <span className="ml-1 rounded bg-accent/15 px-1.5 py-0.5 text-xs font-medium text-accent-text">
+                      <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] leading-none font-medium text-accent-text shrink-0">
                         In course
                       </span>
                     )}
                   </span>
-                  <span className="text-fg-muted">{total.toLocaleString()} games</span>
+                  <span className="text-fg-muted tabular-nums shrink-0">{total.toLocaleString()} games</span>
                 </div>
-                <div className="flex h-2 w-full overflow-hidden rounded-full border border-border bg-surface-control">
-                  <div className="bg-slate-100" style={{ width: `${wPct}%` }} title={`White: ${wPct}%`} />
+                <div className="flex h-2 w-full overflow-hidden rounded-full border border-border-strong bg-surface-control">
+                  <div className="bg-white" style={{ width: `${wPct}%` }} title={`White: ${wPct}%`} />
                   <div className="bg-slate-400" style={{ width: `${dPct}%` }} title={`Draws: ${dPct}%`} />
-                  <div className="bg-slate-700" style={{ width: `${bPct}%` }} title={`Black: ${bPct}%`} />
+                  <div className="bg-slate-800" style={{ width: `${bPct}%` }} title={`Black: ${bPct}%`} />
                 </div>
                 <div className="mt-1 flex items-center justify-between text-xs text-fg-muted">
                   <span>W {wPct}%</span>

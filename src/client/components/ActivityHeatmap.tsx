@@ -10,9 +10,9 @@ export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
   const getColor = (count: number) => {
     if (count === 0) return 'bg-surface-control border-border';
     const ratio = count / maxCount;
-    if (ratio < 0.25) return 'bg-emerald-500/25 border-emerald-500/40';
-    if (ratio < 0.5) return 'bg-emerald-500/50 border-emerald-500/60';
-    if (ratio < 0.75) return 'bg-emerald-500/75 border-emerald-500/80';
+    if (ratio < 0.25) return 'bg-accent/25 border-accent/40';
+    if (ratio < 0.5) return 'bg-accent/50 border-accent/60';
+    if (ratio < 0.75) return 'bg-accent/75 border-accent/80';
     return 'bg-accent border-accent';
   };
 
@@ -27,9 +27,9 @@ export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
           <div className="hidden sm:flex items-center gap-1" aria-hidden="true">
             <span className="text-[11px]">Less</span>
             <span className="h-2.5 w-2.5 rounded-xs border bg-surface-control border-border" />
-            <span className="h-2.5 w-2.5 rounded-xs border bg-emerald-500/25 border-emerald-500/40" />
-            <span className="h-2.5 w-2.5 rounded-xs border bg-emerald-500/50 border-emerald-500/60" />
-            <span className="h-2.5 w-2.5 rounded-xs border bg-emerald-500/75 border-emerald-500/80" />
+            <span className="h-2.5 w-2.5 rounded-xs border bg-accent/25 border-accent/40" />
+            <span className="h-2.5 w-2.5 rounded-xs border bg-accent/50 border-accent/60" />
+            <span className="h-2.5 w-2.5 rounded-xs border bg-accent/75 border-accent/80" />
             <span className="h-2.5 w-2.5 rounded-xs border bg-accent border-accent" />
             <span className="text-[11px]">More</span>
           </div>
@@ -43,7 +43,7 @@ export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
               key={day.date}
               title={label}
               aria-label={label}
-              className={`aspect-square rounded-sm border ${getColor(day.count)} transition hover:scale-110`}
+              className={`h-5 sm:h-6 rounded-md border ${getColor(day.count)} transition hover:scale-105`}
             />
           );
         })}

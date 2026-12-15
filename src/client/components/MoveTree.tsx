@@ -16,31 +16,44 @@ interface MoveTreeProps {
 
 interface TreeIndexData {
   allVariationIds: string[];
+  deepVariationIds: string[];
   ancestorVariationsById: Map<string, string[]>;
   parentById: Map<string, string | null>;
 }
 
+function countSubtreeMoves(node: CourseNode): number {
+  let count = 0;
+  for (const child of node.children) {
+    count += 1 + countSubtreeMoves(child);
+  }
+  return count;
+}
+
 function buildTreeIndexData(root: CourseNode): TreeIndexData {
   const allVariationIds: string[] = [];
+  const deepVariationIds: string[] = [];
   const ancestorVariationsById = new Map<string, string[]>();
   const parentById = new Map<string, string | null>();
 
-  const dfs = (node: CourseNode, parentId: string | null, activeVarIds: string[]) => {
+  const dfs = (node: CourseNode, parentId: string | null, activeVarIds: string[], depth: number) => {
     parentById.set(node.id, parentId);
     ancestorVariationsById.set(node.id, activeVarIds);
     for (let i = 0; i < node.children.length; i++) {
       const child = node.children[i]!;
       if (i > 0) {
         allVariationIds.push(child.id);
-        dfs(child, node.id, [...activeVarIds, child.id]);
+        if (depth + 1 >= 2) {
+          deepVariationIds.push(child.id);
+        }
+        dfs(child, node.id, [...activeVarIds, child.id], depth + 1);
       } else {
-        dfs(child, node.id, activeVarIds);
+        dfs(child, node.id, activeVarIds, depth);
       }
     }
   };
 
-  dfs(root, null, []);
-  return { allVariationIds, ancestorVariationsById, parentById };
+  dfs(root, null, [], 0);
+  return { allVariationIds, deepVariationIds, ancestorVariationsById, parentById };
 }
 
 function getEffectiveComment(node: CourseNode, nodeEdits: Record<string, string>): string {
@@ -99,7 +112,7 @@ const MoveButton = memo(function MoveButton({
       type="button"
       data-node-id={nodeId}
       onClick={() => onSelectNode(nodeId)}
-      className={`inline-flex items-baseline rounded px-1.5 py-0.5 text-sm font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
+      className={`inline-flex items-baseline rounded px-1.5 py-0.5 text-sm font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
         isActive
           ? isScratch
             ? 'bg-sky-500 text-white font-semibold shadow-xs italic'
@@ -124,9 +137,9 @@ const MoveButton = memo(function MoveButton({
           title={hasPersonalEdit ? 'Personal note' : 'Has note'}
           className={`ml-1 inline-block h-1.5 w-1.5 self-center rounded-full ${
             isActive
-              ? 'bg-white/90'
+              ? 'bg-current opacity-85'
               : hasPersonalEdit
-                ? 'bg-emerald-400'
+                ? 'bg-accent-text'
                 : 'bg-sky-400/75'
           }`}
         />
@@ -183,7 +196,7 @@ const VariationItem = memo(function VariationItem({
         type="button"
         onClick={() => onToggleCollapse(variation.id)}
         aria-label={collapsed ? 'Expand variation' : 'Collapse variation'}
-        className="mr-1 inline-flex items-center rounded p-0.5 text-fg-muted hover:bg-surface-control hover:text-fg align-middle cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+        className="mr-0.5 -ml-1 inline-flex items-center rounded p-1.5 text-fg-muted hover:bg-surface-control hover:text-fg align-middle cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
       >
         {collapsed ? (
           <ChevronRight className="h-3 w-3" />
@@ -218,6 +231,15 @@ const VariationItem = memo(function VariationItem({
         >
           {vComment}
         </span>
+      )}
+      {collapsed && variation.children.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onToggleCollapse(variation.id)}
+          className="ml-1 inline-flex items-center rounded border border-border bg-surface-control px-1.5 py-0.5 text-[11px] text-fg-muted hover:text-fg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        >
+          +{countSubtreeMoves(variation)} moves
+        </button>
       )}
       {!collapsed && (
         <LineMoves
@@ -342,14 +364,14 @@ export const MoveTree = memo(function MoveTree({
   defaultCollapsed = false,
   onSelectNode,
 }: MoveTreeProps) {
-  const { allVariationIds, ancestorVariationsById, parentById } = useMemo(
+  const { allVariationIds, deepVariationIds, ancestorVariationsById, parentById } = useMemo(
     () => buildTreeIndexData(root),
     [root],
   );
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => {
-    if (!defaultCollapsed) return new Set();
-    const initial = new Set(allVariationIds);
+    if (!defaultCollapsed && allVariationIds.length <= 40) return new Set();
+    const initial = new Set(defaultCollapsed ? allVariationIds : deepVariationIds);
     for (const id of ancestorVariationsById.get(activeNodeId) ?? []) {
       initial.delete(id);
     }
@@ -374,11 +396,11 @@ export const MoveTree = memo(function MoveTree({
   }, [startFen, root.fen]);
 
   useEffect(() => {
-    if (!defaultCollapsed) {
+    if (!defaultCollapsed && allVariationIds.length <= 40) {
       setCollapsedIds(new Set());
       return;
     }
-    const next = new Set(allVariationIds);
+    const next = new Set(defaultCollapsed ? allVariationIds : deepVariationIds);
     for (const id of ancestorVariationsById.get(activeNodeId) ?? []) {
       next.delete(id);
     }
@@ -461,7 +483,7 @@ export const MoveTree = memo(function MoveTree({
           type="button"
           data-node-id={root.id}
           onClick={() => onSelectNode(root.id)}
-          className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
+          className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-surface ${
             activeNodeId === root.id
               ? 'bg-accent text-accent-fg'
               : 'bg-surface-control text-fg-muted hover:bg-surface-control-hover hover:text-fg'
@@ -475,7 +497,7 @@ export const MoveTree = memo(function MoveTree({
             <button
               type="button"
               onClick={() => setInternalInlineComments((v) => !v)}
-              className="rounded-md px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="rounded-md px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               {inlineComments ? 'Notes: Inline' : 'Notes: Compact'}
             </button>
@@ -484,7 +506,7 @@ export const MoveTree = memo(function MoveTree({
             <button
               type="button"
               onClick={toggleAllVariations}
-              className="rounded-md px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="rounded-md px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               {allCollapsed ? 'Expand all' : 'Collapse all'}
             </button>

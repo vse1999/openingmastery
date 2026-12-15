@@ -69,7 +69,7 @@ export function EnginePanel({
               max={22}
               value={depth}
               onChange={(e) => onDepthChange(Number(e.target.value))}
-              className="mt-1 accent-accent rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="mt-1 accent-accent rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             />
           </label>
 
@@ -111,18 +111,18 @@ export function EnginePanel({
                 disabled={!onSelectUci || !topUci}
                 onClick={() => topUci && onSelectUci?.(topUci)}
                 title={onSelectUci && topUci ? 'Play top move on board' : undefined}
-                className="flex w-full items-start gap-2 rounded-lg border border-border bg-surface-subtle px-2.5 py-2 text-left text-xs transition cursor-pointer hover:border-accent/50 hover:bg-surface-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas disabled:cursor-default"
+                className="flex w-full items-start gap-2 rounded-lg border border-border bg-surface-subtle px-2.5 py-2 text-left text-xs transition cursor-pointer hover:border-accent/50 hover:bg-surface-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas disabled:cursor-default"
               >
                 <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono font-bold ${
+                  className={`min-w-[3.75rem] shrink-0 rounded px-1.5 py-0.5 text-center font-mono font-bold tabular-nums ${
                     isWhiteAdv
-                      ? 'bg-slate-100 text-slate-950 border border-border-strong'
-                      : 'engine-pill-black bg-slate-700 text-slate-100'
+                      ? 'bg-white text-slate-950 border border-slate-300'
+                      : 'engine-pill-black bg-slate-800 text-slate-100 border border-slate-700'
                   }`}
                 >
                   {formatScore(line)}
                 </span>
-                <span className="font-mono text-fg-secondary leading-relaxed break-words">
+                <span className="min-w-0 flex-1 font-mono text-fg-secondary leading-relaxed break-words">
                   {line.pvSan.join(' ')}
                 </span>
               </button>

@@ -53,6 +53,7 @@ import { TreePracticePanel } from '../components/TreePracticePanel';
 import { BottomSheet, Button, buttonClasses, FeedbackBanner } from '../components/ui';
 import { useBoardSwipe } from '../hooks/useBoardSwipe';
 import { useMergedCourse } from '../hooks/useMergedCourse';
+import { isModalOpen, useModalDialog } from '../hooks/useModalDialog';
 import { useSound } from '../hooks/useSound';
 import { useStockfish } from '../hooks/useStockfish';
 import { useTreePractice } from '../hooks/useTreePractice';
@@ -182,6 +183,13 @@ export function ViewerPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [exportingCourse, setExportingCourse] = useState(false);
   const loadedCourseIdRef = useRef<string | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog({
+    open: drawerOpen,
+    onClose: () => setDrawerOpen(false),
+    containerRef: drawerRef,
+  });
 
   useEffect(() => {
     if (!courseId) {
@@ -385,6 +393,7 @@ export function ViewerPage() {
   // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isModalOpen()) return;
       if (e.key === 'Escape') {
         if (drawerOpen) {
           setDrawerOpen(false);
@@ -755,6 +764,13 @@ export function ViewerPage() {
     [effectiveRoot, currentTreeActiveId],
   );
 
+  const activeMergedEdit = useMemo(() => {
+    if (!isMergedMode || !activeNode || !merged.mergedTree) return undefined;
+    const src = merged.mergedTree.metaByNodeId.get(activeNode.id)?.sources[0];
+    if (!src) return undefined;
+    return merged.allNodeEdits[src.originalNodeId];
+  }, [isMergedMode, activeNode, merged.mergedTree, merged.allNodeEdits]);
+
   const activeChapterAvgDepth = useMemo(() => {
     if (!chapter) return null;
     return computeChapterAvgDepth(enumerateChapterLines(chapter));
@@ -779,7 +795,7 @@ export function ViewerPage() {
         <p className="text-sm text-danger-text">{error ?? 'Course not found'}</p>
         <Link
           to="/"
-          className="inline-block rounded text-sm text-accent-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+          className="inline-block rounded text-sm text-accent-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
           ← Back to Library
         </Link>
@@ -807,11 +823,12 @@ export function ViewerPage() {
     : true;
 
   return (
-    <div className="space-y-2.5">
+    <div className="flex flex-col gap-2.5 lg:h-[calc(100svh-7.25rem)]">
       {actionError && (
         <FeedbackBanner
           kind="error"
           compact
+          className="shrink-0"
           action={
             <Button
               variant="ghost"
@@ -828,7 +845,7 @@ export function ViewerPage() {
         </FeedbackBanner>
       )}
       {/* Compact Single-Row Toolbar */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <Link
             to="/"
@@ -843,7 +860,7 @@ export function ViewerPage() {
           </Link>
 
           {!isMergedMode && courseIndex.chapters.length > 1 && (
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="hidden lg:flex items-center gap-1 shrink-0">
               <Button
                 variant="secondary"
                 size="xs"
@@ -884,14 +901,16 @@ export function ViewerPage() {
                   <span className="hidden md:inline text-fg-muted font-medium">
                     {activeSectionTitle} ›{' '}
                   </span>
-                  <span>{displayChapterTitle}</span>
+                  <span className="lg:inline hidden">{displayChapterTitle}</span>
+                  <span className="lg:hidden">{courseIndex.name}</span>
                 </>
               ) : (
                 <>
-                  <span className="hidden md:inline text-fg-muted font-medium">
+                  <span className="hidden lg:inline text-fg-muted font-medium">
                     {courseIndex.name} —{' '}
                   </span>
-                  <span>{displayChapterTitle}</span>
+                  <span className="hidden lg:inline">{displayChapterTitle}</span>
+                  <span className="lg:hidden">{courseIndex.name}</span>
                 </>
               )}
             </h1>
@@ -908,7 +927,7 @@ export function ViewerPage() {
             <button
               type="button"
               onClick={() => handleModeSwitch('chapter')}
-              className={`rounded-lg px-2 py-1 transition-colors cursor-pointer ${
+              className={`rounded-lg px-2 py-1 transition-colors cursor-pointer whitespace-nowrap ${
                 !isMergedMode
                   ? 'bg-accent text-accent-fg font-semibold'
                   : 'text-fg-muted hover:text-fg'
@@ -919,14 +938,15 @@ export function ViewerPage() {
             <button
               type="button"
               onClick={() => handleModeSwitch('merged')}
-              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1 transition-colors cursor-pointer whitespace-nowrap ${
                 isMergedMode
                   ? 'bg-accent text-accent-fg font-semibold'
                   : 'text-fg-muted hover:text-fg'
               }`}
             >
               <GitBranch className="h-3 w-3 hidden sm:inline" aria-hidden="true" />
-              <span>All Chapters</span>
+              <span className="hidden sm:inline">All Chapters</span>
+              <span className="sm:hidden">Tree</span>
             </button>
           </div>
 
@@ -940,7 +960,7 @@ export function ViewerPage() {
                 aria-label={`Color override for chapter ${chapter.idx + 1}`}
                 value={currentMeta?.colorOverride ?? 'inherit'}
                 onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
-                className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               >
                 <option value="inherit">Auto ({capColor})</option>
                 <option value="white">White</option>
@@ -948,24 +968,6 @@ export function ViewerPage() {
                 <option value="both">Both</option>
               </select>
             </label>
-          )}
-
-          {!isMergedMode && (
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => setDrawerOpen(true)}
-              className="lg:hidden"
-            >
-              <List className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                Chapters
-                <span className="hidden sm:inline">
-                  {' '}
-                  ({chapter.idx + 1}/{courseIndex.chapters.length})
-                </span>
-              </span>
-            </Button>
           )}
 
           {/* Mobile secondary actions trigger */}
@@ -1058,85 +1060,120 @@ export function ViewerPage() {
         </div>
       </div>
 
-      {/* Zero-Scroll 3-Column Desktop Cockpit / Stacked Mobile Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)_390px] xl:grid-cols-[310px_minmax(0,1fr)_430px] lg:grid-rows-[minmax(0,1fr)_auto] gap-3 lg:gap-4 lg:h-[calc(100svh-8.5rem)] items-stretch">
-        {/* Left Sidebar (Desktop) */}
-        <aside className="hidden lg:flex lg:flex-col lg:col-start-1 lg:row-start-1 lg:row-span-2 min-h-0 rounded-2xl border border-border bg-surface p-3">
-          {isMergedMode ? (
-            merged.loading ? (
-              <div className="flex flex-1 items-center justify-center gap-2 text-xs text-fg-muted">
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                <span>Merging all chapters...</span>
-              </div>
-            ) : merged.error ? (
-              <FeedbackBanner kind="error" compact>
-                {merged.error}
-              </FeedbackBanner>
-            ) : practice.active && merged.mergedTree && practice.state ? (
-              <TreePracticePanel
-                tree={merged.mergedTree}
-                state={practice.state}
-                isUserNext={practice.isUserNext}
-                remainingBranches={practice.remainingBranches}
-                canChangeSide={practice.canChangeSide}
-                updateFsrs={practice.updateFsrs}
-                fsrsLoading={practice.fsrsLoading}
-                onHint={practice.handleHint}
-                onNextSparring={practice.nextSparringLine}
-                onRestart={practice.restart}
-                onExit={practice.stop}
-                onStrategyChange={practice.setStrategy}
-                onSideChange={practice.setSide}
-                onToggleFsrs={practice.setUpdateFsrs}
-                onInspectNode={(nodeId) => {
-                  practice.stop();
-                  setMergedActiveNodeId(nodeId);
-                }}
-                onPracticeAlternative={practice.practiceAlternative}
-              />
-            ) : merged.mergedTree && activeNode ? (
-              <MergedMovesPanel
-                moves={nextMoves}
-                activeNode={activeNode}
-                courseColor={courseIndex.color}
-                showArrows={showRepertoireArrows}
-                onToggleArrows={() => setShowRepertoireArrows((v) => !v)}
-                onSelectMove={handleSelectMergedMoveOption}
-                onOpenChapter={handleOpenChapterFromMerged}
-                onStartPractice={() => {
-                  if (merged.mergedTree) {
-                    practice.start(
-                      nearestCourseNodeId || merged.mergedTree.root.id,
-                      courseIndex.color === 'both' ? orientation : undefined,
-                    );
-                  }
-                }}
-                canPractice={mergedHasMoves}
-                summaryStats={{
-                  includedChapters: merged.mergedTree.includedChapterCount,
-                  skippedExercises: merged.mergedTree.skippedExerciseCount,
-                  totalLines: merged.mergedTree.totalLines,
-                }}
-                fillHeight={true}
-              />
-            ) : null
-          ) : (
-            <ChapterSidebar
-              courseIndex={courseIndex}
-              activeChapterIdx={chapter.idx}
-              activeChapterAvgDepth={activeChapterAvgDepth}
-              exportingCourse={exportingCourse}
-              fillHeight={true}
-              onSelectChapter={handleSelectChapter}
-              onRenameChapter={handleChapterRename}
-              onExportFullCourse={handleExportFullCourse}
-            />
+      {/* Mobile / Tablet Chapter Selector Row */}
+      {!isMergedMode && (
+        <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+          {courseIndex.chapters.length > 1 && (
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={chapter.idx <= 0}
+              onClick={() => handleSelectChapter(chapter.idx - 1)}
+              aria-label="Previous chapter"
+              className="px-2 shrink-0"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
           )}
-        </aside>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-1.5 text-left text-xs transition-colors hover:bg-surface-control cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <List className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+              <span className="font-semibold text-fg truncate">{displayChapterTitle}</span>
+            </span>
+            <span className="shrink-0 text-[11px] font-medium text-fg-muted tabular-nums">
+              {chapter.idx + 1}/{courseIndex.chapters.length}
+            </span>
+          </button>
+          {courseIndex.chapters.length > 1 && (
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={chapter.idx >= courseIndex.chapters.length - 1}
+              onClick={() => handleSelectChapter(chapter.idx + 1)}
+              aria-label="Next chapter"
+              className="px-2 shrink-0"
+            >
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Zero-Scroll Cockpit Grid (2-col on tablet/practice, 3-col on desktop study) */}
+      <div
+        className={`grid grid-cols-1 gap-3 lg:gap-4 lg:flex-1 lg:min-h-0 items-stretch ${
+          isMergedMode && practice.active
+            ? 'md:grid-cols-[minmax(0,1fr)_360px] lg:grid-cols-[minmax(0,1fr)_410px] xl:grid-cols-[minmax(0,1fr)_440px] md:grid-rows-[minmax(0,1fr)]'
+            : 'md:grid-cols-[minmax(0,1fr)_340px] lg:grid-cols-[280px_minmax(0,1fr)_380px] xl:grid-cols-[310px_minmax(0,1fr)_430px] md:grid-rows-[auto_minmax(0,1fr)]'
+        }`}
+      >
+        {/* Left Sidebar (Desktop, hidden during Tree Practice) */}
+        {!(isMergedMode && practice.active) && (
+          <aside className="hidden lg:flex lg:flex-col lg:col-start-1 lg:row-start-1 lg:row-span-2 min-h-0 rounded-2xl border border-border bg-surface p-3">
+            {isMergedMode ? (
+              merged.loading ? (
+                <div className="flex flex-1 items-center justify-center gap-2 text-xs text-fg-muted">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>Merging all chapters...</span>
+                </div>
+              ) : merged.error ? (
+                <FeedbackBanner kind="error" compact>
+                  {merged.error}
+                </FeedbackBanner>
+              ) : merged.mergedTree && activeNode ? (
+                <MergedMovesPanel
+                  moves={nextMoves}
+                  activeNode={activeNode}
+                  courseColor={courseIndex.color}
+                  showArrows={showRepertoireArrows}
+                  onToggleArrows={() => setShowRepertoireArrows((v) => !v)}
+                  onSelectMove={handleSelectMergedMoveOption}
+                  onOpenChapter={handleOpenChapterFromMerged}
+                  onStartPractice={() => {
+                    if (merged.mergedTree) {
+                      practice.start(
+                        nearestCourseNodeId || merged.mergedTree.root.id,
+                        courseIndex.color === 'both' ? orientation : undefined,
+                      );
+                    }
+                  }}
+                  canPractice={mergedHasMoves}
+                  summaryStats={{
+                    includedChapters: merged.mergedTree.includedChapterCount,
+                    skippedExercises: merged.mergedTree.skippedExerciseCount,
+                    totalLines: merged.mergedTree.totalLines,
+                  }}
+                  fillHeight={true}
+                />
+              ) : null
+            ) : (
+              <ChapterSidebar
+                courseIndex={courseIndex}
+                activeChapterIdx={chapter.idx}
+                activeChapterAvgDepth={activeChapterAvgDepth}
+                exportingCourse={exportingCourse}
+                fillHeight={true}
+                onSelectChapter={handleSelectChapter}
+                onRenameChapter={handleChapterRename}
+                onExportFullCourse={handleExportFullCourse}
+              />
+            )}
+          </aside>
+        )}
 
         {/* Center Board + EvalBar + Thumb Controls */}
-        <section className="lg:col-start-2 lg:row-start-1 lg:row-span-2 flex flex-col items-center justify-center gap-2 min-w-0">
-          <div className="flex items-stretch gap-2 w-full max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] lg:max-w-[min(calc(100svh-12.5rem),560px)] mx-auto">
+        <section
+          className={`flex flex-col items-center justify-center gap-2 min-w-0 ${
+            isMergedMode && practice.active
+              ? 'md:col-start-1 md:row-start-1'
+              : 'md:col-start-1 md:row-start-1 md:row-span-2 lg:col-start-2'
+          }`}
+        >
+          <div className="flex items-stretch gap-2 w-full max-w-[min(100%,52svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-12rem),560px)] mx-auto">
             <EvalBar
               enabled={engineEnabled && !practice.active}
               topLine={stockfish.lines[0]}
@@ -1159,9 +1196,90 @@ export function ViewerPage() {
             </div>
           </div>
 
-          {/* Mobile TreePracticePanel right below board when practicing */}
-          {isMergedMode && practice.active && merged.mergedTree && practice.state && (
-            <div className="lg:hidden w-full rounded-2xl border border-border bg-surface p-3">
+          {/* Thumb-friendly Navigation Controls (hidden during practice) */}
+          {!practice.active && (
+            <>
+              <div
+                className="grid grid-cols-5 gap-1.5 w-full max-w-[min(100%,52svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-12rem),560px)] mx-auto"
+                {...swipeHandlers}
+              >
+            <button
+              type="button"
+              disabled={atStart}
+              onClick={goStart}
+              aria-label="Start of chapter"
+              title="Start of chapter (Home)"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+            >
+              <ChevronsLeft className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={atStart}
+              onClick={goPrev}
+              aria-label="Previous move"
+              title="Previous move (←)"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+            >
+              <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+              aria-label="Flip board"
+              title="Flip board (F)"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+            >
+              <Repeat className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={atEnd}
+              onClick={goNext}
+              aria-label="Next move"
+              title="Next move (→)"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+            >
+              <ChevronRight className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={atEnd}
+              onClick={goEnd}
+              aria-label="End of mainline"
+              title="End of mainline (End)"
+              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+            >
+              <ChevronsRight className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="hidden lg:block text-center text-[11px] text-fg-muted">
+              Shortcuts: ←/→ moves · ↑/↓ variations · F flip
+            </p>
+            </>
+          )}
+          {practice.active && (
+            <p className="hidden lg:block text-center text-[11px] text-fg-muted">
+              Shortcuts: H hint · F flip · Esc exit practice
+            </p>
+          )}
+        </section>
+
+        {/* Tree Practice Cockpit Column (2nd column on md+, below board on mobile) */}
+        {isMergedMode && practice.active && merged.mergedTree && practice.state && (
+          <div className="md:col-start-2 md:row-start-1 min-h-0 flex flex-col gap-2.5">
+            {activeNode && (
+              <MoveNoteCard
+                node={activeNode}
+                startFen={merged.mergedTree.root.fen}
+                editedComment={activeMergedEdit}
+                isScratch={false}
+                variant="recall"
+                editable={false}
+                bodyMaxHeightClassName="max-h-[136px] sm:max-h-[170px] md:max-h-[22svh]"
+              />
+            )}
+            <div className="flex-1 min-h-0 rounded-2xl border border-border bg-surface p-3 flex flex-col">
               <TreePracticePanel
                 tree={merged.mergedTree}
                 state={practice.state}
@@ -1184,93 +1302,26 @@ export function ViewerPage() {
                 onPracticeAlternative={practice.practiceAlternative}
               />
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Thumb-friendly Navigation Controls (hidden during practice) */}
-          {!practice.active && (
-            <>
-              <div
-                className="grid grid-cols-5 gap-1.5 w-full max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] lg:max-w-[min(calc(100svh-12.5rem),560px)] mx-auto"
-                {...swipeHandlers}
-              >
-            <button
-              type="button"
-              disabled={atStart}
-              onClick={goStart}
-              aria-label="Start of chapter"
-              title="Start of chapter (Home)"
-              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
-            >
-              <ChevronsLeft className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              disabled={atStart}
-              onClick={goPrev}
-              aria-label="Previous move"
-              title="Previous move (←)"
-              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
-            >
-              <ChevronLeft className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-              aria-label="Flip board"
-              title="Flip board (F)"
-              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
-            >
-              <Repeat className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              disabled={atEnd}
-              onClick={goNext}
-              aria-label="Next move"
-              title="Next move (→)"
-              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
-            >
-              <ChevronRight className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              disabled={atEnd}
-              onClick={goEnd}
-              aria-label="End of mainline"
-              title="End of mainline (End)"
-              className="flex h-9 sm:h-10 items-center justify-center rounded-xl border border-border bg-surface text-fg hover:bg-surface-control active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
-            >
-              <ChevronsRight className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-            <p className="hidden lg:block text-center text-[11px] text-fg-muted">
-              Shortcuts: ←/→ moves · ↑/↓ variations · F flip
-            </p>
-            </>
-          )}
-          {practice.active && (
-            <p className="hidden lg:block text-center text-[11px] text-fg-muted">
-              Shortcuts: H hint · F flip · Esc exit practice
-            </p>
-          )}
-        </section>
-
-        {/* Active Move Note Card — directly under board on mobile, expands to fill top-right on desktop */}
-        {activeNode && (
-          <div className="lg:col-start-3 lg:row-start-1 min-w-0 min-h-0 flex flex-col">
+        {/* Active Move Note Card — directly under board on mobile, compact auto-height top-right on md+ */}
+        {!practice.active && activeNode && (
+          <div
+            className="md:col-start-2 md:row-start-1 lg:col-start-3 min-w-0 flex flex-col"
+            {...swipeHandlers}
+          >
             <MoveNoteCard
               node={activeNode}
               startFen={isMergedMode ? merged.mergedTree?.root.fen : chapter.startFen}
-              editedComment={isMergedMode ? undefined : nodeEdits[activeNode.id]}
+              editedComment={isMergedMode ? activeMergedEdit : nodeEdits[activeNode.id]}
               isScratch={isScratchNodeId(activeNode.id)}
-              variant={practice.active ? 'recall' : 'study'}
+              variant="study"
               editable={
-                !practice.active &&
-                (!isMergedMode ||
-                  Boolean(merged.mergedTree?.metaByNodeId.get(activeNode.id)?.sources.length))
+                !isMergedMode ||
+                Boolean(merged.mergedTree?.metaByNodeId.get(activeNode.id)?.sources.length)
               }
-              className="lg:h-full"
-              bodyMaxHeightClassName="max-h-[136px] sm:max-h-[170px] lg:max-h-none lg:flex-1"
+              bodyMaxHeightClassName="max-h-[144px] sm:max-h-[180px] md:max-h-[26svh]"
               onSaveNote={handleSaveNote}
             />
           </div>
@@ -1278,7 +1329,7 @@ export function ViewerPage() {
 
         {/* Right Panel Bottom: Tabs (Moves | Engine | Explorer) filling remaining height */}
         {!practice.active && (
-        <section className="lg:col-start-3 lg:row-start-2 min-h-0 flex flex-col rounded-2xl border border-border bg-surface p-3 gap-2.5">
+        <section className="md:col-start-2 md:row-start-2 lg:col-start-3 min-h-0 flex flex-col rounded-2xl border border-border bg-surface p-3 gap-2.5">
           <div
             role="tablist"
             aria-label="Study tools"
@@ -1292,7 +1343,7 @@ export function ViewerPage() {
                 role="tab"
                 aria-selected={rightTab === 'next'}
                 onClick={() => setRightTab('next')}
-                className={`lg:hidden rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                className={`lg:hidden rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                   rightTab === 'next'
                     ? 'bg-accent text-accent-fg font-semibold'
                     : 'text-fg-muted hover:text-fg'
@@ -1306,7 +1357,7 @@ export function ViewerPage() {
               role="tab"
               aria-selected={rightTab === 'moves'}
               onClick={() => setRightTab('moves')}
-              className={`rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+              className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                 rightTab === 'moves'
                   ? 'bg-accent text-accent-fg font-semibold'
                   : 'text-fg-muted hover:text-fg'
@@ -1319,7 +1370,7 @@ export function ViewerPage() {
               role="tab"
               aria-selected={rightTab === 'engine'}
               onClick={() => setRightTab('engine')}
-              className={`rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+              className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                 rightTab === 'engine'
                   ? 'bg-accent text-accent-fg font-semibold'
                   : 'text-fg-muted hover:text-fg'
@@ -1332,7 +1383,7 @@ export function ViewerPage() {
               role="tab"
               aria-selected={rightTab === 'explorer'}
               onClick={() => setRightTab('explorer')}
-              className={`rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+              className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                 rightTab === 'explorer'
                   ? 'bg-accent text-accent-fg font-semibold'
                   : 'text-fg-muted hover:text-fg'
@@ -1342,13 +1393,7 @@ export function ViewerPage() {
             </button>
           </div>
 
-          <div
-            className={`min-h-0 overflow-y-auto pr-1 ${
-              rightTab === 'moves'
-                ? 'max-h-[42svh] lg:max-h-[26svh]'
-                : 'max-h-[42svh] lg:max-h-[36svh]'
-            }`}
-          >
+          <div className="flex-1 min-h-0 max-h-[45svh] lg:max-h-none overflow-y-auto pr-1">
             {isMergedMode && rightTab === 'next' && merged.mergedTree && activeNode && (
               <div className="lg:hidden">
                 <MergedMovesPanel
@@ -1504,7 +1549,7 @@ export function ViewerPage() {
               aria-label={`Color override for chapter ${chapter.idx + 1}`}
               value={currentMeta?.colorOverride ?? 'inherit'}
               onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
-              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <option value="inherit">Auto ({capColor})</option>
               <option value="white">White</option>
@@ -1575,30 +1620,34 @@ export function ViewerPage() {
           onClick={() => setDrawerOpen(false)}
         >
           <div
-            className="w-80 max-w-[85vw] bg-surface border-r border-border text-fg p-4 h-full overflow-y-auto"
+            ref={drawerRef}
+            className="flex flex-col w-80 max-w-[85vw] bg-surface border-r border-border text-fg p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] h-full"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-semibold text-sm">{courseIndex.name}</span>
+            <div className="flex items-center justify-between mb-3 shrink-0">
+              <span className="font-semibold text-sm truncate">{courseIndex.name}</span>
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close chapters drawer"
-                className="text-fg-muted"
+                className="text-fg-muted shrink-0"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </Button>
             </div>
-            <ChapterSidebar
-              courseIndex={courseIndex}
-              activeChapterIdx={chapter.idx}
-              activeChapterAvgDepth={activeChapterAvgDepth}
-              exportingCourse={exportingCourse}
-              onSelectChapter={handleSelectChapter}
-              onRenameChapter={handleChapterRename}
-              onExportFullCourse={handleExportFullCourse}
-            />
+            <div className="flex-1 min-h-0">
+              <ChapterSidebar
+                courseIndex={courseIndex}
+                activeChapterIdx={chapter.idx}
+                activeChapterAvgDepth={activeChapterAvgDepth}
+                exportingCourse={exportingCourse}
+                fillHeight={true}
+                onSelectChapter={handleSelectChapter}
+                onRenameChapter={handleChapterRename}
+                onExportFullCourse={handleExportFullCourse}
+              />
+            </div>
           </div>
         </div>
       )}

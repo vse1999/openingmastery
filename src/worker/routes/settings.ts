@@ -9,6 +9,8 @@ export const settingsRoutes = new Hono<{ Bindings: Env }>();
 
 export function parseSettingsRows(rows: Array<{ key: string; value: string }>): AppSettings {
   const result: AppSettings = { ...DEFAULT_SETTINGS };
+  let hasSiteTheme = false;
+  let hasDarkMode = false;
 
   for (const row of rows) {
     if (!(row.key in settingsSchema.shape)) continue;
@@ -18,11 +20,18 @@ export function parseSettingsRows(rows: Array<{ key: string; value: string }>): 
       const validated = settingsSchema.shape[key].safeParse(parsedVal);
       if (validated.success) {
         (result as unknown as Record<string, unknown>)[key] = validated.data;
+        if (key === 'siteTheme') hasSiteTheme = true;
+        if (key === 'darkMode') hasDarkMode = true;
       }
     } catch {
       // Ignore malformed entry
     }
   }
+
+  if (!hasSiteTheme && hasDarkMode) {
+    result.siteTheme = result.darkMode ? 'midnight' : 'light';
+  }
+  result.darkMode = result.siteTheme !== 'light';
 
   return result;
 }
@@ -41,7 +50,10 @@ settingsRoutes.put('/', async (c) => {
   }
 
   const now = Date.now();
-  const data: AppSettings = parsed.data;
+  const data: AppSettings = {
+    ...parsed.data,
+    darkMode: parsed.data.siteTheme !== 'light',
+  };
   const stmts = (Object.entries(data) as [keyof AppSettings, AppSettings[keyof AppSettings]][]).map(
     ([key, value]) =>
       c.env.DB.prepare(
@@ -81,6 +93,16 @@ settingsRoutes.patch('/', async (c) => {
       ).bind(key, JSON.stringify(value), now);
     });
     await c.env.DB.batch(stmts);
+  }
+
+  if (parsed.data.siteTheme !== undefined) {
+    merged.darkMode = parsed.data.siteTheme !== 'light';
+  } else if (parsed.data.darkMode !== undefined) {
+    merged.siteTheme = parsed.data.darkMode
+      ? merged.siteTheme === 'light'
+        ? 'midnight'
+        : merged.siteTheme
+      : 'light';
   }
 
   return c.json({ settings: merged });

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-theme="midnight">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -10,12 +10,30 @@
         var raw = localStorage.getItem('om_settings_v1');
         if (raw) {
           var s = JSON.parse(raw);
-          document.documentElement.className = s && s.darkMode === false ? 'light' : 'dark';
+          var colors = {
+            midnight: '#0f172a',
+            obsidian: '#111111',
+            walnut: '#1f1914',
+            royal: '#15132b',
+            light: '#f8fafc'
+          };
+          var theme = 'midnight';
+          if (s && typeof s.siteTheme === 'string' && colors[s.siteTheme]) {
+            theme = s.siteTheme;
+          } else if (s && s.darkMode === false) {
+            theme = 'light';
+          }
+          var isLight = theme === 'light';
+          var root = document.documentElement;
+          root.className = isLight ? 'light' : 'dark';
+          root.setAttribute('data-theme', theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', colors[theme] || '#0f172a');
         }
       } catch (e) {}
     </script>
   </head>
-  <body class="bg-canvas text-fg antialiased selection:bg-emerald-500/30">
+  <body class="bg-canvas text-fg antialiased selection:bg-accent/30">
     <div id="root"></div>
     <script type="module" src="/src/client/main.tsx"></script>
   </body>

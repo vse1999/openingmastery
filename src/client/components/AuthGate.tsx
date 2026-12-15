@@ -11,10 +11,42 @@ import {
 } from 'react';
 import { BookOpen, Loader2, Lock } from 'lucide-react';
 import type { AppSettings, DashboardStats } from '@shared/types';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { Button, Card, FeedbackBanner } from './ui';
 
 type AuthMode = 'bypass' | 'password' | 'access';
+
+const LAST_AUTH_CACHE_KEY = 'om_last_authed_v1';
+
+function readLastAuthedMode(): AuthMode | null {
+  try {
+    const raw = localStorage.getItem(LAST_AUTH_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { mode?: AuthMode };
+    if (parsed.mode === 'bypass' || parsed.mode === 'password' || parsed.mode === 'access') {
+      return parsed.mode;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastAuthedMode(mode: AuthMode): void {
+  try {
+    localStorage.setItem(LAST_AUTH_CACHE_KEY, JSON.stringify({ mode, ts: Date.now() }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearLastAuthedMode(): void {
+  try {
+    localStorage.removeItem(LAST_AUTH_CACHE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface AuthContextValue {
   mode: AuthMode;
@@ -57,6 +89,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setAuthenticated(res.authenticated);
       setInitialSettings(res.settings ?? null);
       setInitialDashboard(res.dashboard ?? null);
+      if (res.authenticated) {
+        writeLastAuthedMode(res.mode);
+      } else {
+        clearLastAuthedMode();
+      }
       if (res.dashboard) {
         api.setCachedDashboard(res.dashboard);
       }
@@ -64,12 +101,22 @@ export function AuthGate({ children }: { children: ReactNode }) {
         setStatusError(res.error);
       }
     } catch (err) {
-      setAuthenticated(false);
-      setInitialSettings(null);
-      setInitialDashboard(null);
-      setStatusError(
-        err instanceof Error ? err.message : 'Unable to verify authentication status',
-      );
+      const cachedMode = readLastAuthedMode();
+      const cachedDash = api.getCachedDashboard();
+      if (!(err instanceof ApiError) && cachedMode && cachedDash) {
+        setMode(cachedMode);
+        setAuthenticated(true);
+        setInitialSettings(null);
+        setInitialDashboard(cachedDash);
+        setStatusError(null);
+      } else {
+        setAuthenticated(false);
+        setInitialSettings(null);
+        setInitialDashboard(null);
+        setStatusError(
+          err instanceof Error ? err.message : 'Unable to verify authentication status',
+        );
+      }
     } finally {
       setChecking(false);
     }
@@ -80,7 +127,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [checkStatus]);
 
   useEffect(() => {
+    const onOnline = () => {
+      void checkStatus();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [checkStatus]);
+
+  useEffect(() => {
     return api.onUnauthorized(() => {
+      clearLastAuthedMode();
       api.clearClientCaches();
       setAuthenticated(false);
       setInitialSettings(null);
@@ -101,6 +157,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setAuthenticated(res.authenticated);
       setInitialSettings(res.settings ?? null);
       setInitialDashboard(res.dashboard ?? null);
+      if (res.authenticated) {
+        writeLastAuthedMode(res.mode);
+      }
       if (res.dashboard) {
         api.setCachedDashboard(res.dashboard);
       }
@@ -113,6 +172,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await api.logout();
+    clearLastAuthedMode();
     api.clearClientCaches();
     setAuthenticated(false);
     setInitialSettings(null);
@@ -143,7 +203,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-2xl space-y-5"
         >
           <div className="text-center space-y-2">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/15 text-accent-text">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15 text-accent-text">
               <BookOpen className="h-6 w-6" aria-hidden="true" />
             </div>
             <h1 className="text-xl font-bold tracking-tight">Opening Mastery</h1>
@@ -162,7 +222,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Passphrase"
-                className="w-full rounded-xl border border-border-strong bg-canvas px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                className="w-full rounded-xl border border-border-strong bg-canvas px-3.5 py-2.5 text-sm text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               />
             </label>
 

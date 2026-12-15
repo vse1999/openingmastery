@@ -65,15 +65,26 @@ function formatPct(rate: number | null | undefined): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-function uciToSanFromFenKey(fenKey: string, uci: string | null | undefined): string {
+function formatTagLabel(raw: string): string {
+  return raw
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function uciToSanFromFen(fen: string | null | undefined, uci: string | null | undefined): string {
   if (!uci) return '—';
-  const setupRes = parseFen(`${fenKey} 0 1`);
+  if (!fen) return uci;
+  const setupRes = parseFen(fen);
   if (setupRes.isErr) return uci;
   const posRes = Chess.fromSetup(setupRes.value);
   if (posRes.isErr) return uci;
   const move = parseUci(uci);
   if (!move || !posRes.value.isLegal(move)) return uci;
   return makeSan(posRes.value, move);
+}
+
+function uciToSanFromFenKey(fenKey: string, uci: string | null | undefined): string {
+  return uciToSanFromFen(`${fenKey} 0 1`, uci);
 }
 
 function formatDateShort(ms: number): string {
@@ -156,10 +167,11 @@ export function ScannerPage() {
   const loadInitialData = useCallback(async () => {
     setLoadingInit(true);
     try {
-      const [acctRes, reportRes, gamesRes] = await Promise.all([
+      const [acctRes, reportRes, gamesRes, mistakesRes] = await Promise.all([
         api.getScannerAccounts(),
         api.getRepertoireReport().catch(() => null),
         api.getScannerGames({ limit: 200 }).catch(() => ({ games: [] })),
+        api.getScannerMistakes(100).catch(() => ({ mistakes: [] })),
       ]);
 
       setAccounts(acctRes.accounts);
@@ -178,6 +190,12 @@ export function ScannerPage() {
 
       if (reportRes) setReport(reportRes);
       setImportedSummaries(gamesRes.games);
+      if (mistakesRes.mistakes.length > 0) {
+        setLiveMistakes(mistakesRes.mistakes);
+        setFlaggedIds(
+          new Set(mistakesRes.mistakes.filter((m) => m.userFlaggedWrong).map((m) => m.id)),
+        );
+      }
     } catch (err) {
       setBanner({
         kind: 'error',
@@ -192,13 +210,26 @@ export function ScannerPage() {
     void loadInitialData();
   }, [loadInitialData]);
 
-  const loadHydratedGames = useCallback(async (): Promise<ParsedPlatformGame[]> => {
-    const { games: summaries } = await api.getScannerGames({ limit: 200 });
-    setImportedSummaries(summaries);
+  const loadHydratedGames = useCallback(async (): Promise<{
+    games: ParsedPlatformGame[];
+    summaries: ImportedGameSummary[];
+  }> => {
+    const allSummaries: ImportedGameSummary[] = [];
+    const PAGE_SIZE = 200;
+    const MAX_PAGES = 10;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const offset = page * PAGE_SIZE;
+      const res = await api.getScannerGames({ limit: PAGE_SIZE, offset });
+      allSummaries.push(...res.games);
+      if (res.games.length < PAGE_SIZE || (res.total !== undefined && allSummaries.length >= res.total)) {
+        break;
+      }
+    }
+    setImportedSummaries(allSummaries);
 
     const nextMap = new Map(gamesById);
     const missingKeys = new Set<string>();
-    for (const s of summaries) {
+    for (const s of allSummaries) {
       if (!nextMap.has(s.id) && s.r2PgnKey) {
         missingKeys.add(s.r2PgnKey);
       }
@@ -218,7 +249,10 @@ export function ScannerPage() {
     }
 
     setGamesById(nextMap);
-    return Array.from(nextMap.values()).sort((a, b) => b.endTime - a.endTime);
+    return {
+      games: Array.from(nextMap.values()).sort((a, b) => b.endTime - a.endTime),
+      summaries: allSummaries,
+    };
   }, [gamesById]);
 
   const runRepertoireScan = useCallback(
@@ -419,6 +453,8 @@ export function ScannerPage() {
         const res = await fetchLichessGames({
           username: li,
           sinceMs: existingLi?.lastSyncMs ?? 0,
+          overlapWindowMs: 2 * 3_600_000,
+          knownGameIds: new Set(importedSummaries.map((g) => g.id)),
           timeClasses,
           onProgress: (info) => setSyncProgress(info),
           onRateLimit,
@@ -455,6 +491,7 @@ export function ScannerPage() {
 
         const res = await fetchChessComGames({
           username: cc,
+          sinceMs: existingCc?.lastSyncMs ?? 0,
           cachedArchiveEtas,
           timeClasses,
           onProgress: (info) => setSyncProgress(info),
@@ -465,6 +502,7 @@ export function ScannerPage() {
             platform: 'chesscom',
             username: cc,
             games: res.games,
+            lastSyncMs: res.lastSyncMs,
             currentMonthEtag: res.currentMonthEtag,
           });
           newlySyncedGames.push(...res.games);
@@ -503,7 +541,7 @@ export function ScannerPage() {
 
   const handleRescanRepertoire = async () => {
     setBanner(null);
-    const allGames = await loadHydratedGames();
+    const { games: allGames } = await loadHydratedGames();
     if (allGames.length === 0) {
       setBanner({ kind: 'info', text: 'Sync games first before running a repertoire scan.' });
       return;
@@ -513,13 +551,16 @@ export function ScannerPage() {
 
   const handleStartOrResumeAnalysis = async () => {
     setBanner(null);
-    const allGames = await loadHydratedGames();
+    const { games: allGames, summaries } = await loadHydratedGames();
     if (allGames.length === 0) {
       setBanner({ kind: 'info', text: 'No synced games available for engine analysis.' });
       return;
     }
 
     const sortedNewestFirst = [...allGames].sort((a, b) => b.endTime - a.endTime);
+    const serverAnalyzedIds = new Set(
+      summaries.filter((s) => s.analysisStatus === 'analyzed').map((s) => s.id),
+    );
     const controller = new AbortController();
     analysisAbortRef.current = controller;
 
@@ -531,11 +572,14 @@ export function ScannerPage() {
     try {
       const checkpointer = createScannerCheckpointer();
       const completedIds = await checkpointer.getCompletedGameIds();
-      const alreadyDoneCount = sortedNewestFirst.filter((g) => completedIds.has(g.id)).length;
+      const alreadyDoneCount = sortedNewestFirst.filter(
+        (g) => completedIds.has(g.id) || serverAnalyzedIds.has(g.id),
+      ).length;
       setAnalysisCompleted(alreadyDoneCount);
 
       const res = await runGameAnalysisPool({
         games: sortedNewestFirst,
+        alreadyAnalyzedIds: serverAnalyzedIds,
         workerCount: getOptimalWorkerCount(),
         checkpointer,
         signal: controller.signal,
@@ -558,6 +602,12 @@ export function ScannerPage() {
         setAnalysisStatus('paused');
       } else {
         setAnalysisStatus('done');
+        if (res.mistakesCount > 0) {
+          void api
+            .syncMistakesCourse()
+            .then(() => setMistakesSynced(true))
+            .catch(() => {});
+        }
         setBanner({
           kind: 'success',
           text: `Engine scan complete: ${res.analyzedCount} analyzed, ${res.skippedCount} resumed/skipped, ${res.mistakesCount} mistakes tagged.`,
@@ -635,7 +685,7 @@ export function ScannerPage() {
     analysisTotal > 0 ? Math.min(100, Math.round((analysisCompleted / analysisTotal) * 100)) : 0;
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-fg">Game Scanner</h1>
@@ -684,7 +734,7 @@ export function ScannerPage() {
                 onChange={(e) => setLichessUsername(e.target.value)}
                 placeholder="e.g. DrNykterstein"
                 disabled={loadingInit || syncingGames}
-                className="w-full rounded-xl border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-emerald-500/70"
+                className="w-full rounded-xl border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/70"
               />
             </label>
             <label className="block space-y-1 text-xs">
@@ -695,7 +745,7 @@ export function ScannerPage() {
                 onChange={(e) => setChesscomUsername(e.target.value)}
                 placeholder="e.g. MagnusCarlsen"
                 disabled={loadingInit || syncingGames}
-                className="w-full rounded-xl border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-emerald-500/70"
+                className="w-full rounded-xl border border-border-strong bg-surface-subtle px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/70"
               />
             </label>
           </div>
@@ -714,7 +764,7 @@ export function ScannerPage() {
                       type="checkbox"
                       checked={checked}
                       onChange={() => handleToggleTimeClass(tc.value)}
-                      className="accent-emerald-500"
+                      className="accent-accent"
                     />
                     {tc.label}
                   </label>
@@ -727,7 +777,7 @@ export function ScannerPage() {
                 type="checkbox"
                 checked={fsrsCreditGoodEnabled}
                 onChange={(e) => setFsrsCreditGoodEnabled(e.target.checked)}
-                className="accent-emerald-500"
+                className="accent-accent"
               />
               <span>Opt-in FSRS &ldquo;Good&rdquo; credit for verified online games</span>
             </label>
@@ -828,7 +878,7 @@ export function ScannerPage() {
               role="tab"
               aria-selected={activeTab === 'lapses'}
               onClick={() => setActiveTab('lapses')}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                 activeTab === 'lapses'
                   ? 'bg-accent text-accent-fg'
                   : 'bg-surface-subtle text-fg-muted hover:text-fg'
@@ -841,7 +891,7 @@ export function ScannerPage() {
               role="tab"
               aria-selected={activeTab === 'unstudied'}
               onClick={() => setActiveTab('unstudied')}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                 activeTab === 'unstudied'
                   ? 'bg-accent text-accent-fg'
                   : 'bg-surface-subtle text-fg-muted hover:text-fg'
@@ -854,7 +904,7 @@ export function ScannerPage() {
               role="tab"
               aria-selected={activeTab === 'holes'}
               onClick={() => setActiveTab('holes')}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                 activeTab === 'holes'
                   ? 'bg-accent text-accent-fg'
                   : 'bg-surface-subtle text-fg-muted hover:text-fg'
@@ -954,14 +1004,14 @@ export function ScannerPage() {
         )}
 
         {activeTab === 'holes' && (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="space-y-2 lg:col-span-5">
-              {rankedHoles.length === 0 ? (
-                <p className="py-6 text-center text-sm text-fg-muted">
-                  No opponent holes found yet.
-                </p>
-              ) : (
-                rankedHoles.map((hole, idx) => {
+          rankedHoles.length === 0 ? (
+            <p className="py-6 text-center text-sm text-fg-muted">
+              No opponent holes found yet. Sync games and scan against your repertoire.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="space-y-2 lg:col-span-5">
+                {rankedHoles.map((hole, idx) => {
                   const moveSan = uciToSanFromFenKey(hole.fenKey, hole.opponentMoveUci);
                   const isSelected = idx === selectedHoleIdx;
                   return (
@@ -969,7 +1019,7 @@ export function ScannerPage() {
                       key={`${hole.fenKey}:${hole.opponentMoveUci}:${idx}`}
                       type="button"
                       onClick={() => setSelectedHoleIdx(idx)}
-                      className={`w-full rounded-xl border p-3 text-left text-xs transition cursor-pointer ${
+                      className={`w-full rounded-xl border p-3 text-left text-xs transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                         isSelected
                           ? 'border-accent bg-accent/10'
                           : 'border-border bg-surface-subtle hover:border-border-strong'
@@ -988,24 +1038,24 @@ export function ScannerPage() {
                       </div>
                     </button>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
-              <div className="space-y-2">
-                <div className="text-xs font-medium text-fg-muted">Position Preview</div>
-                <ChessBoard fen={selectedHoleFen} interactive={false} />
-              </div>
-              <div className="space-y-2">
-                <div className="text-xs font-medium text-fg-muted">Opening Explorer</div>
-                <ExplorerPanel
-                  fen={selectedHoleFen}
-                  repertoireChildUcis={emptyRepertoireSet}
-                />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-fg-muted">Position Preview</div>
+                  <ChessBoard fen={selectedHoleFen} interactive={false} />
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-fg-muted">Opening Explorer</div>
+                  <ExplorerPanel
+                    fen={selectedHoleFen}
+                    repertoireChildUcis={emptyRepertoireSet}
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          )
         )}
       </Card>
 
@@ -1059,12 +1109,12 @@ export function ScannerPage() {
 
         {(analysisStatus !== 'idle' || analysisTotal > 0) && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-fg-muted">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-fg-muted">
               <span>
                 Progress: <strong className="text-fg">{analysisCompleted}</strong> / {analysisTotal} games ({analysisPct}%)
               </span>
               {currentGameProgress && (
-                <span>
+                <span className="truncate max-w-full">
                   Current: <span className="font-mono">{currentGameProgress.gameId}</span> ·{' '}
                   {currentGameProgress.phase} ({currentGameProgress.completedPlies}/
                   {currentGameProgress.totalPlies} plies)
@@ -1092,16 +1142,18 @@ export function ScannerPage() {
             <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
               {liveMistakes.map((m) => {
                 const isFlagged = flaggedIds.has(m.id) || Boolean(m.userFlaggedWrong);
+                const playedSan = uciToSanFromFen(m.fen, m.playedUci);
+                const bestSan = uciToSanFromFen(m.fen, m.bestUci);
                 return (
                   <div
                     key={m.id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle p-3 text-xs"
                   >
-                    <div className="space-y-0.5">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-warn-text">
                           <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                          {m.tagId}
+                          {formatTagLabel(m.tagId)}
                         </span>
                         <span className="text-fg-muted capitalize">{m.phase}</span>
                         <span className="font-medium text-fg">
@@ -1109,9 +1161,9 @@ export function ScannerPage() {
                         </span>
                       </div>
                       <div className="text-fg-muted">
-                        Game <span className="font-mono">{m.gameId}</span> · Ply {m.ply} · Played{' '}
-                        <span className="font-mono text-danger-text">{m.playedUci}</span> (best{' '}
-                        <span className="font-mono text-accent-text">{m.bestUci}</span>)
+                        Game <span className="font-mono inline-block max-w-[140px] sm:max-w-none truncate align-bottom">{m.gameId}</span> · Ply {m.ply} · Played{' '}
+                        <span className="font-mono text-danger-text">{playedSan}</span> (best{' '}
+                        <span className="font-mono text-accent-text">{bestSan}</span>)
                       </div>
                     </div>
 

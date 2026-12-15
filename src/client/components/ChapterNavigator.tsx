@@ -252,7 +252,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
           insideSection ? 'ml-1.5' : ''
         } ${
           active
-            ? 'border-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30'
+            ? 'border-accent bg-accent/12 ring-1 ring-accent/30'
             : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
         }`}
       >
@@ -273,7 +273,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   if (e.key === 'Escape') setEditingChapterIdx(null);
                 }}
                 aria-label={`Chapter ${ch.idx + 1} title`}
-                className="w-full rounded border border-emerald-500 bg-surface-control px-2 py-0.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                className="w-full rounded border border-accent bg-surface-control px-2 py-0.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 autoFocus
               />
               <Button
@@ -304,7 +304,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   onSelectChapter(ch.idx);
                 }}
                 title={ch.title}
-                className="flex-1 rounded text-left text-xs font-medium leading-snug text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                className="flex-1 rounded text-left text-xs font-medium leading-snug text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               >
                 {displayTitle}
               </button>
@@ -320,7 +320,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                     aria-expanded={linesExpanded}
                     aria-label={linesExpanded ? 'Hide variations' : 'Show variations'}
                     title={linesExpanded ? 'Hide variations' : 'Browse variations'}
-                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-muted hover:bg-surface-control hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-muted hover:bg-surface-control hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                   >
                     <GitBranch className="h-3 w-3" aria-hidden="true" />
                     {linesExpanded ? (
@@ -402,7 +402,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   aria-label={`Color override for chapter ${ch.idx + 1}`}
                   value={ch.colorOverride ?? 'inherit'}
                   onChange={(e) => void onColorOverride(ch.idx, e.target.value)}
-                  className="rounded border border-border-strong bg-surface-control px-1.5 py-0.5 text-[11px] text-fg focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+                  className="rounded border border-border-strong bg-surface-control px-1.5 py-0.5 text-[11px] text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                 >
                   <option value="inherit">Auto ({capColor})</option>
                   <option value="white">White</option>
@@ -452,14 +452,14 @@ export const ChapterNavigator = memo(function ChapterNavigator({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter sections or chapters..."
             aria-label="Filter sections or chapters"
-            className="w-full rounded-lg border border-border-strong bg-surface-subtle px-2.5 py-1.5 pr-7 text-xs text-fg placeholder:text-fg-muted focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            className="w-full rounded-lg border border-border-strong bg-surface-subtle px-2.5 py-1.5 pr-7 text-xs text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           />
           {filter && (
             <button
               type="button"
               onClick={() => setFilter('')}
               aria-label="Clear filter"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -478,9 +478,9 @@ export const ChapterNavigator = memo(function ChapterNavigator({
             type="button"
             onClick={() => onSelectChapter('all')}
             aria-current={activeChapterIdx === 'all' ? 'true' : undefined}
-            className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+            className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
               activeChapterIdx === 'all'
-                ? 'border-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30'
+                ? 'border-accent bg-accent/12 ring-1 ring-accent/30'
                 : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
             }`}
           >
@@ -542,9 +542,9 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   type="button"
                   onClick={() => toggleSection(group.id)}
                   aria-expanded={!isCollapsed}
-                  className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                  className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                     hasActiveChild
-                      ? 'border-emerald-500/40 bg-emerald-500/5'
+                      ? 'border-accent/40 bg-accent/5'
                       : 'border-border bg-surface hover:bg-surface-control/50'
                   }`}
                 >
@@ -621,9 +621,9 @@ function ExpandedVariationsList({
             key={v.lineId}
             type="button"
             onClick={() => onSelectLine(v.lineId)}
-            className={`w-full rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+            className={`w-full rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
               isSelected
-                ? 'bg-emerald-500/15 text-accent-text'
+                ? 'bg-accent/15 text-accent-text'
                 : 'hover:bg-surface-control text-fg-secondary'
             }`}
           >

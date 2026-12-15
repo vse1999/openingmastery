@@ -32,6 +32,7 @@ import {
   Select,
   TrainerSkeleton,
 } from '../components/ui';
+import { isModalOpen } from '../hooks/useModalDialog';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
 
@@ -275,14 +276,14 @@ export function PuzzlesPage() {
           statsCourseId: selectedCourseId === 'all' ? undefined : selectedCourseId,
         },
         (res) => {
-          if (loadSeqRef.current !== reqSeq) return;
+          if (loadSeqRef.current !== reqSeq || !res.stats) return;
           lapsesRef.current = res.stats.lapsesByCardKey;
           setStats(res.stats);
           if (!success && cardId) {
             setAllFindPool((prev) =>
               prev.map((item) => {
                 if (item.cardId !== cardId) return item;
-                const nextLapses = res.stats.lapsesByCardKey[cardId] ?? item.lapses;
+                const nextLapses = res.stats!.lapsesByCardKey[cardId] ?? item.lapses;
                 return {
                   ...item,
                   lapses: nextLapses,
@@ -461,6 +462,7 @@ export function PuzzlesPage() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isModalOpen()) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -478,18 +480,24 @@ export function PuzzlesPage() {
     if (solved) return;
     setFailedAttempt(true);
     if (tab === 'exercises' && activeExercise) {
-      const expected = activeExercise.solutionPath[exStepIdx];
+      const remaining = activeExercise.solutionPath.slice(exStepIdx);
+      const expected = remaining[0];
       if (expected && expected.uci.length >= 4) {
         setSolutionArrow({
           orig: expected.uci.slice(0, 2),
           dest: expected.uci.slice(2, 4),
           brush: 'green',
         });
-        setFeedback({
-          kind: 'info',
-          text: `Solution: ${expected.san} ${expected.comments.join(' ')}`.trim(),
-        });
       }
+      const lineSan = remaining.map((s) => s.san).join(' ');
+      const comment = expected?.comments.join(' ').trim();
+      setSolved(true);
+      setHintSquare(null);
+      setFeedback({
+        kind: 'info',
+        text: `Solution: ${lineSan}${comment ? ` — ${comment}` : ''}`.trim(),
+      });
+      void recordResult(activeExercise.courseId, activeExercise.cardId, false);
     } else if (tab === 'find' && currentFind) {
       setSolutionArrow({
         orig: currentFind.expectedUci.slice(0, 2),
@@ -695,14 +703,14 @@ export function PuzzlesPage() {
     <div
       role="tablist"
       aria-label="Puzzle mode"
-      className="inline-flex rounded-xl border border-border bg-surface p-1 text-xs font-medium"
+      className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto rounded-xl border border-border bg-surface p-1 text-xs font-medium"
     >
       <button
         type="button"
         role="tab"
         aria-selected={tab === 'exercises'}
         onClick={() => handleTabChange('exercises')}
-        className={`rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+        className={`rounded-lg px-2.5 sm:px-3 py-1.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
           tab === 'exercises'
             ? 'bg-accent text-accent-fg font-semibold'
             : 'text-fg-muted hover:text-fg'
@@ -715,7 +723,7 @@ export function PuzzlesPage() {
         role="tab"
         aria-selected={tab === 'find'}
         onClick={() => handleTabChange('find')}
-        className={`rounded-lg px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
+        className={`rounded-lg px-2.5 sm:px-3 py-1.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
           tab === 'find'
             ? 'bg-accent text-accent-fg font-semibold'
             : 'text-fg-muted hover:text-fg'
@@ -726,8 +734,48 @@ export function PuzzlesPage() {
     </div>
   );
 
+  const inlineDesktopFilters = (
+    <div className="hidden md:flex items-center gap-2">
+      <select
+        aria-label="Filter course for puzzles"
+        value={selectedCourseId}
+        onChange={(e) => handleCourseChange(e.target.value)}
+        className="max-w-[180px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+      >
+        <option value="all">All courses</option>
+        {courses.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      {courses.length > 0 && (
+        <select
+          aria-label="Filter chapter for puzzles"
+          disabled={selectedCourseId === 'all' || chapterOptions.length === 0}
+          value={selectedCourseId === 'all' ? 'all' : selectedChapterIdx}
+          onChange={(e) => handleChapterChange(e.target.value)}
+          className="max-w-[210px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg disabled:opacity-40 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        >
+          {selectedCourseId === 'all' ? (
+            <option value="all">Pick a course first</option>
+          ) : (
+            <>
+              <option value="all">All chapters</option>
+              {chapterOptions.map((ch) => (
+                <option key={ch.idx} value={String(ch.idx)}>
+                  {ch.idx + 1}. {ch.title}
+                </option>
+              ))}
+            </>
+          )}
+        </select>
+      )}
+    </div>
+  );
+
   const topBannerContent = (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       {actionError && (
         <FeedbackBanner
           kind="error"
@@ -741,7 +789,10 @@ export function PuzzlesPage() {
           {actionError}
         </FeedbackBanner>
       )}
-      {modeTabs}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {modeTabs}
+        {inlineDesktopFilters}
+      </div>
     </div>
   );
 
@@ -844,12 +895,6 @@ export function PuzzlesPage() {
           {chapterSelect(false)}
         </div>
       }
-      desktopFilters={
-        <div className="flex flex-wrap items-end gap-3">
-          {courseSelect(true)}
-          {chapterSelect(true)}
-        </div>
-      }
       topBanner={topBannerContent}
       board={
         <ChessBoard
@@ -861,13 +906,13 @@ export function PuzzlesPage() {
           hintSquare={hintSquare}
           wrongFlashKey={wrongFlashKey}
           snapbackKey={snapbackKey}
-          maxSizeClassName="max-w-[min(90vw,320px,42svh)] sm:max-w-[min(48svh,440px)] md:max-w-[min(calc(100svh-11.5rem),560px)]"
+          maxSizeClassName="max-w-[min(100%,50svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-11rem),560px)]"
           onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
         />
       }
       feedbackStrip={feedbackStripContent}
       actionBar={
-        <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:justify-center sm:gap-2">
+        <div className="flex items-center gap-1.5 sm:justify-center sm:gap-2">
           <Button
             variant="warn"
             size="sm"
@@ -875,6 +920,7 @@ export function PuzzlesPage() {
             onClick={handleHint}
             aria-label="Hint (H)"
             title="Hint (H)"
+            className="flex-1 sm:flex-initial px-2 sm:px-3"
           >
             <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Hint</span>
@@ -885,6 +931,7 @@ export function PuzzlesPage() {
             disabled={solved}
             onClick={handleShowSolution}
             aria-label="Show Solution"
+            className="flex-1 sm:flex-initial px-2 sm:px-3"
           >
             <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="sm:hidden">Solution</span>
@@ -896,15 +943,17 @@ export function PuzzlesPage() {
             onClick={() => setBoardFlipped((v) => !v)}
             aria-label="Flip board (F)"
             title="Flip board (F)"
+            className="px-2.5 sm:px-3 shrink-0"
           >
             <Repeat className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Flip</span>
+            <span className="hidden sm:inline">Flip</span>
           </Button>
           <Button
             variant="primary"
             size="sm"
             onClick={handleNextPuzzle}
             aria-label="Next Puzzle"
+            className="flex-1 sm:flex-initial px-2 sm:px-3"
           >
             <span className="sm:hidden">Next</span>
             <span className="hidden sm:inline">Next Puzzle</span>
@@ -949,7 +998,7 @@ export function PuzzlesPage() {
                   ? `/viewer/${activeExercise!.courseId}?chapterIdx=${activeExercise!.chapterIdx}`
                   : `/viewer/${currentFind!.courseId}?chapterIdx=${currentFind!.chapterIdx}&nodeId=${encodeURIComponent(currentFind!.nodeId)}`
               }
-              className="inline-flex items-center rounded-md text-fg-muted hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="inline-flex items-center rounded-md text-fg-muted hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               Open in Viewer →
             </Link>

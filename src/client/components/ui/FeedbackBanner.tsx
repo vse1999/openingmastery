@@ -16,7 +16,7 @@ const KIND_STYLES: Record<FeedbackKind, string> = {
   info: 'border-sky-500/35 bg-sky-500/10 text-info-text',
   warn: 'border-amber-500/35 bg-amber-500/10 text-warn-text',
   error: 'border-red-500/35 bg-red-500/10 text-danger-text',
-  success: 'border-emerald-500/35 bg-emerald-500/10 text-accent-text',
+  success: 'border-emerald-500/35 bg-emerald-500/10 text-success-text',
 };
 
 const KIND_ICONS: Record<FeedbackKind, typeof Info> = {

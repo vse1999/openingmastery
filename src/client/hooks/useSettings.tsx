@@ -8,17 +8,29 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { DEFAULT_SETTINGS, type AppSettings } from '@shared/types';
+import {
+  getSiteThemeMeta,
+  isDarkSiteTheme,
+  normalizeAppSettings,
+} from '@shared/siteThemes';
+import {
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type DarkSiteTheme,
+  type SiteTheme,
+} from '@shared/types';
 import { api } from '../api/client';
 import { useAuth } from '../components/AuthGate';
 
 const SETTINGS_CACHE_KEY = 'om_settings_v1';
+const LAST_DARK_THEME_KEY = 'om_last_dark_theme';
 
 interface SettingsContextValue {
   settings: AppSettings;
   loaded: boolean;
   updateSettings: (next: AppSettings) => Promise<void>;
   patchSettings: (partial: Partial<AppSettings>) => Promise<void>;
+  setSiteTheme: (theme: SiteTheme) => Promise<void>;
   toggleDarkMode: () => Promise<void>;
 }
 
@@ -27,14 +39,33 @@ const SettingsContext = createContext<SettingsContextValue>({
   loaded: false,
   updateSettings: async () => {},
   patchSettings: async () => {},
+  setSiteTheme: async () => {},
   toggleDarkMode: async () => {},
 });
+
+export function readLastDarkTheme(): DarkSiteTheme {
+  try {
+    const raw = localStorage.getItem(LAST_DARK_THEME_KEY);
+    if (isDarkSiteTheme(raw)) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'midnight';
+}
+
+export function writeLastDarkTheme(theme: DarkSiteTheme): void {
+  try {
+    localStorage.setItem(LAST_DARK_THEME_KEY, theme);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function readCachedSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+    return normalizeAppSettings(JSON.parse(raw) as Partial<AppSettings>);
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -48,21 +79,28 @@ function writeCachedSettings(next: AppSettings) {
   }
 }
 
-function applyThemeClass(darkMode: boolean) {
+export function applyTheme(siteTheme: SiteTheme) {
   const root = document.documentElement;
-  if (darkMode) {
+  const isDark = siteTheme !== 'light';
+  if (isDark) {
     root.classList.add('dark');
     root.classList.remove('light');
   } else {
     root.classList.add('light');
     root.classList.remove('dark');
   }
+  root.dataset.theme = siteTheme;
+
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', getSiteThemeMeta(siteTheme).themeColor);
+  }
 }
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const { initialSettings } = useAuth();
-  const [settings, setSettings] = useState<AppSettings>(
-    () => initialSettings ?? readCachedSettings(),
+  const [settings, setSettings] = useState<AppSettings>(() =>
+    initialSettings ? normalizeAppSettings(initialSettings) : readCachedSettings(),
   );
   const [loaded, setLoaded] = useState(() => initialSettings !== null);
 
@@ -72,13 +110,21 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const pendingPatchRef = useRef<Partial<AppSettings>>({});
 
   useEffect(() => {
-    applyThemeClass(settingsRef.current.darkMode);
+    applyTheme(settingsRef.current.siteTheme);
+    if (settingsRef.current.siteTheme !== 'light') {
+      writeLastDarkTheme(settingsRef.current.siteTheme);
+    }
+
     if (initialSettings) {
+      const normalized = normalizeAppSettings(initialSettings);
       loadedRef.current = true;
-      settingsRef.current = initialSettings;
-      setSettings(initialSettings);
-      applyThemeClass(initialSettings.darkMode);
-      writeCachedSettings(initialSettings);
+      settingsRef.current = normalized;
+      setSettings(normalized);
+      applyTheme(normalized.siteTheme);
+      if (normalized.siteTheme !== 'light') {
+        writeLastDarkTheme(normalized.siteTheme);
+      }
+      writeCachedSettings(normalized);
       setLoaded(true);
       return;
     }
@@ -88,15 +134,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       .then((res) => {
         const pending = pendingPatchRef.current;
         const hasPending = Object.keys(pending).length > 0;
-        const merged: AppSettings = hasPending
-          ? { ...res.settings, ...pending }
-          : res.settings;
+        const base = normalizeAppSettings(res.settings);
+        const merged = hasPending ? normalizeAppSettings({ ...base, ...pending }) : base;
 
         pendingPatchRef.current = {};
         loadedRef.current = true;
         settingsRef.current = merged;
         setSettings(merged);
-        applyThemeClass(merged.darkMode);
+        applyTheme(merged.siteTheme);
+        if (merged.siteTheme !== 'light') {
+          writeLastDarkTheme(merged.siteTheme);
+        }
         writeCachedSettings(merged);
 
         if (hasPending) {
@@ -110,37 +158,84 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [initialSettings]);
 
   const updateSettings = useCallback(async (next: AppSettings) => {
-    settingsRef.current = next;
-    setSettings(next);
-    applyThemeClass(next.darkMode);
-    writeCachedSettings(next);
+    const normalized = normalizeAppSettings(next);
+    settingsRef.current = normalized;
+    setSettings(normalized);
+    applyTheme(normalized.siteTheme);
+    if (normalized.siteTheme !== 'light') {
+      writeLastDarkTheme(normalized.siteTheme);
+    }
+    writeCachedSettings(normalized);
     if (!loadedRef.current) {
-      pendingPatchRef.current = { ...pendingPatchRef.current, ...next };
+      pendingPatchRef.current = { ...pendingPatchRef.current, ...normalized };
       return;
     }
-    await api.saveSettings(next);
+    await api.saveSettings(normalized);
   }, []);
 
   const patchSettings = useCallback(async (partial: Partial<AppSettings>) => {
-    const next = { ...settingsRef.current, ...partial };
+    const normalizedPatch: Partial<AppSettings> = { ...partial };
+    if (partial.siteTheme !== undefined) {
+      normalizedPatch.darkMode = partial.siteTheme !== 'light';
+      if (partial.siteTheme === 'light' && settingsRef.current.siteTheme !== 'light') {
+        writeLastDarkTheme(settingsRef.current.siteTheme);
+      } else if (partial.siteTheme !== 'light') {
+        writeLastDarkTheme(partial.siteTheme);
+      }
+    } else if (partial.darkMode !== undefined) {
+      if (partial.darkMode === false) {
+        if (settingsRef.current.siteTheme !== 'light') {
+          writeLastDarkTheme(settingsRef.current.siteTheme);
+        }
+        normalizedPatch.siteTheme = 'light';
+      } else {
+        normalizedPatch.siteTheme =
+          settingsRef.current.siteTheme !== 'light'
+            ? settingsRef.current.siteTheme
+            : readLastDarkTheme();
+      }
+    }
+
+    const next = normalizeAppSettings({ ...settingsRef.current, ...normalizedPatch });
     settingsRef.current = next;
     setSettings(next);
-    applyThemeClass(next.darkMode);
+    applyTheme(next.siteTheme);
     writeCachedSettings(next);
     if (!loadedRef.current) {
-      pendingPatchRef.current = { ...pendingPatchRef.current, ...partial };
+      pendingPatchRef.current = { ...pendingPatchRef.current, ...normalizedPatch };
       return;
     }
-    await api.patchSettings(partial);
+    await api.patchSettings(normalizedPatch);
   }, []);
 
+  const setSiteTheme = useCallback(
+    async (theme: SiteTheme) => {
+      await patchSettings({ siteTheme: theme, darkMode: theme !== 'light' });
+    },
+    [patchSettings],
+  );
+
   const toggleDarkMode = useCallback(async () => {
-    await patchSettings({ darkMode: !settingsRef.current.darkMode });
+    const current = settingsRef.current.siteTheme;
+    if (current !== 'light') {
+      writeLastDarkTheme(current);
+      await patchSettings({ siteTheme: 'light', darkMode: false });
+    } else {
+      const lastDark = readLastDarkTheme();
+      await patchSettings({ siteTheme: lastDark, darkMode: true });
+    }
   }, [patchSettings]);
 
   const contextValue = useMemo(
-    () => ({ settings, loaded, updateSettings, patchSettings, toggleDarkMode }),
-    [settings, loaded, updateSettings, patchSettings, toggleDarkMode],
+    () => ({
+      settings,
+      loaded,
+      updateSettings,
+      patchSettings,
+      setSiteTheme,
+      toggleDarkMode,
+    }),
+    [settings, loaded, updateSettings, patchSettings, setSiteTheme, toggleDarkMode],
   );
 
   return (

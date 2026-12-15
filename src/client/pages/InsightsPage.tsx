@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -57,7 +57,7 @@ const TREND_BADGES: Record<
 > = {
   outperforming: {
     label: 'Outperforming',
-    className: 'border-emerald-500/35 bg-emerald-500/15 text-accent-text',
+    className: 'border-emerald-500/35 bg-emerald-500/15 text-success-text',
   },
   underperforming: {
     label: 'Underperforming',
@@ -75,7 +75,7 @@ const STYLE_BADGES: Record<
 > = {
   strength: {
     label: 'Strength',
-    className: 'border-emerald-500/35 bg-emerald-500/15 text-accent-text',
+    className: 'border-emerald-500/35 bg-emerald-500/15 text-success-text',
     barColor: 'bg-emerald-500',
   },
   weakness: {
@@ -150,7 +150,7 @@ function StyleIntervalBar({
 
   const leftPct = toPercent(Math.min(stat.ciLow, stat.ciHigh));
   const rightPct = toPercent(Math.max(stat.ciLow, stat.ciHigh));
-  const pointPct = toPercent(stat.relativeDelta);
+  const pointPct = Math.max(2.5, Math.min(97.5, toPercent(stat.relativeDelta)));
   const widthPct = Math.max(1.5, rightPct - leftPct);
 
   return (
@@ -232,11 +232,13 @@ function InsightsSkeleton() {
 }
 
 export function InsightsPage() {
+  const navigate = useNavigate();
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [recData, setRecData] = useState<OpeningRecommendationsResponse | null>(null);
   const [coachReport, setCoachReport] = useState<CoachReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [syncingMistakes, setSyncingMistakes] = useState(false);
 
   const [familyFilter, setFamilyFilter] = useState<FamilyFilter>('all');
   const [flaggedSamples, setFlaggedSamples] = useState<Record<string, boolean>>({});
@@ -249,18 +251,37 @@ export function InsightsPage() {
   const loadInsights = useCallback(async () => {
     try {
       setError(null);
-      const [profileRes, recRes] = await Promise.all([
-        api.getScannerProfile(),
-        api.getOpeningRecommendations() as Promise<OpeningRecommendationsResponse>,
-      ]);
-      setProfile(profileRes);
-      setRecData(recRes);
+      const res = await api.getScannerInsights();
+      setProfile(res.profile);
+      setRecData({
+        recommendations: res.recommendations,
+        theoryCapacity: res.theoryCapacity,
+        graphVersion: res.graphVersion,
+        studyStatus: res.studyStatus,
+        validated: res.validated,
+      });
+      if (res.coachReport) {
+        setCoachReport(res.coachReport);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load player insights');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleOpenMistakePuzzles = useCallback(async () => {
+    if (syncingMistakes) return;
+    setSyncingMistakes(true);
+    try {
+      if (profile && profile.topWeaknesses.length > 0) {
+        await api.syncMistakesCourse().catch(() => {});
+      }
+      navigate('/puzzles?courseId=sys:my-game-mistakes');
+    } finally {
+      setSyncingMistakes(false);
+    }
+  }, [syncingMistakes, profile, navigate]);
 
   useEffect(() => {
     void loadInsights();
@@ -377,7 +398,7 @@ export function InsightsPage() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-fg">
+          <h1 className="text-2xl font-bold tracking-tight text-fg">
             Player Insights
           </h1>
           <p className="mt-0.5 text-sm text-fg-muted">
@@ -385,13 +406,15 @@ export function InsightsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link
-            to="/puzzles?courseId=sys:my-game-mistakes"
-            className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={syncingMistakes}
+            onClick={() => void handleOpenMistakePuzzles()}
           >
             Practice My Mistakes
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -402,6 +425,20 @@ export function InsightsPage() {
           </Button>
         </div>
       </div>
+
+      {/* Empty analyzed-games guidance */}
+      {profile.analyzedGamesCount === 0 && (
+        <FeedbackBanner
+          kind="info"
+          action={
+            <Link to="/scanner" className={buttonClasses({ variant: 'primary', size: 'xs' })}>
+              Sync &amp; Analyze Games
+            </Link>
+          }
+        >
+          Sync your Lichess or Chess.com games and run the Phase 2 Engine Scanner to unlock your personal style profile, weakness clusters, and AI coaching report.
+        </FeedbackBanner>
+      )}
 
       {/* 1. Overall Rating Trend Headline Card (F3) */}
       <Card padding="lg" className="border-border-strong">
@@ -554,13 +591,15 @@ export function InsightsPage() {
               precision.
             </p>
           </div>
-          <Link
-            to="/puzzles?courseId=sys:my-game-mistakes"
-            className={buttonClasses({ variant: 'primary', size: 'sm' })}
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={syncingMistakes}
+            onClick={() => void handleOpenMistakePuzzles()}
           >
             Train My Game Mistakes
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
+          </Button>
         </div>
 
         {flagFeedback ? (
@@ -660,7 +699,7 @@ export function InsightsPage() {
                       <span
                         className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${
                           rec.trained
-                            ? 'border-emerald-500/35 bg-emerald-500/15 text-accent-text'
+                            ? 'border-accent/35 bg-accent/15 text-accent-text'
                             : 'border-border bg-surface-control text-fg-muted'
                         }`}
                       >
@@ -792,7 +831,7 @@ export function InsightsPage() {
                   </div>
                 </div>
                 <p className="mt-1.5 text-xs text-fg-secondary">{rec.reason}</p>
-                <p className="mt-1 font-mono text-[11px] text-fg-muted">
+                <p className="mt-1 font-mono text-[11px] text-fg-muted break-words">
                   Branch: {rec.node.branchKey} &middot; {rec.node.movesSan}
                 </p>
               </div>
@@ -825,13 +864,13 @@ export function InsightsPage() {
                         {rec.node.color} &middot; {rec.node.eco}
                       </span>
                     </div>
-                    <span className="rounded-md border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
+                    <span className="rounded-md border border-accent/35 bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
                       Recommended
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs text-fg-secondary">{rec.reason}</p>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-fg-muted">
-                    <span className="font-mono">
+                    <span className="font-mono min-w-0 break-words">
                       {rec.node.branchKey}: {rec.node.movesSan}
                     </span>
                     <span className="tabular-nums">

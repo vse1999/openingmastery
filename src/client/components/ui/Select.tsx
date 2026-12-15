@@ -34,7 +34,7 @@ export function Select({
           id={selectId}
           className={[
             'w-full min-h-[38px] appearance-none rounded-xl border border-border-strong bg-surface-control pl-3 pr-9 py-1.5 text-sm text-fg transition-colors',
-            'hover:border-fg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas',
+            'hover:border-fg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas',
             'disabled:opacity-40 disabled:cursor-not-allowed',
             className,
           ]

@@ -80,11 +80,13 @@ export const completeLineSchema = z.object({
   chapterIdx: z.number().int().min(0),
   lineId: z.string().min(1),
   cards: z.array(cardUpdatePayloadSchema),
+  reviewedAt: z.number().int().min(0).optional(),
 });
 
 export const completeReviewSchema = z.object({
   courseId: z.string().min(1),
   cards: z.array(cardUpdatePayloadSchema),
+  reviewedAt: z.number().int().min(0).optional(),
 });
 
 export const puzzleResultSchema = z.object({
@@ -93,7 +95,10 @@ export const puzzleResultSchema = z.object({
   rating: z.number().int().min(1).max(4),
   statsCourseId: z.string().min(1).optional(),
   logId: z.string().min(1).max(128).optional(),
+  reviewedAt: z.number().int().min(0).optional(),
 });
+
+export const siteThemeSchema = z.enum(['midnight', 'obsidian', 'walnut', 'royal', 'light']);
 
 export const settingsSchema = z.object({
   dailyReviewLimit: z.number().int().min(1).max(500),
@@ -107,6 +112,7 @@ export const settingsSchema = z.object({
   soundEnabled: z.boolean(),
   showCoordinates: z.boolean(),
   darkMode: z.boolean(),
+  siteTheme: siteThemeSchema,
 });
 
 export const partialSettingsSchema = settingsSchema.partial();

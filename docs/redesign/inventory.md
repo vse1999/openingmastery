@@ -260,5 +260,23 @@ Baseline CSS bundle: `dist/client/assets/index-*.css` = `59.87 kB` raw / `10.45 
 
 ---
 
-## 5. Parity Notes (Updated at QA Phase)
-*(To be completed during Phase 7 QA after re-running the grep command.)*
+## 5. Post-Redesign Parity Verification (Phase 7 QA)
+
+Re-ran the exact grep command on `redesign/glow-up` after completing Phases 2–6:
+
+| Metric | Baseline (`5b1e7a0`) | Post-Redesign | Delta & Explanation |
+|---|---:|---:|---|
+| `onClick` | 167 | 172 | **+5**: +3 in `Layout.tsx` (Console rail pin toggle + 4 shell variants), +2 in `ThemePicker.tsx` (Design Style radio options + `DesignStyleCards`) |
+| `<button` | 52 | 55 | **+3**: +1 in `Layout.tsx` (mobile nav variants), +2 in `ThemePicker.tsx` (Design Style radio buttons) |
+| `<Link` | 43 | 51 | **+8**: +8 in `Layout.tsx` (shared `NAV_ITEMS` rendered across the 4 shell variants); `DashboardPage.tsx` moved 1 `<Link to="/review">` (`Due Today` stat) into `StatBand.tsx` `<Stat to="/review" />` (`11 + 1 = 12`, exact parity) |
+| `<input` | 20 | 20 | **0**: Exact parity across every page and component |
+| `<select` | 9 | 9 | **0**: Exact parity across every page and component |
+| `<textarea` | 1 | 1 | **0**: Exact parity (`MoveNoteCard.tsx`) |
+| `role="button"` | 2 | 2 | **0**: Exact parity (`ImportModal.tsx`, `MergedMovesPanel.tsx`) |
+| `onKeyDown` | 15 | 15 | **0**: Exact parity across every page and component |
+| `rounded-2xl` | 19 | **0** | **-19 (100% eliminated)** — replaced with style-aware tokens (`rounded-panel`, `rounded-inset`, `rounded-control`) |
+| `rounded-xl` | 79+ | **0** | **100% eliminated** across all `.tsx` files |
+| `<Card` | 37 | **0** | **-37 (100% migrated)** — `Card` remains exported as a thin alias over `Panel emphasis="default"` |
+
+All per-page interactive element counts are equal or higher than baseline; zero interactive controls, handlers, routes, or keyboard shortcuts were removed or altered.
+

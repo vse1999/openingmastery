@@ -1079,7 +1079,7 @@ export function ViewerPage() {
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-1.5 text-left text-xs transition-colors hover:bg-surface-control cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded-control border border-border bg-surface px-3 py-1.5 text-left text-xs transition-colors hover:bg-surface-control cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           >
             <span className="flex items-center gap-1.5 min-w-0">
               <List className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
@@ -1561,7 +1561,7 @@ export function ViewerPage() {
           </div>
         ) : (
         <div className="space-y-3">
-          <label className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs">
+          <label className="flex items-center justify-between gap-2 rounded-control border border-border bg-surface-subtle px-3 py-2 text-xs">
             <span className="font-medium text-fg-muted">Study side:</span>
             <select
               aria-label={`Color override for chapter ${chapter.idx + 1}`}

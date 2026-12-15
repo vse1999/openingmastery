@@ -189,7 +189,7 @@ export function TreePracticePanel({
       </div>
 
       {/* Optional FSRS toggle */}
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-subtle px-2.5 py-1.5 text-xs shrink-0">
+      <div className="flex items-center justify-between gap-2 border-y border-border py-2 text-xs shrink-0">
         <label className="flex items-center gap-2 cursor-pointer select-none">
           <input
             type="checkbox"
@@ -242,7 +242,7 @@ export function TreePracticePanel({
       {/* Current line / Completion details */}
       <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-2.5">
         {state.phase === 'done' ? (
-          <div className="rounded-xl border border-border bg-surface-subtle p-3 space-y-3">
+          <div className="rounded-inset bg-surface-subtle/70 p-3 space-y-3">
             <div className="space-y-1">
               <p className="text-sm font-semibold text-fg">Practice Complete</p>
               <p className="text-xs text-fg-muted">
@@ -308,10 +308,8 @@ export function TreePracticePanel({
             </div>
           </div>
         ) : (
-          <div className="rounded-xl border border-border bg-surface-subtle p-2.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
-              Current Path
-            </p>
+          <div className="pt-1">
+            <p className="om-eyebrow mb-1.5">Current Path</p>
             {playedPathNodes.length === 0 ? (
               <p className="text-xs text-fg-muted">Starting position</p>
             ) : (

@@ -248,12 +248,12 @@ export const ChapterNavigator = memo(function ChapterNavigator({
         key={ch.id}
         data-chapter-idx={ch.idx}
         aria-current={active ? 'true' : undefined}
-        className={`rounded-xl border transition-colors ${
-          insideSection ? 'ml-1.5' : ''
+        className={`rounded-control border-l-2 transition-colors ${
+          insideSection ? 'ml-2' : ''
         } ${
           active
-            ? 'border-accent bg-accent/12 ring-1 ring-accent/30'
-            : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
+            ? 'border-l-accent bg-accent/12'
+            : 'border-l-transparent hover:bg-surface-subtle'
         }`}
       >
         <div
@@ -478,10 +478,10 @@ export const ChapterNavigator = memo(function ChapterNavigator({
             type="button"
             onClick={() => onSelectChapter('all')}
             aria-current={activeChapterIdx === 'all' ? 'true' : undefined}
-            className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+            className={`w-full rounded-control border-l-2 p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
               activeChapterIdx === 'all'
-                ? 'border-accent bg-accent/12 ring-1 ring-accent/30'
-                : 'border-border bg-surface-subtle hover:border-border-strong hover:bg-surface-control/60'
+                ? 'border-l-accent bg-accent/12'
+                : 'border-l-transparent bg-surface-subtle/50 hover:bg-surface-subtle'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -542,10 +542,10 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   type="button"
                   onClick={() => toggleSection(group.id)}
                   aria-expanded={!isCollapsed}
-                  className={`w-full rounded-xl border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                  className={`w-full rounded-control border-b border-border p-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                     hasActiveChild
-                      ? 'border-accent/40 bg-accent/5'
-                      : 'border-border bg-surface hover:bg-surface-control/50'
+                      ? 'bg-accent/6 text-fg'
+                      : 'hover:bg-surface-subtle'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">

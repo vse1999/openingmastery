@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight,
   BookOpen,
   Brain,
   CheckCircle2,
@@ -21,12 +20,34 @@ import {
   Trash2,
 } from 'lucide-react';
 import { groupChaptersIntoSections } from '@shared/sections';
-import { CHAPTER_CHUNK_SIZE, type CourseColor, type CourseIndex, type CourseSummary, type DashboardStats } from '@shared/types';
+import {
+  CHAPTER_CHUNK_SIZE,
+  type CourseColor,
+  type CourseIndex,
+  type CourseSummary,
+  type DashboardStats,
+} from '@shared/types';
 import { api } from '../api/client';
 import { trainingOutbox, useOutboxStatus } from '../api/outbox';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
 import { useAuth } from '../components/AuthGate';
-import { BottomSheet, Button, buttonClasses, Card, FeedbackBanner, Select } from '../components/ui';
+import {
+  Badge,
+  BentoGrid,
+  BentoItem,
+  BottomSheet,
+  Button,
+  buttonClasses,
+  EmptyState,
+  FeedbackBanner,
+  PageHeader,
+  Panel,
+  Section,
+  Select,
+  Skeleton,
+  Stat,
+  StatBand,
+} from '../components/ui';
 import { useModalDialog } from '../hooks/useModalDialog';
 
 const ImportModal = lazy(() =>
@@ -233,55 +254,153 @@ export function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="py-16 text-center text-sm text-fg-muted">
-        Loading your opening library...
+      <div
+        role="status"
+        aria-live="polite"
+        className="space-y-6 style-console:space-y-3"
+      >
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-40" />
+          <Skeleton className="h-4 w-72 max-w-full" />
+        </div>
+        <Skeleton className="h-24 w-full rounded-panel" />
+        <Skeleton className="h-20 w-full rounded-panel" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <Skeleton className="h-44 lg:col-span-7 rounded-panel" />
+          <Skeleton className="h-44 lg:col-span-5 rounded-panel" />
+        </div>
+        <span className="sr-only">Loading your opening library...</span>
       </div>
     );
   }
 
-  return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Library</h1>
-          <p className="text-sm text-fg-muted">
-            Study, learn, and review your chess opening courses.
-          </p>
-        </div>
-
-        {stats && stats.courses.length > 0 && (
-          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
-            {stats.dueToday > 0 ? (
-              <Link
-                to="/review"
-                className={buttonClasses({ variant: 'warn', size: 'md' })}
-              >
-                <Brain className="h-4 w-4" aria-hidden="true" />
-                <span>Review Due ({stats.dueToday})</span>
-              </Link>
-            ) : (
-              stats.courses.some((c) => c.learnedLines < c.lineCount) && (
-                <Link
-                  to={`/learn?courseId=${stats.courses.find((c) => c.learnedLines < c.lineCount)!.id}`}
-                  className={buttonClasses({ variant: 'outline', size: 'md' })}
-                >
-                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
-                  <span>Continue Learning</span>
-                </Link>
-              )
-            )}
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setImportOpen(true)}
+  const headerActions =
+    stats && stats.courses.length > 0 ? (
+      <>
+        {stats.dueToday > 0 ? (
+          <Link to="/review" className={buttonClasses({ variant: 'warn', size: 'md' })}>
+            <Brain className="h-4 w-4" aria-hidden="true" />
+            <span>Review Due ({stats.dueToday})</span>
+          </Link>
+        ) : (
+          stats.courses.some((c) => c.learnedLines < c.lineCount) && (
+            <Link
+              to={`/learn?courseId=${stats.courses.find((c) => c.learnedLines < c.lineCount)!.id}`}
+              className={buttonClasses({ variant: 'outline', size: 'md' })}
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Import PGN</span>
-            </Button>
-            {!stats.courses.some((c) => c.name.toLowerCase().includes('starter')) && (
+              <GraduationCap className="h-4 w-4" aria-hidden="true" />
+              <span>Continue Learning</span>
+            </Link>
+          )
+        )}
+        <Button variant="primary" size="md" onClick={() => setImportOpen(true)}>
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Import PGN</span>
+        </Button>
+        {!stats.courses.some((c) => c.name.toLowerCase().includes('starter')) && (
+          <Button
+            variant="ghost"
+            size="md"
+            disabled={loadingStarter}
+            onClick={() => void handleLoadStarterCourse()}
+          >
+            {loadingStarter ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <BookOpen className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{loadingStarter ? 'Loading...' : 'Load Sample'}</span>
+          </Button>
+        )}
+      </>
+    ) : undefined;
+
+  return (
+    <div className="om-enter space-y-8 style-editorial:space-y-12 style-console:space-y-4 style-arena:space-y-6">
+      {/* Page Header */}
+      <PageHeader
+        title="Library"
+        description="Study, learn, and review your chess opening courses."
+        actions={headerActions}
+      />
+
+      {error && <FeedbackBanner kind="error">{error}</FeedbackBanner>}
+
+      {/* Hero KPI StatBand + Activity Feature Band */}
+      {stats && (
+        <div className="space-y-4 style-console:space-y-2.5">
+          <Panel
+            emphasis="hero"
+            padding="none"
+            className="overflow-hidden style-editorial:border-0 style-editorial:bg-transparent style-console:border-0"
+          >
+            <StatBand
+              columns={4}
+              className="style-studio:border-0 style-studio:bg-transparent style-studio:shadow-none style-arena:border-0 style-arena:bg-transparent"
+            >
+              {stats.dueToday > 0 ? (
+                <Stat
+                  label="Due Today"
+                  value={stats.dueToday}
+                  tone="warn"
+                  to="/review"
+                />
+              ) : (
+                <Stat
+                  label="Due Today"
+                  value="0"
+                  hint={<span className="text-accent-text">Caught up 🎉</span>}
+                />
+              )}
+
+              <Stat
+                label="Reviews Today"
+                value={stats.reviewsToday}
+                icon={
+                  <CheckCircle2
+                    className="h-4 w-4 text-accent-text"
+                    aria-hidden="true"
+                  />
+                }
+              />
+
+              <Stat
+                label="Daily Streak"
+                value={`${stats.currentStreak}d`}
+                icon={<Flame className="h-4 w-4 text-warn-text" aria-hidden="true" />}
+              />
+
+              <Stat
+                label="30d Accuracy"
+                value={stats.overallAccuracy !== null ? `${stats.overallAccuracy}%` : '—'}
+              />
+            </StatBand>
+          </Panel>
+
+          <Panel
+            emphasis="flat"
+            padding="md"
+            className="style-studio:border style-studio:border-border/70 style-studio:bg-surface/65 style-console:border style-console:border-border style-console:bg-surface"
+          >
+            <ActivityHeatmap days={stats.heatmap} />
+          </Panel>
+        </div>
+      )}
+
+      {/* Courses Collection */}
+      {stats && stats.courses.length === 0 ? (
+        <EmptyState
+          icon={<BookOpen className="h-6 w-6" aria-hidden="true" />}
+          title="Import your first course"
+          description="Upload any ChessBase, Lichess, or Chessable-style PGN file (up to 8 MB) to study lines, train with spaced repetition, and solve puzzles."
+          action={
+            <>
+              <Button variant="primary" size="md" onClick={() => setImportOpen(true)}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Import PGN</span>
+              </Button>
               <Button
-                variant="ghost"
+                variant="outline"
                 size="md"
                 disabled={loadingStarter}
                 onClick={() => void handleLoadStarterCourse()}
@@ -291,447 +410,397 @@ export function DashboardPage() {
                 ) : (
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
                 )}
-                <span>{loadingStarter ? 'Loading...' : 'Load Sample'}</span>
+                <span>{loadingStarter ? 'Loading Sample...' : 'Load Sample Repertoire'}</span>
               </Button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {error && <FeedbackBanner kind="error">{error}</FeedbackBanner>}
-
-      {/* Global Stats */}
-      {stats && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {stats.dueToday > 0 ? (
-              <Link
-                to="/review"
-                className="group rounded-xl border border-amber-500/35 bg-surface p-3.5 text-fg transition-colors hover:border-amber-500/70 hover:bg-amber-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-              >
-                <div className="flex items-center justify-between text-xs text-warn-text font-medium">
-                  <span>Due Today</span>
-                  <ArrowRight
-                    className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  />
-                </div>
-                <div className="mt-1 text-2xl font-bold">{stats.dueToday}</div>
-              </Link>
-            ) : (
-              <Card padding="sm" className="rounded-xl p-3.5">
-                <div className="text-xs text-fg-muted">Due Today</div>
-                <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
-                  <span>0</span>
-                  <span className="text-xs font-medium text-accent-text">Caught up 🎉</span>
-                </div>
-              </Card>
-            )}
-
-            <Card padding="sm" className="rounded-xl p-3.5">
-              <div className="text-xs text-fg-muted">Reviews Today</div>
-              <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
-                <CheckCircle2 className="h-5 w-5 text-accent-text" aria-hidden="true" />
-                <span>{stats.reviewsToday}</span>
-              </div>
-            </Card>
-
-            <Card padding="sm" className="rounded-xl p-3.5">
-              <div className="text-xs text-fg-muted">Daily Streak</div>
-              <div className="mt-1 flex items-center gap-2 text-2xl font-bold">
-                <Flame className="h-5 w-5 text-warn-text" aria-hidden="true" />
-                <span>{stats.currentStreak}d</span>
-              </div>
-            </Card>
-
-            <Card padding="sm" className="rounded-xl p-3.5">
-              <div className="text-xs text-fg-muted">30d Accuracy</div>
-              <div className="mt-1 text-2xl font-bold">
-                {stats.overallAccuracy !== null ? `${stats.overallAccuracy}%` : '—'}
-              </div>
-            </Card>
-          </div>
-
-          <Card padding="md" className="rounded-xl">
-            <ActivityHeatmap days={stats.heatmap} />
-          </Card>
-        </div>
-      )}
-
-      {/* Courses List */}
-      {stats && stats.courses.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border-strong bg-surface-subtle p-10 text-center space-y-3">
-          <BookOpen className="mx-auto h-10 w-10 text-accent-text" aria-hidden="true" />
-          <h2 className="text-lg font-semibold">Import your first course</h2>
-          <p className="mx-auto max-w-md text-sm text-fg-muted">
-            Upload any ChessBase, Lichess, or Chessable-style PGN file (up to 8 MB) to study lines,
-            train with spaced repetition, and solve puzzles.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setImportOpen(true)}
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Import PGN</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="md"
-              disabled={loadingStarter}
-              onClick={() => void handleLoadStarterCourse()}
-            >
-              {loadingStarter ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <BookOpen className="h-4 w-4" aria-hidden="true" />
-              )}
-              <span>{loadingStarter ? 'Loading Sample...' : 'Load Sample Repertoire'}</span>
-            </Button>
-          </div>
-        </div>
+            </>
+          }
+        />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {stats?.courses.map((course) => {
-            const pct =
-              course.lineCount > 0
-                ? Math.min(100, Math.round((course.learnedLines / course.lineCount) * 100))
-                : 0;
-            const isEditing = editingId === course.id;
+        <Section index="01">
+          <BentoGrid tiled gap="md">
+            {stats?.courses.map((course, idx) => {
+              const pct =
+                course.lineCount > 0
+                  ? Math.min(100, Math.round((course.learnedLines / course.lineCount) * 100))
+                  : 0;
+              const isEditing = editingId === course.id;
+              const isFeatured = idx === 0 && stats.courses.length > 1;
+              const studioSpan =
+                stats.courses.length === 1
+                  ? { base: 12 }
+                  : isFeatured
+                    ? { base: 12, lg: 7 }
+                    : idx === 1
+                      ? { base: 12, lg: 5 }
+                      : { base: 12, lg: 6 };
 
-            return (
-              <Card
-                key={course.id}
-                padding="md"
-                className="flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      {isEditing ? (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={editName}
-                            disabled={renamingId === course.id}
-                            onChange={(e) => setEditName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void handleRenameSave(course.id);
-                              if (e.key === 'Escape' && renamingId !== course.id) setEditingId(null);
-                            }}
-                            autoFocus
-                            aria-label="Course name"
-                            className="w-full rounded-lg border border-accent bg-surface-control px-2 py-1 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-50"
-                          />
-                          <Button
-                            variant="primary"
-                            size="xs"
-                            disabled={renamingId === course.id || !editName.trim()}
-                            onClick={() => void handleRenameSave(course.id)}
-                          >
-                            {renamingId === course.id ? 'Saving...' : 'Save'}
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="xs"
-                            disabled={renamingId === course.id}
-                            onClick={() => setEditingId(null)}
-                          >
-                            Cancel
-                          </Button>
+              return (
+                <BentoItem
+                  key={course.id}
+                  span={studioSpan}
+                  className="style-editorial:lg:col-span-12 style-console:lg:col-span-12"
+                >
+                  <Panel
+                    emphasis={isFeatured ? 'hero' : 'default'}
+                    padding="md"
+                    className="h-full flex flex-col justify-between gap-4 style-console:gap-2.5 style-editorial:border-b style-editorial:border-border"
+                  >
+                    <div className="space-y-3 style-console:space-y-2">
+                      {/* Title & Color Side Row */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          {isEditing ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={editName}
+                                disabled={renamingId === course.id}
+                                onChange={(e) => setEditName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') void handleRenameSave(course.id);
+                                  if (e.key === 'Escape' && renamingId !== course.id)
+                                    setEditingId(null);
+                                }}
+                                autoFocus
+                                aria-label="Course name"
+                                className="w-full rounded-control border border-accent bg-surface-control px-2.5 py-1 text-sm text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:opacity-50"
+                              />
+                              <Button
+                                variant="primary"
+                                size="xs"
+                                disabled={renamingId === course.id || !editName.trim()}
+                                onClick={() => void handleRenameSave(course.id)}
+                              >
+                                {renamingId === course.id ? 'Saving...' : 'Save'}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="xs"
+                                disabled={renamingId === course.id}
+                                onClick={() => setEditingId(null)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="flex items-baseline gap-2 min-w-0">
+                              <Link
+                                to={`/viewer/${course.id}`}
+                                className={`om-display truncate rounded-chip text-fg hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                                  isFeatured
+                                    ? 'text-xl sm:text-2xl style-console:text-sm style-editorial:text-2xl'
+                                    : 'text-lg style-console:text-sm style-editorial:text-xl'
+                                }`}
+                              >
+                                {course.name}
+                              </Link>
+                              <span
+                                aria-hidden="true"
+                                data-slot="data-row-leader"
+                                className="hidden"
+                              />
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => {
+                                  setEditingId(course.id);
+                                  setEditName(course.name);
+                                }}
+                                title="Rename course"
+                                aria-label={`Rename ${course.name}`}
+                                className="min-h-0 p-1 text-fg-muted shrink-0"
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              </Button>
+                            </div>
+                          )}
+
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fg-muted tabular-nums style-console:om-mono">
+                            <span>
+                              {course.chapterCount === 1
+                                ? '1 chapter'
+                                : `${course.chapterCount} chapters`}
+                            </span>
+                            <span aria-hidden="true">•</span>
+                            <span>
+                              {course.lineCount === 1 ? '1 line' : `${course.lineCount} lines`}
+                            </span>
+                            {course.accuracy !== null && (
+                              <>
+                                <span aria-hidden="true">•</span>
+                                <span>{course.accuracy}% acc</span>
+                              </>
+                            )}
+                          </div>
                         </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
+
+                        {!isEditing && (
+                          <Select
+                            aria-label={`Color for ${course.name}`}
+                            title="Repertoire side for this course"
+                            value={course.color}
+                            onChange={(e) =>
+                              void handleColorChange(course.id, e.target.value as CourseColor)
+                            }
+                            className="min-h-[32px] py-1 pl-2.5 pr-8 text-xs font-medium"
+                          >
+                            <option value="white">White</option>
+                            <option value="black">Black</option>
+                            <option value="both">Both Sides</option>
+                          </Select>
+                        )}
+                      </div>
+
+                      {/* Progress Bar */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs tabular-nums style-console:om-mono">
+                          <span className="text-fg-muted">
+                            Learned {course.learnedLines} / {course.lineCount} lines ({pct}%)
+                          </span>
+                          {course.dueToday > 0 && (
+                            <Badge tone="warn" size="sm">
+                              {course.dueToday} due
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full style-editorial:rounded-none style-console:rounded-none style-arena:rounded-none bg-surface-control">
+                          <div
+                            className="h-full bg-accent transition-[width] duration-200"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Actions Strip */}
+                    <div className="space-y-2.5 pt-3 border-t border-border style-console:pt-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {course.dueToday > 0 ? (
+                            <Link
+                              to={`/review?courseId=${course.id}`}
+                              className={buttonClasses({ variant: 'warn', size: 'xs' })}
+                            >
+                              <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Review ({course.dueToday})</span>
+                            </Link>
+                          ) : null}
+                          <Link
+                            to={`/learn?courseId=${course.id}`}
+                            className={buttonClasses({
+                              variant:
+                                course.dueToday === 0 && course.learnedLines < course.lineCount
+                                  ? 'primary'
+                                  : 'ghost',
+                              size: 'xs',
+                              className:
+                                course.dueToday === 0 && course.learnedLines < course.lineCount
+                                  ? ''
+                                  : 'bg-accent/12 text-accent-text hover:bg-accent/20',
+                            })}
+                          >
+                            <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Learn</span>
+                          </Link>
                           <Link
                             to={`/viewer/${course.id}`}
-                            className="truncate rounded text-lg font-semibold text-fg hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                            className={buttonClasses({
+                              variant:
+                                course.dueToday === 0 && course.learnedLines >= course.lineCount
+                                  ? 'primary'
+                                  : 'secondary',
+                              size: 'xs',
+                            })}
                           >
-                            {course.name}
+                            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Study</span>
                           </Link>
+                          {course.lineCount > 0 && (
+                            <Link
+                              to={`/viewer/${course.id}?mode=merged`}
+                              title="View all chapters merged in one tree"
+                              className={buttonClasses({
+                                variant: 'secondary',
+                                size: 'xs',
+                              })}
+                            >
+                              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Tree</span>
+                            </Link>
+                          )}
+                          {course.dueToday === 0 && (
+                            <Link
+                              to={`/review?courseId=${course.id}`}
+                              className={buttonClasses({ variant: 'secondary', size: 'xs' })}
+                            >
+                              <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Review</span>
+                            </Link>
+                          )}
+                          <Link
+                            to={`/puzzles?courseId=${course.id}`}
+                            className={buttonClasses({
+                              variant: 'ghost',
+                              size: 'xs',
+                              className:
+                                'bg-[color-mix(in_srgb,var(--om-info-text)_13%,transparent)] text-info-text hover:bg-[color-mix(in_srgb,var(--om-info-text)_22%,transparent)]',
+                            })}
+                          >
+                            <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Puzzles</span>
+                          </Link>
+                        </div>
+
+                        <div className="flex items-center gap-1">
                           <Button
                             variant="ghost"
                             size="xs"
-                            onClick={() => {
-                              setEditingId(course.id);
-                              setEditName(course.name);
-                            }}
-                            title="Rename course"
-                            aria-label={`Rename ${course.name}`}
-                            className="min-h-0 p-1 text-fg-muted"
+                            onClick={() => void handleToggleChapters(course.id)}
+                            aria-expanded={Boolean(expandedCourses[course.id])}
+                            title="Browse sections and chapters"
+                            className="min-h-0 px-2 py-1 text-xs text-fg-muted"
                           >
-                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Chapters</span>
+                            {expandedCourses[course.id] ? (
+                              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
                           </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setManageTarget(course)}
+                            aria-label={`Manage ${course.name}`}
+                            aria-haspopup="dialog"
+                            className="sm:hidden text-fg-muted"
+                          >
+                            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                          </Button>
+                          <div className="hidden sm:flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setReimportTarget(course)}
+                              title="Re-import PGN (keep progress)"
+                              aria-label={`Re-import ${course.name}`}
+                              className="min-h-[30px] px-2 text-fg-muted"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => void handleExportCourse(course)}
+                              disabled={exportingId === course.id}
+                              title="Export Course PGN"
+                              aria-label={`Export ${course.name}`}
+                              className="min-h-[30px] px-2 text-fg-muted"
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setDeleteTarget(course)}
+                              title="Delete Course"
+                              aria-label={`Delete ${course.name}`}
+                              className="min-h-[30px] px-2 text-fg-muted hover:bg-[color-mix(in_srgb,var(--om-danger-text)_15%,transparent)] hover:text-danger-text"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
                         </div>
-                      )}
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-                        <span>
-                          {course.chapterCount === 1 ? '1 chapter' : `${course.chapterCount} chapters`}
-                        </span>
-                        <span>•</span>
-                        <span>
-                          {course.lineCount === 1 ? '1 line' : `${course.lineCount} lines`}
-                        </span>
-                        {course.accuracy !== null && (
-                          <>
-                            <span>•</span>
-                            <span>{course.accuracy}% acc</span>
-                          </>
-                        )}
                       </div>
-                    </div>
 
-                    {!isEditing && (
-                      <Select
-                        aria-label={`Color for ${course.name}`}
-                        title="Repertoire side for this course"
-                        value={course.color}
-                        onChange={(e) => void handleColorChange(course.id, e.target.value as CourseColor)}
-                        className="min-h-[32px] rounded-lg py-1 pl-2.5 pr-8 text-xs font-medium"
-                      >
-                        <option value="white">White</option>
-                        <option value="black">Black</option>
-                        <option value="both">Both Sides</option>
-                      </Select>
-                    )}
-                  </div>
-
-                  {/* Progress bar */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-fg-muted">
-                        Learned {course.learnedLines} / {course.lineCount} lines ({pct}%)
-                      </span>
-                      {course.dueToday > 0 && (
-                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-warn-text">
-                          {course.dueToday} due
-                        </span>
-                      )}
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-surface-control">
-                      <div
-                        className="h-full bg-accent transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Actions */}
-                <div className="space-y-2.5 pt-2 border-t border-border">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {course.dueToday > 0 ? (
-                        <Link
-                          to={`/review?courseId=${course.id}`}
-                          className={buttonClasses({ variant: 'warn', size: 'xs' })}
-                        >
-                          <Brain className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Review ({course.dueToday})</span>
-                        </Link>
-                      ) : null}
-                      <Link
-                        to={`/learn?courseId=${course.id}`}
-                        className={buttonClasses({
-                          variant:
-                            course.dueToday === 0 && course.learnedLines < course.lineCount
-                              ? 'primary'
-                              : 'ghost',
-                          size: 'xs',
-                          className:
-                            course.dueToday === 0 && course.learnedLines < course.lineCount
-                              ? ''
-                              : 'bg-accent/15 text-accent-text hover:bg-accent/25',
-                        })}
-                      >
-                        <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Learn</span>
-                      </Link>
-                      <Link
-                        to={`/viewer/${course.id}`}
-                        className={buttonClasses({
-                          variant:
-                            course.dueToday === 0 && course.learnedLines >= course.lineCount
-                              ? 'primary'
-                              : 'secondary',
-                          size: 'xs',
-                        })}
-                      >
-                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Study</span>
-                      </Link>
-                      {course.lineCount > 0 && (
-                        <Link
-                          to={`/viewer/${course.id}?mode=merged`}
-                          title="View all chapters merged in one tree"
-                          className={buttonClasses({
-                            variant: 'secondary',
-                            size: 'xs',
-                          })}
-                        >
-                          <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Tree</span>
-                        </Link>
-                      )}
-                      {course.dueToday === 0 && (
-                        <Link
-                          to={`/review?courseId=${course.id}`}
-                          className={buttonClasses({ variant: 'secondary', size: 'xs' })}
-                        >
-                          <Brain className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Review</span>
-                        </Link>
-                      )}
-                      <Link
-                        to={`/puzzles?courseId=${course.id}`}
-                        className={buttonClasses({
-                          variant: 'ghost',
-                          size: 'xs',
-                          className: 'bg-sky-500/15 text-info-text hover:bg-sky-500/25',
-                        })}
-                      >
-                        <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Puzzles</span>
-                      </Link>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => void handleToggleChapters(course.id)}
-                        aria-expanded={Boolean(expandedCourses[course.id])}
-                        title="Browse sections and chapters"
-                        className="min-h-0 px-2 py-1 text-xs text-fg-muted"
-                      >
-                        <span>Chapters</span>
-                        {expandedCourses[course.id] ? (
-                          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setManageTarget(course)}
-                        aria-label={`Manage ${course.name}`}
-                        aria-haspopup="dialog"
-                        className="sm:hidden text-fg-muted"
-                      >
-                        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                      </Button>
-                      <div className="hidden sm:flex items-center gap-1.5">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => setReimportTarget(course)}
-                          title="Re-import PGN (keep progress)"
-                          aria-label={`Re-import ${course.name}`}
-                          className="min-h-[32px] px-2 text-fg-muted"
-                        >
-                          <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => void handleExportCourse(course)}
-                          disabled={exportingId === course.id}
-                          title="Export Course PGN"
-                          aria-label={`Export ${course.name}`}
-                          className="min-h-[32px] px-2 text-fg-muted"
-                        >
-                          <Download className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => setDeleteTarget(course)}
-                          title="Delete Course"
-                          aria-label={`Delete ${course.name}`}
-                          className="min-h-[32px] px-2 text-fg-muted hover:bg-red-500/15 hover:text-danger-text"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {expandedCourses[course.id] && (
-                    <div className="rounded-xl border border-border bg-surface-subtle p-2.5 space-y-1.5 max-h-64 overflow-y-auto">
-                      {loadingIndexId === course.id && !courseIndices[course.id] ? (
-                        <div className="flex items-center justify-center gap-2 py-4 text-xs text-fg-muted">
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          <span>Loading chapters…</span>
-                        </div>
-                      ) : courseIndices[course.id] ? (
-                        groupChaptersIntoSections(courseIndices[course.id]!.chapters).map(
-                          (group) => (
-                            <div key={group.id} className="space-y-1">
-                              {group.isCollapsible && (
-                                <div className="flex items-center justify-between gap-2 px-1.5 pt-1 text-[11px] font-semibold text-accent-text">
-                                  <span className="flex items-center gap-1 min-w-0">
-                                    <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    <span className="truncate">{group.title}</span>
-                                  </span>
-                                  <span className="shrink-0 font-normal text-fg-muted">
-                                    {group.totalLines} vars
-                                    {typeof group.avgDepth === 'number' && group.avgDepth > 0
-                                      ? ` · ${group.avgDepth.toFixed(1)} depth`
-                                      : ''}
-                                  </span>
-                                </div>
-                              )}
-                              {group.chapters.map((ch) => (
-                                <div
-                                  key={ch.id}
-                                  className={`flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs ${
-                                    group.isCollapsible ? 'ml-2' : ''
-                                  }`}
-                                >
-                                  <div className="min-w-0 flex-1">
-                                    <div className="font-medium text-fg truncate">{ch.title}</div>
-                                    <div className="text-[11px] text-fg-muted">
-                                      {ch.lineCount === 1
-                                        ? '1 variation'
-                                        : `${ch.lineCount} variations`}
-                                      {typeof ch.avgDepth === 'number' && ch.avgDepth > 0
-                                        ? `, ${ch.avgDepth.toFixed(1)} avg. depth`
-                                        : ''}
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    <Link
-                                      to={`/viewer/${course.id}?chapterIdx=${ch.idx}`}
-                                      className={buttonClasses({ variant: 'secondary', size: 'xs' })}
-                                    >
-                                      Study
-                                    </Link>
-                                    <Link
-                                      to={`/learn?courseId=${course.id}&chapterIdx=${ch.idx}`}
-                                      className={buttonClasses({
-                                        variant: 'ghost',
-                                        size: 'xs',
-                                        className:
-                                          'bg-accent/15 text-accent-text hover:bg-accent/25',
-                                      })}
-                                    >
-                                      Learn
-                                    </Link>
-                                  </div>
-                                </div>
-                              ))}
+                      {/* Expanded Chapters List (flat inset + hairlines, zero nested boxes) */}
+                      {expandedCourses[course.id] && (
+                        <div className="border-t border-border bg-surface-subtle/70 rounded-inset px-3 py-2 max-h-64 overflow-y-auto divide-y divide-border/70">
+                          {loadingIndexId === course.id && !courseIndices[course.id] ? (
+                            <div className="flex items-center justify-center gap-2 py-4 text-xs text-fg-muted">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                              <span>Loading chapters…</span>
                             </div>
-                          ),
-                        )
-                      ) : null}
+                          ) : courseIndices[course.id] ? (
+                            groupChaptersIntoSections(courseIndices[course.id]!.chapters).map(
+                              (group) => (
+                                <div key={group.id} className="py-1.5 first:pt-0 last:pb-0">
+                                  {group.isCollapsible && (
+                                    <div className="flex items-center justify-between gap-2 pb-1 text-[11px] font-semibold text-accent-text">
+                                      <span className="flex items-center gap-1 min-w-0">
+                                        <FolderOpen
+                                          className="h-3 w-3 shrink-0"
+                                          aria-hidden="true"
+                                        />
+                                        <span className="truncate">{group.title}</span>
+                                      </span>
+                                      <span className="shrink-0 font-normal text-fg-muted tabular-nums style-console:om-mono">
+                                        {group.totalLines} vars
+                                        {typeof group.avgDepth === 'number' && group.avgDepth > 0
+                                          ? ` · ${group.avgDepth.toFixed(1)} depth`
+                                          : ''}
+                                      </span>
+                                    </div>
+                                  )}
+                                  <div className="divide-y divide-border/50">
+                                    {group.chapters.map((ch) => (
+                                      <div
+                                        key={ch.id}
+                                        className={`flex items-center justify-between gap-2 py-1.5 text-xs ${
+                                          group.isCollapsible ? 'pl-3' : ''
+                                        }`}
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <div className="font-medium text-fg truncate">
+                                            {ch.title}
+                                          </div>
+                                          <div className="text-[11px] text-fg-muted tabular-nums style-console:om-mono">
+                                            {ch.lineCount === 1
+                                              ? '1 variation'
+                                              : `${ch.lineCount} variations`}
+                                            {typeof ch.avgDepth === 'number' && ch.avgDepth > 0
+                                              ? `, ${ch.avgDepth.toFixed(1)} avg. depth`
+                                              : ''}
+                                          </div>
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <Link
+                                            to={`/viewer/${course.id}?chapterIdx=${ch.idx}`}
+                                            className={buttonClasses({
+                                              variant: 'secondary',
+                                              size: 'xs',
+                                            })}
+                                          >
+                                            Study
+                                          </Link>
+                                          <Link
+                                            to={`/learn?courseId=${course.id}&chapterIdx=${ch.idx}`}
+                                            className={buttonClasses({
+                                              variant: 'ghost',
+                                              size: 'xs',
+                                              className:
+                                                'bg-accent/12 text-accent-text hover:bg-accent/22',
+                                            })}
+                                          >
+                                            Learn
+                                          </Link>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ),
+                            )
+                          ) : null}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              </Card>
-            );
-          })}
-        </div>
+                  </Panel>
+                </BentoItem>
+              );
+            })}
+          </BentoGrid>
+        </Section>
       )}
 
       {importOpen && (
@@ -831,21 +900,22 @@ export function DashboardPage() {
           onClick={() => {
             if (!deleting) setDeleteTarget(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/75 p-4 backdrop-blur-xs"
         >
           <div
             ref={deleteDialogRef}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm"
+            className="om-enter w-full max-w-sm"
           >
-            <Card
+            <Panel
+              emphasis="default"
               padding="lg"
-              className="w-full border-border-strong shadow-2xl space-y-4"
+              className="w-full border border-border-strong bg-surface shadow-3 space-y-4 style-editorial:border style-editorial:border-border-strong style-editorial:bg-surface style-editorial:p-6"
             >
-              <h3 className="text-lg font-semibold">Delete Course?</h3>
+              <h3 className="om-display text-lg text-fg">Delete Course?</h3>
               <p className="text-sm text-fg-muted">
-                Delete <strong className="text-fg">{deleteTarget.name}</strong> and all its
-                review progress? This cannot be undone.
+                Delete <strong className="text-fg">{deleteTarget.name}</strong> and all its review
+                progress? This cannot be undone.
               </p>
               <div className="flex justify-end gap-2">
                 <Button
@@ -865,7 +935,7 @@ export function DashboardPage() {
                   {deleting ? 'Deleting...' : 'Delete'}
                 </Button>
               </div>
-            </Card>
+            </Panel>
           </div>
         </div>
       )}

@@ -17,6 +17,7 @@ import {
   DEFAULT_SETTINGS,
   type AppSettings,
   type DarkSiteTheme,
+  type DesignStyle,
   type SiteTheme,
 } from '@shared/types';
 import { api } from '../api/client';
@@ -31,6 +32,7 @@ interface SettingsContextValue {
   updateSettings: (next: AppSettings) => Promise<void>;
   patchSettings: (partial: Partial<AppSettings>) => Promise<void>;
   setSiteTheme: (theme: SiteTheme) => Promise<void>;
+  setDesignStyle: (style: DesignStyle) => Promise<void>;
   toggleDarkMode: () => Promise<void>;
 }
 
@@ -40,6 +42,7 @@ const SettingsContext = createContext<SettingsContextValue>({
   updateSettings: async () => {},
   patchSettings: async () => {},
   setSiteTheme: async () => {},
+  setDesignStyle: async () => {},
   toggleDarkMode: async () => {},
 });
 
@@ -97,6 +100,10 @@ export function applyTheme(siteTheme: SiteTheme) {
   }
 }
 
+export function applyDesignStyle(designStyle: DesignStyle) {
+  document.documentElement.dataset.style = designStyle;
+}
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const { initialSettings } = useAuth();
   const [settings, setSettings] = useState<AppSettings>(() =>
@@ -111,6 +118,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     applyTheme(settingsRef.current.siteTheme);
+    applyDesignStyle(settingsRef.current.designStyle);
     if (settingsRef.current.siteTheme !== 'light') {
       writeLastDarkTheme(settingsRef.current.siteTheme);
     }
@@ -121,6 +129,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       settingsRef.current = normalized;
       setSettings(normalized);
       applyTheme(normalized.siteTheme);
+      applyDesignStyle(normalized.designStyle);
       if (normalized.siteTheme !== 'light') {
         writeLastDarkTheme(normalized.siteTheme);
       }
@@ -142,6 +151,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         settingsRef.current = merged;
         setSettings(merged);
         applyTheme(merged.siteTheme);
+        applyDesignStyle(merged.designStyle);
         if (merged.siteTheme !== 'light') {
           writeLastDarkTheme(merged.siteTheme);
         }
@@ -162,6 +172,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settingsRef.current = normalized;
     setSettings(normalized);
     applyTheme(normalized.siteTheme);
+    applyDesignStyle(normalized.designStyle);
     if (normalized.siteTheme !== 'light') {
       writeLastDarkTheme(normalized.siteTheme);
     }
@@ -200,6 +211,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     settingsRef.current = next;
     setSettings(next);
     applyTheme(next.siteTheme);
+    applyDesignStyle(next.designStyle);
     writeCachedSettings(next);
     if (!loadedRef.current) {
       pendingPatchRef.current = { ...pendingPatchRef.current, ...normalizedPatch };
@@ -211,6 +223,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const setSiteTheme = useCallback(
     async (theme: SiteTheme) => {
       await patchSettings({ siteTheme: theme, darkMode: theme !== 'light' });
+    },
+    [patchSettings],
+  );
+
+  const setDesignStyle = useCallback(
+    async (style: DesignStyle) => {
+      await patchSettings({ designStyle: style });
     },
     [patchSettings],
   );
@@ -233,9 +252,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       updateSettings,
       patchSettings,
       setSiteTheme,
+      setDesignStyle,
       toggleDarkMode,
     }),
-    [settings, loaded, updateSettings, patchSettings, setSiteTheme, toggleDarkMode],
+    [settings, loaded, updateSettings, patchSettings, setSiteTheme, setDesignStyle, toggleDarkMode],
   );
 
   return (

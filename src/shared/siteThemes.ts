@@ -1,7 +1,9 @@
+import { isDesignStyle } from './designStyles';
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
   type DarkSiteTheme,
+  type DesignStyle,
   type SiteTheme,
 } from './types';
 
@@ -167,9 +169,14 @@ export function normalizeAppSettings(
     siteTheme = 'midnight';
   }
 
+  const designStyle: DesignStyle = isDesignStyle(input.designStyle)
+    ? input.designStyle
+    : DEFAULT_SETTINGS.designStyle;
+
   return {
     ...merged,
     siteTheme,
     darkMode: siteTheme !== 'light',
+    designStyle,
   };
 }

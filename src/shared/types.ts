@@ -10,6 +10,7 @@ export type ReviewStartMode = 'start' | 'near-due';
 export type TrainingMode = 'learn' | 'review' | 'puzzle';
 export type SiteTheme = 'midnight' | 'obsidian' | 'walnut' | 'royal' | 'light';
 export type DarkSiteTheme = Exclude<SiteTheme, 'light'>;
+export type DesignStyle = 'studio' | 'editorial' | 'console' | 'arena';
 
 export interface BoardArrow {
   orig: string;
@@ -122,6 +123,7 @@ export interface AppSettings {
   showCoordinates: boolean;
   darkMode: boolean;
   siteTheme: SiteTheme;
+  designStyle: DesignStyle;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -137,6 +139,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showCoordinates: true,
   darkMode: true,
   siteTheme: 'midnight',
+  designStyle: 'studio',
 };
 
 export interface HeatmapDay {

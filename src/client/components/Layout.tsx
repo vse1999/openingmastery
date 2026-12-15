@@ -85,7 +85,7 @@ export function useFocusMode(active: boolean): void {
 
 export function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const { settings, setSiteTheme, toggleDarkMode } = useSettings();
+  const { settings, setSiteTheme, setDesignStyle, toggleDarkMode } = useSettings();
   const { mode: authMode, logout } = useAuth();
   const [focusCount, setFocusCount] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -175,6 +175,8 @@ export function Layout({ children }: { children: ReactNode }) {
               <HeaderThemePicker
                 value={settings.siteTheme}
                 onChange={(theme) => void setSiteTheme(theme).catch(() => {})}
+                designStyle={settings.designStyle}
+                onDesignStyleChange={(style) => void setDesignStyle(style).catch(() => {})}
               />
               <Button
                 variant="ghost"

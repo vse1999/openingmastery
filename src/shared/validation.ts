@@ -99,6 +99,7 @@ export const puzzleResultSchema = z.object({
 });
 
 export const siteThemeSchema = z.enum(['midnight', 'obsidian', 'walnut', 'royal', 'light']);
+export const designStyleSchema = z.enum(['studio', 'editorial', 'console', 'arena']);
 
 export const settingsSchema = z.object({
   dailyReviewLimit: z.number().int().min(1).max(500),
@@ -113,6 +114,7 @@ export const settingsSchema = z.object({
   showCoordinates: z.boolean(),
   darkMode: z.boolean(),
   siteTheme: siteThemeSchema,
+  designStyle: designStyleSchema.default('studio'),
 });
 
 export const partialSettingsSchema = settingsSchema.partial();

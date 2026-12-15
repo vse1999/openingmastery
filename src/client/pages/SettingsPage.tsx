@@ -3,12 +3,13 @@ import { Check, Save } from 'lucide-react';
 import type {
   AppSettings,
   BoardTheme,
+  DesignStyle,
   PieceTheme,
   ReviewStartMode,
   SiteTheme,
 } from '@shared/types';
 import { ChessBoard } from '../components/ChessBoard';
-import { SiteThemeCards } from '../components/ThemePicker';
+import { DesignStyleCards, SiteThemeCards } from '../components/ThemePicker';
 import { Button, Card, FeedbackBanner, Select } from '../components/ui';
 import { useSettings } from '../hooks/useSettings';
 
@@ -19,8 +20,15 @@ function clampInt(raw: string, min: number, max: number, fallback: number): numb
 }
 
 export function SettingsPage() {
-  const { settings, loaded, updateSettings, patchSettings, setSiteTheme, toggleDarkMode } =
-    useSettings();
+  const {
+    settings,
+    loaded,
+    updateSettings,
+    patchSettings,
+    setSiteTheme,
+    setDesignStyle,
+    toggleDarkMode,
+  } = useSettings();
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [dailyReviewLimitInput, setDailyReviewLimitInput] = useState(
     String(settings.dailyReviewLimit),
@@ -52,11 +60,18 @@ export function SettingsPage() {
 
   useEffect(() => {
     setDraft((prev) =>
-      prev.darkMode === settings.darkMode && prev.siteTheme === settings.siteTheme
+      prev.darkMode === settings.darkMode &&
+      prev.siteTheme === settings.siteTheme &&
+      prev.designStyle === settings.designStyle
         ? prev
-        : { ...prev, darkMode: settings.darkMode, siteTheme: settings.siteTheme },
+        : {
+            ...prev,
+            darkMode: settings.darkMode,
+            siteTheme: settings.siteTheme,
+            designStyle: settings.designStyle,
+          },
     );
-  }, [settings.darkMode, settings.siteTheme]);
+  }, [settings.darkMode, settings.siteTheme, settings.designStyle]);
 
   const showSavedToast = () => {
     dirtyRef.current = false;
@@ -72,6 +87,18 @@ export function SettingsPage() {
       showSavedToast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update setting');
+    }
+  };
+
+  const handleDesignStyleChange = async (designStyle: DesignStyle) => {
+    setError(null);
+    dirtyRef.current = true;
+    setDraft((prev) => ({ ...prev, designStyle }));
+    try {
+      await setDesignStyle(designStyle);
+      showSavedToast();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update design style');
     }
   };
 
@@ -144,6 +171,21 @@ export function SettingsPage() {
       </div>
 
       {error && <FeedbackBanner kind="error">{error}</FeedbackBanner>}
+
+      <Card padding="md" className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+            Design Style
+          </h2>
+          <span className="text-xs text-fg-muted">
+            Switch layout architecture, surfaces, and typography independently of color theme
+          </span>
+        </div>
+        <DesignStyleCards
+          value={settings.designStyle}
+          onChange={(style) => void handleDesignStyleChange(style)}
+        />
+      </Card>
 
       <Card padding="md" className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

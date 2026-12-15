@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@import "./design-styles.css";
+
+@custom-variant style-studio    (&:where([data-style="studio"] *));
+@custom-variant style-editorial (&:where([data-style="editorial"] *));
+@custom-variant style-console   (&:where([data-style="console"] *));
+@custom-variant style-arena     (&:where([data-style="arena"] *));
 
 :root {
   color-scheme: dark;
@@ -129,6 +135,17 @@ html.light {
   --color-warn-text: var(--om-warn-text);
   --color-danger-text: var(--om-danger-text);
   --color-info-text: var(--om-info-text);
+  --radius-chip: var(--om-radius-xs);
+  --radius-control: var(--om-radius-sm);
+  --radius-inset: var(--om-radius-md);
+  --radius-panel: var(--om-radius-lg);
+  --radius-overlay: var(--om-radius-xl);
+  --font-display: var(--om-font-display);
+  --font-sans: var(--om-font-body);
+  --font-mono: var(--om-font-mono);
+  --shadow-1: var(--om-shadow-1);
+  --shadow-2: var(--om-shadow-2);
+  --shadow-3: var(--om-shadow-3);
 }
 
 html,

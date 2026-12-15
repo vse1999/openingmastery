@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark" data-theme="midnight">
+<html lang="en" class="dark" data-theme="midnight" data-style="studio">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -23,10 +23,16 @@
           } else if (s && s.darkMode === false) {
             theme = 'light';
           }
+          var styles = { studio: 1, editorial: 1, console: 1, arena: 1 };
+          var style = 'studio';
+          if (s && typeof s.designStyle === 'string' && styles[s.designStyle]) {
+            style = s.designStyle;
+          }
           var isLight = theme === 'light';
           var root = document.documentElement;
           root.className = isLight ? 'light' : 'dark';
           root.setAttribute('data-theme', theme);
+          root.setAttribute('data-style', style);
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', colors[theme] || '#0f172a');
         }

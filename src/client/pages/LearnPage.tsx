@@ -30,11 +30,17 @@ import { MoveNoteCard } from '../components/MoveNoteCard';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
+  Badge,
   BottomSheet,
   Button,
   buttonClasses,
-  Card,
+  EmptyState,
   FeedbackBanner,
+  Kbd,
+  Panel,
+  PanelHeader,
+  SegmentedControl,
+  segmentedItemClasses,
   Select,
   TrainerSkeleton,
 } from '../components/ui';
@@ -394,7 +400,7 @@ export function LearnPage() {
 
   if (error) {
     return (
-      <Card padding="lg" className="mx-auto max-w-lg text-center space-y-4">
+      <Panel emphasis="default" padding="lg" className="mx-auto max-w-lg text-center space-y-4">
         <FeedbackBanner kind="error">{error}</FeedbackBanner>
         <div className="flex justify-center gap-2.5">
           <Button
@@ -413,33 +419,33 @@ export function LearnPage() {
             Back to Library
           </Link>
         </div>
-      </Card>
+      </Panel>
     );
   }
 
   if (courses.length === 0) {
     return (
-      <Card padding="lg" className="mx-auto max-w-lg text-center space-y-3">
-        <GraduationCap className="mx-auto h-10 w-10 text-accent-text" />
-        <h1 className="text-xl font-bold text-fg">No courses imported yet</h1>
-        <p className="text-sm text-fg-muted">
-          Import a PGN course from the library to start learning lines.
-        </p>
-        <div className="pt-1">
-          <Link to="/" className={buttonClasses({ variant: 'primary' })}>
-            Go to Library
-          </Link>
-        </div>
-      </Card>
+      <div className="mx-auto max-w-lg py-6">
+        <EmptyState
+          icon={<GraduationCap className="h-6 w-6" aria-hidden="true" />}
+          title="No courses imported yet"
+          description="Import a PGN course from the library to start learning lines."
+          action={
+            <Link to="/" className={buttonClasses({ variant: 'primary' })}>
+              Go to Library
+            </Link>
+          }
+        />
+      </div>
     );
   }
 
   if (session.phase === 'done' || !session.currentItem || !session.currentLine || !session.currentNode) {
     return (
-      <div className="mx-auto max-w-3xl space-y-4">
-        <Card padding="lg" className="text-center space-y-3">
-          <CheckCircle2 className="mx-auto h-10 w-10 text-accent-text" />
-          <h1 className="text-lg font-bold text-fg">
+      <div className="om-enter mx-auto max-w-4xl space-y-6 style-console:space-y-3">
+        <Panel emphasis="hero" padding="lg" className="text-center space-y-3">
+          <CheckCircle2 className="mx-auto h-10 w-10 text-accent-text" aria-hidden="true" />
+          <h1 className="om-display text-xl sm:text-2xl text-fg">
             {queue.length === 0
               ? 'All lines in this selection are learned! 🎉'
               : 'Learn session complete! 🎉'}
@@ -469,18 +475,25 @@ export function LearnPage() {
               Go to Review
             </Link>
           </div>
-        </Card>
+        </Panel>
 
-        <Card padding="md" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-fg">Choose Next Chapter or Variation</h2>
-            <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Library</span>
-            </Link>
-          </div>
+        <Panel
+          emphasis="default"
+          padding="md"
+          header={
+            <PanelHeader
+              title="Choose Next Chapter or Variation"
+              actions={
+                <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Library</span>
+                </Link>
+              }
+            />
+          }
+        >
           {renderChapterBrowser(false, 'max-h-[45vh]')}
-        </Card>
+        </Panel>
       </div>
     );
   }
@@ -496,32 +509,26 @@ export function LearnPage() {
 
   const statusBadge =
     session.phase === 'show' ? (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-xs font-semibold text-info-text">
+      <Badge tone="info" size="sm">
         <Eye className="h-3 w-3" aria-hidden="true" />
         <span>Show</span>
-      </span>
+      </Badge>
     ) : (
-      <span
-        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-          session.isUserNext
-            ? 'bg-accent/15 text-accent-text'
-            : 'bg-surface-control text-fg-muted'
-        }`}
-      >
+      <Badge tone={session.isUserNext ? 'accent' : 'neutral'} size="sm">
         <GraduationCap className="h-3 w-3" aria-hidden="true" />
         <span>{session.isUserNext ? `Your turn (${turnColor})` : 'Opponent...'}</span>
-      </span>
+      </Badge>
     );
 
   const headerContext = (
-    <div className="flex items-center justify-between gap-2 min-w-0 flex-1 rounded-xl border border-border bg-surface px-2.5 py-1">
+    <div className="flex items-center justify-between gap-2 min-w-0 flex-1 rounded-control border border-border bg-surface-subtle/80 px-2.5 py-1 style-editorial:border-0 style-editorial:bg-transparent style-editorial:px-0">
       <div className="flex items-center gap-2 min-w-0 flex-1">
         {courses.length > 1 && (
           <select
             aria-label="Select course"
             value={selectedCourseId}
             onChange={(e) => handleSelectCourse(e.target.value)}
-            className="hidden lg:block max-w-[160px] rounded-lg border border-border-strong bg-surface-control px-2 py-0.5 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            className="hidden lg:block max-w-[160px] rounded-control border border-border-strong bg-surface-control px-2 py-0.5 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
           >
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
@@ -545,7 +552,7 @@ export function LearnPage() {
               ? `${currentSectionTitle} › ${displayChapterTitle}`
               : displayChapterTitle
           }
-          className="flex items-center gap-1.5 min-w-0 text-left rounded-lg px-1 py-0.5 hover:bg-surface-control transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          className="flex items-center gap-1.5 min-w-0 text-left rounded-chip px-1 py-0.5 hover:bg-surface-control transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
           <BookOpen className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden="true" />
           <span className="flex items-center gap-1 text-xs text-fg min-w-0 truncate">
@@ -605,6 +612,7 @@ export function LearnPage() {
         editedComment={nodeEdits[currentNode.id]}
         variant="show"
         editable={true}
+        embedded={true}
         bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-[28svh]"
         emptyMessage="Study this move, then tap the board or press Next Move."
         onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
@@ -623,6 +631,7 @@ export function LearnPage() {
             editedComment={nodeEdits[currentNode.id]}
             variant="recall"
             editable={true}
+            embedded={true}
             bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-[24svh]"
             onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
           />
@@ -643,6 +652,7 @@ export function LearnPage() {
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Prev</span>
+          <Kbd>←</Kbd>
         </Button>
 
         <Button
@@ -656,6 +666,7 @@ export function LearnPage() {
             {session.stepIdx < currentLine.nodes.length ? 'Next Move' : 'Start Recall'}
           </span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          <Kbd>→</Kbd>
         </Button>
 
         {session.stepIdx < currentLine.nodes.length && (
@@ -691,6 +702,7 @@ export function LearnPage() {
         >
           <Lightbulb className="h-4 w-4" aria-hidden="true" />
           <span>Hint</span>
+          <Kbd>H</Kbd>
         </Button>
 
         <Button
@@ -712,6 +724,7 @@ export function LearnPage() {
         >
           <Repeat className="h-4 w-4" aria-hidden="true" />
           <span className="hidden sm:inline">Flip</span>
+          <Kbd>F</Kbd>
         </Button>
       </div>
     );
@@ -730,26 +743,20 @@ export function LearnPage() {
     session.phase === 'recall' ? Math.max(0, currentLine.nodes.length - session.stepIdx) : 0;
 
   const sidePanel = (
-    <Card
-      padding="md"
-      className="flex-1 min-h-0 flex flex-col justify-between gap-2.5"
-    >
+    <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5 p-3.5 style-editorial:px-0 style-console:p-2.5">
       {/* Desktop-only sidePanel tabs (Current Line | Chapters) */}
-      <div
+      <SegmentedControl
         role="tablist"
         aria-label="Learn panel view"
-        className="hidden md:grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface-subtle p-1 text-xs font-medium shrink-0"
+        fullWidth
+        className="hidden md:grid grid-cols-2 shrink-0"
       >
         <button
           type="button"
           role="tab"
           aria-selected={sideTab === 'line'}
           onClick={() => setSideTab('line')}
-          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-            sideTab === 'line'
-              ? 'bg-accent text-accent-fg font-semibold'
-              : 'text-fg-muted hover:text-fg'
-          }`}
+          className={segmentedItemClasses(sideTab === 'line')}
         >
           Current Line
         </button>
@@ -758,15 +765,11 @@ export function LearnPage() {
           role="tab"
           aria-selected={sideTab === 'chapters'}
           onClick={() => setSideTab('chapters')}
-          className={`rounded-lg py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
-            sideTab === 'chapters'
-              ? 'bg-accent text-accent-fg font-semibold'
-              : 'text-fg-muted hover:text-fg'
-          }`}
+          className={segmentedItemClasses(sideTab === 'chapters')}
         >
           Chapters ({courseIndex?.chapters.length ?? 0})
         </button>
-      </div>
+      </SegmentedControl>
 
       {sideTab === 'chapters' ? (
         <div className="hidden md:flex md:flex-col md:flex-1 md:min-h-0">
@@ -784,22 +787,16 @@ export function LearnPage() {
         <div className="space-y-3">
           {/* Desktop-only phase & chapter summary */}
           <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                session.phase === 'show'
-                  ? 'bg-sky-500/15 text-info-text'
-                  : 'bg-accent/15 text-accent-text'
-              }`}
-            >
+            <Badge tone={session.phase === 'show' ? 'info' : 'accent'} size="sm">
               {session.phase === 'show' ? (
-                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <Eye className="h-3 w-3" aria-hidden="true" />
               ) : (
-                <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                <GraduationCap className="h-3 w-3" aria-hidden="true" />
               )}
               <span>{session.phase === 'show' ? 'Phase 1: Study' : 'Phase 2: Recall'}</span>
-            </span>
+            </Badge>
             {activeChapterProg && (
-              <span className="text-xs text-fg-muted tabular-nums">
+              <span className="text-xs text-fg-muted tabular-nums style-console:om-mono">
                 {activeChapterProg.learned}/{activeChapterProg.total} learned
               </span>
             )}
@@ -813,12 +810,14 @@ export function LearnPage() {
                   ? 'Study moves — tap any move to inspect'
                   : 'Recall progress'}
               </span>
-              <span className="tabular-nums font-medium">{lineProgressPct}%</span>
+              <span className="tabular-nums font-medium style-console:om-mono">
+                {lineProgressPct}%
+              </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-control">
+            <div className="h-1.5 w-full overflow-hidden rounded-full style-editorial:rounded-none style-console:rounded-none style-arena:rounded-none bg-surface-control">
               <div
-                className={`h-full transition-all duration-200 ${
-                  session.phase === 'show' ? 'bg-sky-500' : 'bg-accent'
+                className={`h-full transition-[width] duration-200 ${
+                  session.phase === 'show' ? 'bg-info-text' : 'bg-accent'
                 }`}
                 style={{ width: `${lineProgressPct}%` }}
               />
@@ -831,7 +830,7 @@ export function LearnPage() {
               <button
                 type="button"
                 onClick={() => session.jumpToShowStep(0)}
-                className={`rounded-md px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                className={`rounded-chip px-2 py-0.5 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                   session.stepIdx === 0
                     ? 'bg-accent text-accent-fg'
                     : 'bg-surface-control text-fg-muted hover:text-fg'
@@ -861,7 +860,7 @@ export function LearnPage() {
                       key={n.id}
                       type="button"
                       onClick={() => session.jumpToShowStep(idx + 1)}
-                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-mono transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+                      className={`inline-flex items-center gap-1 rounded-chip px-1.5 py-0.5 text-xs om-mono transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                         isActive
                           ? 'bg-accent text-accent-fg font-semibold'
                           : mine
@@ -877,7 +876,7 @@ export function LearnPage() {
                         <span
                           aria-hidden="true"
                           className={`h-1.5 w-1.5 rounded-full ${
-                            isActive ? 'bg-current opacity-85' : 'bg-sky-400'
+                            isActive ? 'bg-current opacity-85' : 'bg-info-text'
                           }`}
                         />
                       )}
@@ -888,7 +887,7 @@ export function LearnPage() {
                 return (
                   <span
                     key={n.id}
-                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-mono ${
+                    className={`inline-flex items-center rounded-chip px-1.5 py-0.5 text-xs om-mono ${
                       isActive
                         ? 'bg-surface-control font-semibold text-fg'
                         : mine
@@ -923,7 +922,7 @@ export function LearnPage() {
           )}
         </div>
       </div>
-    </Card>
+    </div>
   );
 
   return (
@@ -963,7 +962,7 @@ export function LearnPage() {
               hintSquare={session.hintSquare}
               wrongFlashKey={session.wrongFlashKey}
               snapbackKey={session.snapbackKey}
-              maxSizeClassName="max-w-[min(100%,50svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-10.5rem),560px)]"
+              maxSizeClassName="max-w-full"
               onMove={session.handleMove}
               onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
             />

@@ -25,11 +25,19 @@ import { ChessBoard } from '../components/ChessBoard';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
+  Badge,
   Button,
   buttonClasses,
-  Card,
+  EmptyState,
   FeedbackBanner,
+  Kbd,
+  PageHeader,
+  Panel,
+  SegmentedControl,
+  segmentedItemClasses,
   Select,
+  Stat,
+  StatBand,
   TrainerSkeleton,
 } from '../components/ui';
 import { isModalOpen } from '../hooks/useModalDialog';
@@ -627,7 +635,7 @@ export function PuzzlesPage() {
   if (error) {
     return (
       <div className="mx-auto max-w-md py-12">
-        <Card padding="lg" className="space-y-4 text-center">
+        <Panel emphasis="default" padding="lg" className="space-y-4 text-center">
           <FeedbackBanner kind="error">{error}</FeedbackBanner>
           <div className="flex justify-center gap-3">
             <Button variant="primary" onClick={() => void loadData()}>
@@ -637,7 +645,7 @@ export function PuzzlesPage() {
               Back to Library
             </Link>
           </div>
-        </Card>
+        </Panel>
       </div>
     );
   }
@@ -687,7 +695,7 @@ export function PuzzlesPage() {
     ) : null;
 
   const statsBadge = stats ? (
-    <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs">
+    <Badge tone="neutral" size="sm" className="gap-2 py-1">
       <span className="flex items-center gap-1 font-semibold text-warn-text">
         <Flame className="h-3.5 w-3.5" aria-hidden="true" />
         <span>{stats.currentStreak}</span>
@@ -696,25 +704,21 @@ export function PuzzlesPage() {
       <span className="hidden sm:inline text-fg-muted">
         {stats.accuracy !== null ? `${stats.accuracy}% acc` : 'No attempts'}
       </span>
-    </div>
+    </Badge>
   ) : null;
 
   const modeTabs = (
-    <div
+    <SegmentedControl
       role="tablist"
       aria-label="Puzzle mode"
-      className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto rounded-xl border border-border bg-surface p-1 text-xs font-medium"
+      className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto"
     >
       <button
         type="button"
         role="tab"
         aria-selected={tab === 'exercises'}
         onClick={() => handleTabChange('exercises')}
-        className={`rounded-lg px-2.5 sm:px-3 py-1.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
-          tab === 'exercises'
-            ? 'bg-accent text-accent-fg font-semibold'
-            : 'text-fg-muted hover:text-fg'
-        }`}
+        className={segmentedItemClasses(tab === 'exercises', 'px-2.5 sm:px-3 py-1.5')}
       >
         Course Exercises ({exercises.length})
       </button>
@@ -723,15 +727,11 @@ export function PuzzlesPage() {
         role="tab"
         aria-selected={tab === 'find'}
         onClick={() => handleTabChange('find')}
-        className={`rounded-lg px-2.5 sm:px-3 py-1.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${
-          tab === 'find'
-            ? 'bg-accent text-accent-fg font-semibold'
-            : 'text-fg-muted hover:text-fg'
-        }`}
+        className={segmentedItemClasses(tab === 'find', 'px-2.5 sm:px-3 py-1.5')}
       >
         Find the Move ({findPool.length})
       </button>
-    </div>
+    </SegmentedControl>
   );
 
   const inlineDesktopFilters = (
@@ -740,7 +740,7 @@ export function PuzzlesPage() {
         aria-label="Filter course for puzzles"
         value={selectedCourseId}
         onChange={(e) => handleCourseChange(e.target.value)}
-        className="max-w-[180px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        className="max-w-[180px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
       >
         <option value="all">All courses</option>
         {courses.map((c) => (
@@ -755,7 +755,7 @@ export function PuzzlesPage() {
           disabled={selectedCourseId === 'all' || chapterOptions.length === 0}
           value={selectedCourseId === 'all' ? 'all' : selectedChapterIdx}
           onChange={(e) => handleChapterChange(e.target.value)}
-          className="max-w-[210px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg disabled:opacity-40 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          className="max-w-[210px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg disabled:opacity-40 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
           {selectedCourseId === 'all' ? (
             <option value="all">Pick a course first</option>
@@ -801,36 +801,45 @@ export function PuzzlesPage() {
 
   if (!hasActivePuzzle) {
     return (
-      <div className="mx-auto max-w-5xl space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-fg">Puzzles</h1>
-            <p className="text-xs text-fg-muted">
-              Course exercises and weighted &ldquo;Find the Move&rdquo; drills
-            </p>
-          </div>
-          <div className="flex flex-wrap items-end gap-2">
-            {statsBadge}
-            {courseSelect(true)}
-            {chapterSelect(true)}
-          </div>
-        </div>
+      <div className="om-enter space-y-6 style-console:space-y-3">
+        <PageHeader
+          title="Puzzles"
+          description={'Course exercises and weighted "Find the Move" drills'}
+          actions={
+            <div className="flex flex-wrap items-end gap-2">
+              {statsBadge}
+              {courseSelect(true)}
+              {chapterSelect(true)}
+            </div>
+          }
+        />
+
+        {stats && (
+          <StatBand columns={3}>
+            <Stat label="Streak" value={stats.currentStreak} tone="warn" />
+            <Stat
+              label="Accuracy"
+              value={stats.accuracy !== null ? `${stats.accuracy}%` : '—'}
+            />
+            <Stat label="Solved" value={stats.totalSolved} tone="accent" />
+          </StatBand>
+        )}
 
         {topBannerContent}
 
-        <Card padding="lg" className="py-10 text-center space-y-2">
-          <Puzzle className="mx-auto h-10 w-10 text-fg-muted" aria-hidden="true" />
-          <p className="text-sm font-medium text-fg">
-            {tab === 'exercises'
+        <EmptyState
+          icon={<Puzzle className="h-6 w-6 text-fg-muted" aria-hidden="true" />}
+          title={
+            tab === 'exercises'
               ? 'No exercise chapters detected in the selected course(s).'
-              : 'No positions available for Find the Move.'}
-          </p>
-          <p className="text-xs text-fg-muted">
-            {tab === 'exercises'
+              : 'No positions available for Find the Move.'
+          }
+          description={
+            tab === 'exercises'
               ? 'Try the "Find the Move" tab or import a PGN with SetUp/FEN or Exercise headers.'
-              : 'Import a course with moves to practice Find the Move.'}
-          </p>
-        </Card>
+              : 'Import a course with moves to practice Find the Move.'
+          }
+        />
       </div>
     );
   }
@@ -869,9 +878,7 @@ export function PuzzlesPage() {
         )}
       </div>
     ) : (
-      <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg-secondary">
-        {promptContent}
-      </div>
+      <div className="text-xs text-fg-secondary leading-relaxed">{promptContent}</div>
     );
 
   const orientation = boardFlipped
@@ -906,7 +913,7 @@ export function PuzzlesPage() {
           hintSquare={hintSquare}
           wrongFlashKey={wrongFlashKey}
           snapbackKey={snapbackKey}
-          maxSizeClassName="max-w-[min(100%,50svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-11rem),560px)]"
+          maxSizeClassName="max-w-full"
           onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
         />
       }
@@ -924,6 +931,7 @@ export function PuzzlesPage() {
           >
             <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Hint</span>
+            <Kbd>H</Kbd>
           </Button>
           <Button
             variant="secondary"
@@ -947,6 +955,7 @@ export function PuzzlesPage() {
           >
             <Repeat className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Flip</span>
+            <Kbd>F</Kbd>
           </Button>
           <Button
             variant="primary"
@@ -962,43 +971,41 @@ export function PuzzlesPage() {
         </div>
       }
       sidePanel={
-        <Card padding="md" className="flex-1 min-h-0 flex flex-col justify-between gap-3">
+        <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 p-3.5 style-editorial:px-0 style-console:p-2.5">
           <div className="space-y-3">
             <div className="hidden md:flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-fg">{activeChapterTitle}</h2>
-              <span className="shrink-0 text-xs text-fg-muted">{progressText}</span>
+              <h2 className="om-display text-sm text-fg style-editorial:text-base">
+                {activeChapterTitle}
+              </h2>
+              <span className="shrink-0 text-xs text-fg-muted tabular-nums style-console:om-mono">
+                {progressText}
+              </span>
             </div>
 
-            <p className="hidden md:block text-xs text-fg-secondary">{promptContent}</p>
+            <p className="hidden md:block text-xs text-fg-secondary leading-relaxed">
+              {promptContent}
+            </p>
 
             {stats && (
-              <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-surface-subtle p-2.5 text-center">
-                <div>
-                  <div className="text-xs font-semibold text-warn-text">{stats.currentStreak}</div>
-                  <div className="text-xs text-fg-muted">Streak</div>
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-fg">
-                    {stats.accuracy !== null ? `${stats.accuracy}%` : '—'}
-                  </div>
-                  <div className="text-xs text-fg-muted">Accuracy</div>
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-accent-text">{stats.totalSolved}</div>
-                  <div className="text-xs text-fg-muted">Solved</div>
-                </div>
-              </div>
+              <StatBand columns={3} compact>
+                <Stat label="Streak" value={stats.currentStreak} tone="warn" />
+                <Stat
+                  label="Accuracy"
+                  value={stats.accuracy !== null ? `${stats.accuracy}%` : '—'}
+                />
+                <Stat label="Solved" value={stats.totalSolved} tone="accent" />
+              </StatBand>
             )}
           </div>
 
-          <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <div className="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <Link
               to={
                 tab === 'exercises'
                   ? `/viewer/${activeExercise!.courseId}?chapterIdx=${activeExercise!.chapterIdx}`
                   : `/viewer/${currentFind!.courseId}?chapterIdx=${currentFind!.chapterIdx}&nodeId=${encodeURIComponent(currentFind!.nodeId)}`
               }
-              className="inline-flex items-center rounded-md text-fg-muted hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="inline-flex items-center rounded-chip text-fg-muted hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               Open in Viewer →
             </Link>
@@ -1028,7 +1035,7 @@ export function PuzzlesPage() {
               </span>
             )}
           </div>
-        </Card>
+        </div>
       }
     />
   );

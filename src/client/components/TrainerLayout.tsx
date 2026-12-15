@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, SlidersHorizontal } from 'lucide-react';
 import { useFocusMode } from './Layout';
-import { BottomSheet, Button, buttonClasses } from './ui';
+import { BoardFrame, BottomSheet, Button, buttonClasses, Panel } from './ui';
 
 export interface TrainerLayoutProps {
   title: string;
@@ -24,6 +24,16 @@ export interface TrainerLayoutProps {
   actionBar: ReactNode;
   sidePanel?: ReactNode;
   focusMode?: boolean;
+}
+
+function parseProgressPct(progressText?: string): number | null {
+  if (!progressText) return null;
+  const match = /(\d+)\s*\/\s*(\d+)/.exec(progressText);
+  if (!match) return null;
+  const current = Number(match[1]);
+  const total = Number(match[2]);
+  if (!Number.isFinite(current) || !Number.isFinite(total) || total <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((current / total) * 100)));
 }
 
 export function TrainerLayout({
@@ -53,17 +63,16 @@ export function TrainerLayout({
   const hasFilterSheet = Boolean(filterContent);
   const hasDesktopInlineFilters = Boolean(desktopFilters);
   const hasDesktopFeedback = !hideFeedbackOnDesktop && Boolean(feedbackStrip);
-
-  const desktopGridRowsClass = !hasDesktopFeedback
-    ? 'md:grid-rows-[minmax(0,1fr)_auto]'
-    : expandFeedbackOnDesktop
-      ? 'md:grid-rows-[minmax(0,1fr)_auto_auto]'
-      : 'md:grid-rows-[auto_minmax(0,1fr)_auto]';
+  const progressPct = parseProgressPct(progressText);
 
   return (
-    <div className="space-y-2 md:space-y-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 md:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-1.75rem)] md:flex md:flex-col md:gap-2.5">
-      {/* Compact Single-Row Session Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+    <div className="space-y-2.5 md:space-y-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-0 md:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-1.75rem)] md:flex md:flex-col md:gap-2.5">
+      {/* Unified Session Bar with 3 zones + decorative progress hairline */}
+      <div
+        data-slot="session-bar"
+        className="relative flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 shrink-0 style-arena:border-l-3 style-arena:border-l-accent style-arena:pl-2.5"
+      >
+        {/* Left Zone: Exit + Identity + Progress */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Link
             to={exitTo}
@@ -78,23 +87,22 @@ export function TrainerLayout({
             <span className="hidden sm:inline">Exit</span>
           </Link>
 
-          <div className="min-w-0 flex items-center gap-2 flex-1">
+          <div className="min-w-0 flex items-center gap-2.5 flex-1">
             <div className="min-w-0">
               <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-sm sm:text-base font-bold text-fg truncate">
+                <h1 className="om-display text-sm sm:text-base text-fg truncate style-editorial:text-lg style-console:text-xs style-console:uppercase style-console:tracking-wider">
                   {title}
                 </h1>
                 {progressText && (
-                  <span className="text-xs font-medium text-fg-muted shrink-0 tabular-nums">
+                  <span className="text-xs font-medium text-fg-muted shrink-0 tabular-nums style-console:om-mono">
                     {progressText}
                   </span>
                 )}
               </div>
-              {subtitle && (
-                <p className="text-xs text-fg-muted truncate">{subtitle}</p>
-              )}
+              {subtitle && <p className="text-xs text-fg-muted truncate">{subtitle}</p>}
             </div>
 
+            {/* Center Zone: Header Context */}
             {headerContext && (
               <div className="hidden sm:flex items-center gap-2 min-w-0 flex-1">
                 {headerContext}
@@ -103,6 +111,7 @@ export function TrainerLayout({
           </div>
         </div>
 
+        {/* Right Zone: Sync + Status + Filters */}
         <div className="flex items-center gap-1.5 shrink-0">
           {syncStatus}
           {statusBadge}
@@ -120,6 +129,19 @@ export function TrainerLayout({
             </Button>
           )}
         </div>
+
+        {/* Purely decorative thin progress hairline when progressText holds parseable x/y */}
+        {progressPct !== null && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-transparent overflow-hidden"
+          >
+            <div
+              className="h-full bg-accent transition-[width] duration-200"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
       </div>
 
       {/* Mobile-only headerContext strip when present */}
@@ -134,55 +156,60 @@ export function TrainerLayout({
       {/* Optional Top Banner (errors, warnings, mode tabs) */}
       {topBanner && <div className="shrink-0">{topBanner}</div>}
 
-      {/* Zero-Scroll 2-Column Desktop Cockpit / Stacked Mobile Layout */}
-      <div
-        className={`grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] ${desktopGridRowsClass} gap-2.5 md:gap-3.5 md:flex-1 md:min-h-0 items-stretch`}
-      >
-        {/* Chessboard (Left Column, full height on desktop) */}
-        <div
-          className={`md:col-start-1 md:row-start-1 ${
-            !hasDesktopFeedback ? 'md:row-span-2' : 'md:row-span-3'
-          } flex flex-col items-center justify-center min-w-0`}
-        >
-          <div className="w-full">{board}</div>
+      {/* Zero-Scroll 2-Column Desktop Cockpit: Hero Board | Unified Inspector */}
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] gap-3 md:gap-4 md:flex-1 md:min-h-0 items-stretch">
+        {/* Chessboard Hero Column */}
+        <div className="flex flex-col items-center justify-center min-w-0 min-h-0">
+          <div className="w-full max-w-[min(100%,52svh,470px)] sm:max-w-[min(100%,56svh,500px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-6.75rem),600px)]">
+            <BoardFrame>{board}</BoardFrame>
+          </div>
         </div>
 
-        {/* Feedback & Notes Strip (Directly below board on mobile; TOP-RIGHT beside board on desktop) */}
-        {feedbackStrip && (
-          <div
-            aria-live="polite"
-            aria-atomic="true"
-            className={`md:col-start-2 md:row-start-1 min-w-0 ${
-              hideFeedbackOnDesktop
-                ? 'md:hidden'
-                : expandFeedbackOnDesktop
-                  ? 'min-h-0 flex flex-col'
-                  : ''
-            }`}
-          >
-            {feedbackStrip}
-          </div>
-        )}
-
-        {/* Side Panel (Middle of right column on desktop; stretches when needed or stays compact) */}
-        {sidePanel && (
-          <div
-            className={`md:col-start-2 min-h-0 flex flex-col ${
-              !hasDesktopFeedback ? 'md:row-start-1' : 'md:row-start-2'
-            }`}
-          >
-            {sidePanel}
-          </div>
-        )}
-
-        {/* Action Bar (Fixed bottom thumb bar on mobile; bottom-right anchored card on desktop) */}
-        <div
-          className={`fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/95 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-xs md:static md:col-start-2 ${
-            !hasDesktopFeedback ? 'md:row-start-2' : 'md:row-start-3'
-          } md:rounded-2xl md:border md:border-border md:bg-surface md:p-2.5 md:backdrop-blur-none`}
+        {/* Unified Right Inspector Column (Feedback + Side Panel + Docked Action Bar) */}
+        <Panel
+          emphasis="default"
+          padding="none"
+          className="flex flex-col min-w-0 min-h-0 md:h-full overflow-hidden divide-y divide-border"
         >
-          <div className="mx-auto max-w-[1520px]">{actionBar}</div>
-        </div>
+          {/* Feedback & Notes Zone */}
+          {feedbackStrip && (
+            <div
+              aria-live="polite"
+              aria-atomic="true"
+              className={[
+                'min-w-0 p-3 style-editorial:px-0 style-console:p-2.5 shrink-0',
+                hideFeedbackOnDesktop
+                  ? 'md:hidden'
+                  : expandFeedbackOnDesktop
+                    ? 'flex-1 min-h-0 flex flex-col'
+                    : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {feedbackStrip}
+            </div>
+          )}
+
+          {/* Side Panel Zone */}
+          {sidePanel && (
+            <div
+              className={`min-h-0 flex flex-col ${
+                hasDesktopFeedback && expandFeedbackOnDesktop ? 'shrink-0' : 'flex-1'
+              }`}
+            >
+              {sidePanel}
+            </div>
+          )}
+
+          {/* Docked Action Bar (Fixed bottom thumb bar on mobile; inspector footer on desktop) */}
+          <div
+            data-slot="inspector-actions"
+            className="fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/95 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md md:static md:border-t-0 md:bg-surface-subtle/60 md:px-3 md:py-2.5 md:backdrop-blur-none style-editorial:md:bg-transparent style-editorial:md:px-0 shrink-0"
+          >
+            <div className="mx-auto max-w-[1520px]">{actionBar}</div>
+          </div>
+        </Panel>
       </div>
 
       {/* Filter Bottom Sheet */}

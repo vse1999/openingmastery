@@ -3,7 +3,7 @@ import { MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
 import { describeNag, formatNags } from '@shared/nags';
 import { formatMoveAtPly } from '@shared/sections';
 import type { CourseNode } from '@shared/types';
-import { Button } from './ui';
+import { Badge, Button } from './ui';
 
 export interface MoveNoteCardProps {
   node: CourseNode | null;
@@ -13,6 +13,8 @@ export interface MoveNoteCardProps {
   variant?: 'study' | 'show' | 'recall';
   emptyMessage?: string;
   editable?: boolean;
+  /** When true, omits outer card box for flush placement inside a unified inspector */
+  embedded?: boolean;
   onSaveNote?: (nextComment: string) => Promise<void>;
   bodyMaxHeightClassName?: string;
   className?: string;
@@ -26,6 +28,7 @@ export function MoveNoteCard({
   variant = 'study',
   emptyMessage = 'No note on this move yet.',
   editable = false,
+  embedded = false,
   onSaveNote,
   bodyMaxHeightClassName = 'max-h-[144px] sm:max-h-[175px] md:max-h-[26svh]',
   className = '',
@@ -70,7 +73,7 @@ export function MoveNoteCard({
   const accentBorderClass = hasPersonalEdit
     ? 'border-l-accent'
     : variant === 'show'
-      ? 'border-l-sky-500'
+      ? 'border-l-info-text'
       : 'border-l-border-strong';
 
   const handleSave = async () => {
@@ -89,37 +92,41 @@ export function MoveNoteCard({
 
   return (
     <div
+      data-slot="move-note"
       className={[
-        'flex flex-col overflow-hidden rounded-xl border border-border border-l-[3px] bg-surface text-fg shadow-xs',
-        accentBorderClass,
+        'flex flex-col overflow-hidden text-fg',
+        embedded
+          ? `border-l-2 pl-2.5 ${accentBorderClass}`
+          : `rounded-inset border border-border border-l-[3px] bg-surface style-editorial:rounded-none style-editorial:border-0 style-editorial:border-l-2 style-editorial:bg-transparent ${accentBorderClass}`,
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-border/60 shrink-0">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 shrink-0 ${
+          embedded ? 'pb-1.5' : 'px-3.5 py-2 border-b border-border/60 style-editorial:px-2'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="inline-flex items-center gap-1 rounded-md bg-surface-control px-2 py-0.5 text-xs font-semibold text-fg">
+          <span className="inline-flex items-center gap-1 rounded-chip bg-surface-control px-2 py-0.5 text-xs font-semibold text-fg tabular-nums style-console:om-mono">
             <MessageSquareText className="h-3 w-3 text-accent-text" aria-hidden="true" />
             <span>{moveLabel}</span>
             {nagGlyphs && <span className="text-warn-text">{nagGlyphs}</span>}
           </span>
 
           {nagBadges.map((label) => (
-            <span
-              key={label}
-              className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-warn-text"
-            >
+            <Badge key={label} tone="warn" size="xs">
               {label}
-            </span>
+            </Badge>
           ))}
 
           {hasPersonalEdit && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
+            <Badge tone="accent" size="xs">
               <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
               <span>Personal note</span>
-            </span>
+            </Badge>
           )}
         </div>
 
@@ -141,13 +148,13 @@ export function MoveNoteCard({
 
       {/* Body or Editor */}
       {isScratch ? (
-        <div className="px-3.5 py-2.5">
+        <div className={embedded ? 'py-1' : 'px-3.5 py-2.5'}>
           <p className="text-xs italic text-fg-muted">
             Exploratory move (not saved to course)
           </p>
         </div>
       ) : editing ? (
-        <div className="px-3.5 py-2.5 space-y-2">
+        <div className={`${embedded ? 'pt-1' : 'px-3.5 py-2.5'} space-y-2`}>
           <textarea
             rows={3}
             value={draft}
@@ -166,7 +173,7 @@ export function MoveNoteCard({
             }}
             placeholder="Add your personal study note or memory cue..."
             aria-label="Study note"
-            className="w-full rounded-lg border border-border-strong bg-surface-control p-2.5 text-sm leading-relaxed text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            className="w-full rounded-control border border-border-strong bg-surface-control p-2.5 text-sm leading-relaxed text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             autoFocus
           />
           {saveError && (
@@ -207,23 +214,23 @@ export function MoveNoteCard({
         </div>
       ) : (
         <div
-          className={`px-3.5 py-2.5 min-h-0 overflow-y-auto overscroll-contain space-y-2 ${bodyMaxHeightClassName}`}
+          className={`${
+            embedded ? 'pt-0.5' : 'px-3.5 py-2.5 style-editorial:px-2'
+          } min-h-0 overflow-y-auto overscroll-contain space-y-2 ${bodyMaxHeightClassName}`}
         >
           {preCommentsText && (
-            <div className="rounded-lg border border-border bg-surface-subtle px-2.5 py-1.5 text-xs italic leading-relaxed text-fg-muted">
+            <div className="rounded-control border border-border bg-surface-subtle px-2.5 py-1.5 text-xs italic leading-relaxed text-fg-muted">
               <span className="font-medium not-italic text-fg-secondary">Idea before move: </span>
               {preCommentsText}
             </div>
           )}
 
           {effectiveComment ? (
-            <p className="text-sm leading-relaxed text-fg-secondary whitespace-pre-line break-words pr-1">
+            <p className="text-sm leading-relaxed text-fg-secondary whitespace-pre-line break-words pr-1 max-w-[68ch]">
               {effectiveComment}
             </p>
           ) : (
-            !preCommentsText && (
-              <p className="text-xs text-fg-muted">{emptyMessage}</p>
-            )
+            !preCommentsText && <p className="text-xs text-fg-muted">{emptyMessage}</p>
           )}
         </div>
       )}

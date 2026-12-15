@@ -15,11 +15,20 @@ import { MoveNoteCard } from '../components/MoveNoteCard';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
+  Badge,
   Button,
   buttonClasses,
-  Card,
+  DataList,
+  DataRow,
+  EmptyState,
   FeedbackBanner,
+  Kbd,
+  PageHeader,
+  Panel,
+  Section,
   Select,
+  Stat,
+  StatBand,
   TrainerSkeleton,
 } from '../components/ui';
 import { useSettings } from '../hooks/useSettings';
@@ -310,7 +319,7 @@ export function ReviewPage() {
 
   if (error) {
     return (
-      <Card padding="lg" className="mx-auto max-w-lg text-center space-y-4">
+      <Panel emphasis="default" padding="lg" className="mx-auto max-w-lg text-center space-y-4">
         <FeedbackBanner kind="error">{error}</FeedbackBanner>
         <div className="flex justify-center gap-2.5">
           <Button variant="primary" onClick={() => void loadReviewQueue()}>
@@ -320,59 +329,53 @@ export function ReviewPage() {
             Back to Library
           </Link>
         </div>
-      </Card>
+      </Panel>
     );
   }
 
   if (filteredQueue.length === 0) {
     return (
-      <div className="mx-auto max-w-3xl space-y-4">
-        <Card padding="md" className="flex flex-wrap items-end justify-between gap-3">
-          <div className="space-y-1">
-            <h1 className="text-base font-bold text-fg">
-              {isDrillMode ? 'Drill Line' : 'Review'}
-            </h1>
-            <p className="text-xs text-fg-muted">
-              {isDrillMode
-                ? 'Practice drill — FSRS schedules are not modified'
-                : 'FSRS daily queue ordered by most overdue cards'}
-            </p>
-          </div>
-          {courseFilter}
-        </Card>
+      <div className="om-enter mx-auto max-w-4xl space-y-6 style-console:space-y-3">
+        <PageHeader
+          title={isDrillMode ? 'Drill Line' : 'Review'}
+          description={
+            isDrillMode
+              ? 'Practice drill — FSRS schedules are not modified'
+              : 'FSRS daily queue ordered by most overdue cards'
+          }
+          actions={courseFilter}
+        />
 
         {isDrillMode ? (
-          <Card padding="lg" className="text-center space-y-3">
-            <Brain className="mx-auto h-10 w-10 text-warn-text" />
-            <h2 className="text-lg font-bold text-fg">No playable moves to drill</h2>
-            <p className="text-sm text-fg-muted">
-              This chapter has no moves to practice yet.
-            </p>
-            <div className="flex justify-center gap-2 pt-2">
+          <EmptyState
+            icon={<Brain className="h-6 w-6 text-warn-text" aria-hidden="true" />}
+            title="No playable moves to drill"
+            description="This chapter has no moves to practice yet."
+            action={
               <Link
                 to={`/viewer/${paramCourseId}?chapterIdx=${paramChapterIdx ?? 0}`}
                 className={buttonClasses({ variant: 'primary' })}
               >
                 Back to Viewer
               </Link>
-            </div>
-          </Card>
+            }
+          />
         ) : (
-          <Card padding="lg" className="text-center space-y-3">
-            <Brain className="mx-auto h-10 w-10 text-accent-text" />
-            <h2 className="text-lg font-bold text-fg">No reviews due 🎉</h2>
-            <p className="text-sm text-fg-muted">
-              You&apos;re caught up on all scheduled reviews. Learn new lines or solve puzzles!
-            </p>
-            <div className="flex flex-wrap justify-center gap-2 pt-2">
-              <Link to="/learn" className={buttonClasses({ variant: 'primary' })}>
-                Learn New Lines
-              </Link>
-              <Link to="/puzzles" className={buttonClasses({ variant: 'secondary' })}>
-                Solve Puzzles
-              </Link>
-            </div>
-          </Card>
+          <EmptyState
+            icon={<Brain className="h-6 w-6 text-accent-text" aria-hidden="true" />}
+            title="No reviews due 🎉"
+            description="You're caught up on all scheduled reviews. Learn new lines or solve puzzles!"
+            action={
+              <>
+                <Link to="/learn" className={buttonClasses({ variant: 'primary' })}>
+                  Learn New Lines
+                </Link>
+                <Link to="/puzzles" className={buttonClasses({ variant: 'secondary' })}>
+                  Solve Puzzles
+                </Link>
+              </>
+            }
+          />
         )}
       </div>
     );
@@ -385,58 +388,47 @@ export function ReviewPage() {
         : 100;
 
     return (
-      <div className="mx-auto max-w-3xl space-y-4">
-        <Card padding="md" className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Library</span>
-            </Link>
-            <h1 className="text-base font-bold text-fg">
-              {isDrillMode ? 'Drill Complete' : 'Review Complete'}
-            </h1>
-          </div>
-          {courseFilter}
-        </Card>
-
-        <Card padding="lg" className="space-y-4">
-          <div className="text-center space-y-2">
-            <CheckCircle2 className="mx-auto h-10 w-10 text-accent-text" />
-            <h2 className="text-xl font-bold text-fg">Review Session Summary</h2>
-            <p className="text-sm text-fg-secondary">
-              Reviewed <strong className="text-fg">{session.sessionReviewed}</strong> moves ·
-              Accuracy: <strong className="text-fg">{accuracyPct}%</strong>
-            </p>
-          </div>
-
-          {session.missedMoves.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-                Moves Missed ({session.missedMoves.length})
-              </h3>
-              <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                {session.missedMoves.map((m, i) => (
-                  <div
-                    key={`${m.nodeId}-${i}`}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-semibold text-danger-text">{m.expectedSan}</span>
-                      {m.comment && <span className="ml-2 text-fg-muted">{m.comment}</span>}
-                    </div>
-                    <Link
-                      to={`/viewer/${m.courseId}?chapterIdx=${m.chapterIdx}&nodeId=${encodeURIComponent(m.nodeId)}`}
-                      className="shrink-0 text-accent-text hover:underline"
-                    >
-                      Open in Viewer
-                    </Link>
-                  </div>
-                ))}
-              </div>
+      <div className="om-enter mx-auto max-w-4xl space-y-6 style-console:space-y-3">
+        <PageHeader
+          title={isDrillMode ? 'Drill Complete' : 'Review Complete'}
+          actions={
+            <div className="flex flex-wrap items-end gap-2">
+              <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Library</span>
+              </Link>
+              {courseFilter}
             </div>
-          )}
+          }
+        />
 
-          <div className="flex flex-wrap justify-center gap-2 pt-2">
+        <Panel emphasis="hero" padding="lg" className="space-y-5">
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="h-8 w-8 shrink-0 text-accent-text" aria-hidden="true" />
+            <div>
+              <h2 className="om-display text-xl text-fg">Review Session Summary</h2>
+              <p className="text-sm text-fg-secondary">
+                Reviewed <strong className="text-fg">{session.sessionReviewed}</strong> moves ·
+                Accuracy: <strong className="text-fg">{accuracyPct}%</strong>
+              </p>
+            </div>
+          </div>
+
+          <StatBand columns={3}>
+            <Stat label="Moves Reviewed" value={session.sessionReviewed} />
+            <Stat
+              label="Accuracy"
+              value={`${accuracyPct}%`}
+              tone={accuracyPct >= 80 ? 'accent' : 'warn'}
+            />
+            <Stat
+              label="Moves Missed"
+              value={session.missedMoves.length}
+              tone={session.missedMoves.length > 0 ? 'danger' : 'default'}
+            />
+          </StatBand>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
             <Button variant="secondary" onClick={() => void loadReviewQueue()}>
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               <span>Check Again</span>
@@ -445,7 +437,34 @@ export function ReviewPage() {
               Back to Library
             </Link>
           </div>
-        </Card>
+        </Panel>
+
+        {session.missedMoves.length > 0 && (
+          <Section
+            index="01"
+            title={`Moves Missed (${session.missedMoves.length})`}
+          >
+            <DataList className="max-h-72 overflow-y-auto">
+              {session.missedMoves.map((m, i) => (
+                <DataRow
+                  key={`${m.nodeId}-${i}`}
+                  title={
+                    <span className="om-mono font-semibold text-danger-text">{m.expectedSan}</span>
+                  }
+                  subtitle={m.comment || undefined}
+                  trailing={
+                    <Link
+                      to={`/viewer/${m.courseId}?chapterIdx=${m.chapterIdx}&nodeId=${encodeURIComponent(m.nodeId)}`}
+                      className="text-xs font-medium text-accent-text hover:underline"
+                    >
+                      Open in Viewer
+                    </Link>
+                  }
+                />
+              ))}
+            </DataList>
+          </Section>
+        )}
       </div>
     );
   }
@@ -458,15 +477,9 @@ export function ReviewPage() {
       : undefined;
 
   const statusBadge = (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-        session.isUserNext
-          ? 'bg-accent/15 text-accent-text'
-          : 'bg-surface-control text-fg-muted'
-      }`}
-    >
+    <Badge tone={session.isUserNext ? 'accent' : 'neutral'} size="sm">
       {session.isUserNext ? `Your turn (${turnColor})` : 'Opponent...'}
-    </span>
+    </Badge>
   );
 
   const headerFilters = (
@@ -475,7 +488,7 @@ export function ReviewPage() {
         aria-label="Filter course for review"
         value={selectedCourseId}
         onChange={(e) => handleCourseChange(e.target.value)}
-        className="max-w-[180px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+        className="max-w-[180px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
       >
         <option value="all">All courses</option>
         {courses.map((c) => (
@@ -490,7 +503,7 @@ export function ReviewPage() {
           aria-label="Filter chapter for review"
           value={selectedChapterIdx}
           onChange={(e) => setSelectedChapterIdx(e.target.value)}
-          className="max-w-[200px] rounded-lg border border-border-strong bg-surface-control px-2.5 py-1 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          className="max-w-[200px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
           <option value="all">All chapters ({queue.length} due)</option>
           {chapterGroups.map((grp) =>
@@ -527,6 +540,7 @@ export function ReviewPage() {
           node={currentNode}
           startFen={currentLine.startFen}
           variant="recall"
+          embedded={true}
           bodyMaxHeightClassName="max-h-[136px] sm:max-h-[170px] md:max-h-[24svh]"
         />
       )}
@@ -549,6 +563,7 @@ export function ReviewPage() {
       >
         <Lightbulb className="h-4 w-4" aria-hidden="true" />
         <span>{isDrillMode ? 'Hint' : 'Hint (Hard)'}</span>
+        <Kbd>H</Kbd>
       </Button>
 
       <Button
@@ -560,6 +575,7 @@ export function ReviewPage() {
       >
         <Repeat className="h-4 w-4" aria-hidden="true" />
         <span>Flip</span>
+        <Kbd>F</Kbd>
       </Button>
     </div>
   );
@@ -568,11 +584,11 @@ export function ReviewPage() {
   const remainingCount = Math.max(0, currentLine.nodes.length - session.stepIdx);
 
   const sidePanel = (
-    <Card padding="md" className="flex-1 min-h-0 flex flex-col justify-between gap-3">
+    <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 p-3.5 style-editorial:px-0 style-console:p-2.5">
       <div className="space-y-3 overflow-y-auto min-h-0">
         <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
           {statusBadge}
-          <span>
+          <span className="tabular-nums style-console:om-mono">
             Line {session.queueIdx + 1} / {filteredQueue.length} · Move {session.stepIdx} /{' '}
             {currentLine.nodes.length}
           </span>
@@ -580,9 +596,11 @@ export function ReviewPage() {
 
         <div className="hidden md:block">
           {currentCourseName && (
-            <p className="text-[11px] font-medium text-accent-text mb-0.5">{currentCourseName}</p>
+            <p className="om-eyebrow text-accent-text mb-0.5">{currentCourseName}</p>
           )}
-          <h2 className="text-sm font-semibold text-fg">{currentLine.chapterTitle}</h2>
+          <h2 className="om-display text-sm text-fg style-editorial:text-base">
+            {currentLine.chapterTitle}
+          </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
@@ -597,7 +615,7 @@ export function ReviewPage() {
               return (
                 <span
                   key={n.id}
-                  className={`rounded-md px-1.5 py-0.5 text-xs font-mono ${
+                  className={`rounded-chip px-1.5 py-0.5 text-xs om-mono ${
                     idx + 1 === session.stepIdx
                       ? 'bg-surface-control font-semibold text-fg'
                       : mine
@@ -634,7 +652,7 @@ export function ReviewPage() {
           {session.saving && <span className="text-accent-text font-medium">Saving...</span>}
         </div>
       </div>
-    </Card>
+    </div>
   );
 
   return (
@@ -672,7 +690,7 @@ export function ReviewPage() {
           hintSquare={session.hintSquare}
           wrongFlashKey={session.wrongFlashKey}
           snapbackKey={session.snapbackKey}
-          maxSizeClassName="max-w-[min(100%,50svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-10.5rem),560px)]"
+          maxSizeClassName="max-w-full"
           onMove={session.handleMove}
         />
       }

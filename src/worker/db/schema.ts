@@ -234,3 +234,19 @@ export const playerProfileSnapshots = sqliteTable('player_profile_snapshots', {
   coachReportJson: text('coach_report_json'),
   modelVersion: text('model_version'),
 });
+
+export const courseStats = sqliteTable('course_stats', {
+  courseId: text('course_id')
+    .primaryKey()
+    .references(() => courses.id, { onDelete: 'cascade' }),
+  totalReviews: integer('total_reviews').notNull().default(0),
+  correctReviews: integer('correct_reviews').notNull().default(0),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const authRateLimits = sqliteTable('auth_rate_limits', {
+  clientKey: text('client_key').primaryKey(),
+  count: integer('count').notNull().default(0),
+  windowStart: integer('window_start').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});

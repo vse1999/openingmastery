@@ -158,9 +158,8 @@ coursesRoutes.get('/', async (c) => {
     c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress GROUP BY course_id`),
     c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM cards WHERE due <= ? GROUP BY course_id`).bind(now),
     c.env.DB.prepare(
-      `SELECT course_id AS courseId, count(*) AS total, sum(case when rating >= 3 then 1 else 0 end) AS correct
-       FROM review_log
-       GROUP BY course_id`,
+      `SELECT course_id AS courseId, total_reviews AS total, correct_reviews AS correct
+       FROM course_stats`,
     ),
   ]);
 

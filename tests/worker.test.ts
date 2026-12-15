@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import app from '../src/worker/index';
 import type { Env } from '../src/worker/env';
-import { formatDateWithOffset } from '../src/worker/routes/dashboard';
+import { buildDashboardFromResults, formatDateWithOffset } from '../src/worker/routes/dashboard';
 
 function createMockEnv(overrides: Partial<Env> = {}): Env {
   return {
@@ -1163,5 +1163,132 @@ describe('Course kind guardrail (F9)', () => {
     );
     expect(deleteRes.status).toBe(403);
     expect(await deleteRes.json()).toEqual({ error: 'Cannot modify system course' });
+  });
+});
+
+describe('Security & Scaling Hardening', () => {
+  it('computes streaks beyond 30 days while keeping 30-day heatmap', () => {
+    const now = Date.UTC(2026, 5, 15, 12, 0, 0);
+    const dailyRows = Array.from({ length: 45 }, (_, i) => ({
+      day: formatDateWithOffset(now - i * 86_400_000, 0),
+      total: 4,
+      correct: 3,
+    }));
+
+    const stats = buildDashboardFromResults(
+      [
+        { results: [] },
+        { results: [] },
+        { results: [] },
+        { results: [] },
+        { results: dailyRows },
+      ] as unknown as D1Result<unknown>[],
+      0,
+      now,
+    );
+
+    expect(stats.heatmap).toHaveLength(30);
+    expect(stats.currentStreak).toBe(45);
+  });
+
+  it('POST /api/puzzles/result?skipStats=1 skips aggregate queries', async () => {
+    let queryCount = 0;
+    const mockDb = {
+      prepare(sql: string) {
+        let boundArgs: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            boundArgs = args;
+            return this;
+          },
+          async first() {
+            if (sql.includes('FROM courses') && boundArgs[0] === 'c1') return { id: 'c1' };
+            return null;
+          },
+          async run() {
+            queryCount++;
+            return { success: true };
+          },
+        };
+      },
+      async batch(stmts: Array<{ run: () => Promise<unknown> }>) {
+        expect(stmts).toHaveLength(2);
+        for (const s of stmts) await s.run();
+        return [{ results: [] }, { results: [] }];
+      },
+    } as unknown as D1Database;
+
+    const res = await app.request(
+      '/api/puzzles/result?skipStats=1',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: 'c1', cardId: 'card-1', rating: 3 }),
+      },
+      createMockEnv({ DB: mockDb }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(queryCount).toBe(2);
+  });
+
+  it('enforces brute-force login lockout (429) and blocks cross-site CSRF mutations (403)', async () => {
+    const env = createMockEnv({
+      DEV_AUTH_BYPASS: 'false',
+      APP_PASSWORD: 'super-secret-passphrase',
+    });
+    const ipHeaders = {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': '203.0.113.99',
+    };
+
+    for (let i = 0; i < 8; i++) {
+      const failRes = await app.request(
+        '/api/auth/login',
+        { method: 'POST', headers: ipHeaders, body: JSON.stringify({ password: 'wrong' }) },
+        env,
+      );
+      expect(failRes.status).toBe(401);
+    }
+
+    const lockedRes = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: ipHeaders,
+        body: JSON.stringify({ password: 'super-secret-passphrase' }),
+      },
+      env,
+    );
+    expect(lockedRes.status).toBe(429);
+    expect(lockedRes.headers.get('Retry-After')).toBeTruthy();
+
+    // Cross-site POST with valid session cookie is rejected with 403
+    const cleanLogin = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.5' },
+        body: JSON.stringify({ password: 'super-secret-passphrase' }),
+      },
+      env,
+    );
+    expect(cleanLogin.status).toBe(200);
+    const cookiePair = (cleanLogin.headers.get('Set-Cookie') ?? '').split(';')[0]!;
+
+    const csrfRes = await app.request(
+      '/api/settings',
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookiePair,
+          'Sec-Fetch-Site': 'cross-site',
+        },
+        body: JSON.stringify({ darkMode: false }),
+      },
+      env,
+    );
+    expect(csrfRes.status).toBe(403);
   });
 });

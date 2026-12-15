@@ -24,6 +24,34 @@
   background-size: 25% 25%;
 }
 
+/* Theme-coordinated Chessground coordinate colors */
+.theme-blue coords.ranks coord:nth-child(odd),
+.theme-blue coords.files coord:nth-child(even) {
+  color: #6b8eb3;
+}
+.theme-blue coords.ranks coord:nth-child(even),
+.theme-blue coords.files coord:nth-child(odd) {
+  color: #dee3e6;
+}
+
+.theme-green coords.ranks coord:nth-child(odd),
+.theme-green coords.files coord:nth-child(even) {
+  color: #769656;
+}
+.theme-green coords.ranks coord:nth-child(even),
+.theme-green coords.files coord:nth-child(odd) {
+  color: #eeeed2;
+}
+
+.theme-slate coords.ranks coord:nth-child(odd),
+.theme-slate coords.files coord:nth-child(even) {
+  color: #475569;
+}
+.theme-slate coords.ranks coord:nth-child(even),
+.theme-slate coords.files coord:nth-child(odd) {
+  color: #cbd5e1;
+}
+
 /* Piece theme variations */
 .piece-merida piece {
   filter: sepia(0.18) contrast(1.08) saturate(1.1);

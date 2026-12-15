@@ -1,5 +1,6 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useModalDialog } from '../../hooks/useModalDialog';
 import { Button } from './Button';
 
 export interface BottomSheetProps {
@@ -20,26 +21,9 @@ export function BottomSheet({
   maxWidthClassName = 'md:max-w-lg',
 }: BottomSheetProps) {
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open, onClose]);
+  useModalDialog({ open, onClose, containerRef: dialogRef });
 
   if (!open) return null;
 
@@ -54,6 +38,7 @@ export function BottomSheet({
         className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -80,7 +65,9 @@ export function BottomSheet({
             </Button>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto px-4 py-3">{children}</div>
+        <div className="flex-1 overflow-y-auto px-4 py-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] md:pb-4">
+          {children}
+        </div>
       </div>
     </div>
   );

@@ -242,6 +242,10 @@ export const api = {
     return true;
   },
 
+  invalidateBootstrapDashboard(): void {
+    bootstrapDashboardFresh = false;
+  },
+
   getCachedDashboard(): DashboardStats | null {
     try {
       const raw = localStorage.getItem(DASHBOARD_CACHE_KEY);
@@ -611,6 +615,7 @@ export const api = {
     chapterIdx: number;
     lineId: string;
     cards: Array<CardRecord & { rating: number; logId?: string }>;
+    reviewedAt?: number;
   }) {
     return apiFetch<{ ok: boolean; savedCards: number }>('/api/training/complete-line', {
       method: 'POST',
@@ -622,6 +627,7 @@ export const api = {
   completeReview(payload: {
     courseId: string;
     cards: Array<CardRecord & { rating: number; logId?: string }>;
+    reviewedAt?: number;
   }) {
     return apiFetch<{ ok: boolean; savedCards: number }>('/api/training/complete-review', {
       method: 'POST',
@@ -635,14 +641,19 @@ export const api = {
     return apiFetch<PuzzleStats>(`/api/puzzles/stats${qs}`);
   },
 
-  recordPuzzleResult(payload: {
-    courseId: string;
-    cardId?: string | null;
-    rating: number;
-    statsCourseId?: string;
-    logId?: string;
-  }) {
-    return apiFetch<{ ok: boolean; stats: PuzzleStats }>('/api/puzzles/result', {
+  recordPuzzleResult(
+    payload: {
+      courseId: string;
+      cardId?: string | null;
+      rating: number;
+      statsCourseId?: string;
+      logId?: string;
+      reviewedAt?: number;
+    },
+    options?: { skipStats?: boolean },
+  ) {
+    const qs = options?.skipStats ? '?skipStats=1' : '';
+    return apiFetch<{ ok: boolean; stats?: PuzzleStats }>(`/api/puzzles/result${qs}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -782,6 +793,24 @@ export const api = {
 
   getScannerProfile(): Promise<PlayerProfile> {
     return apiFetch<PlayerProfile>('/api/scanner/profile');
+  },
+
+  getScannerMistakes(limit = 100): Promise<{ mistakes: MistakeEventRecord[] }> {
+    return apiFetch<{ mistakes: MistakeEventRecord[] }>(
+      `/api/scanner/mistakes?limit=${encodeURIComponent(String(limit))}`,
+    );
+  },
+
+  getScannerInsights(): Promise<{
+    profile: PlayerProfile;
+    recommendations: OpeningRecommendation[];
+    theoryCapacity: number;
+    graphVersion: string;
+    studyStatus: 'preregistered-baseline' | 'validated' | 'rejected';
+    validated: boolean;
+    coachReport: CoachReport | null;
+  }> {
+    return apiFetch('/api/scanner/insights');
   },
 
   syncMistakesCourse(

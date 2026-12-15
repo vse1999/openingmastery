@@ -410,11 +410,16 @@ function createMockScannerDb() {
       return { results: [] };
     }
 
-    if (norm.startsWith('DELETE FROM player_profile_snapshots')) {
+    if (norm.startsWith('DELETE FROM player_profile_snapshots WHERE id NOT IN')) {
       snapshots.sort((a, b) => b.computed_at - a.computed_at);
       if (snapshots.length > 20) {
         snapshots.splice(20);
       }
+      return { results: [] };
+    }
+
+    if (norm.startsWith('DELETE FROM player_profile_snapshots')) {
+      snapshots.length = 0;
       return { results: [] };
     }
 
@@ -1051,5 +1056,95 @@ describe('Scanner & Coach API routes', () => {
     expect(report.provider).toBe('template-fallback');
     expect(report.fallbackReason).toContain('validation-layer-3');
     expect(report.claims[0]?.tagId).toBe('fork');
+  });
+
+  it('serves bundled recommendations without R2 upload, preserves cached coachReport across profile/insights GETs, and lists mistakes', async () => {
+    const { env } = createEnv();
+
+    // No R2 upload: /recommendations still returns populated nodes from DEFAULT_OPENING_FEATURE_GRAPH
+    const recRes = await app.request('/api/scanner/recommendations', {}, env);
+    expect(recRes.status).toBe(200);
+    const recBody = (await recRes.json()) as {
+      recommendations: Array<{ node: { id: string } }>;
+      studyStatus: string;
+      validated: boolean;
+    };
+    expect(recBody.recommendations.length).toBeGreaterThan(0);
+    expect(recBody.studyStatus).toBe('preregistered-baseline');
+    expect(recBody.validated).toBe(false);
+
+    // Ingest a mistake, generate coach report, then hit GET /profile and GET /insights
+    await app.request(
+      '/api/scanner/analysis/batch',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          batchId: 'b-preserve',
+          bundleGzipBase64: btoa('data'),
+          games: [
+            {
+              gameId: 'lichess:g1',
+              analysisVersion: 1,
+              maxAdvantageCp: 100,
+              minAdvantageCp: -100,
+              mistakes: [
+                {
+                  id: 'm_preserve',
+                  gameId: 'lichess:g1',
+                  ply: 10,
+                  fenKey: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -',
+                  playedUci: 'e7e5',
+                  bestUci: 'c7c5',
+                  winPctBefore: 50,
+                  winPctAfter: 35,
+                  winPctDrop: 15,
+                  pvGapWinPct: 18,
+                  phase: 'opening',
+                  pawnStructure: 'symmetrical',
+                  tagId: 'fork',
+                  isQuietLoss: false,
+                  isPuzzleEligible: true,
+                  mistakeCardId: null,
+                  userFlaggedWrong: false,
+                  gameEndTime: 1700000001000,
+                },
+              ],
+            },
+          ],
+        }),
+      },
+      env,
+    );
+
+    const coachRes = await app.request(
+      '/api/scanner/coach-report',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceRefresh: true }),
+      },
+      env,
+    );
+    expect(coachRes.status).toBe(200);
+
+    // GET /profile must NOT wipe cached coach_report_json
+    const profRes = await app.request('/api/scanner/profile', {}, env);
+    expect(profRes.status).toBe(200);
+
+    const insightsRes = await app.request('/api/scanner/insights', {}, env);
+    expect(insightsRes.status).toBe(200);
+    const insightsBody = (await insightsRes.json()) as {
+      coachReport: { claims: Array<{ tagId: string }> } | null;
+      recommendations: Array<{ node: { id: string } }>;
+    };
+    expect(insightsBody.coachReport).not.toBeNull();
+    expect(insightsBody.coachReport?.claims[0]?.tagId).toBe('fork');
+    expect(insightsBody.recommendations.length).toBeGreaterThan(0);
+
+    const mistakesRes = await app.request('/api/scanner/mistakes?limit=50', {}, env);
+    expect(mistakesRes.status).toBe(200);
+    const mistakesBody = (await mistakesRes.json()) as { mistakes: Array<{ id: string }> };
+    expect(mistakesBody.mistakes.map((m) => m.id)).toContain('m_preserve');
   });
 });

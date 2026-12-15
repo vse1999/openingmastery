@@ -52,17 +52,18 @@ export function TrainerLayout({
 
   const hasFilterSheet = Boolean(filterContent);
   const hasDesktopInlineFilters = Boolean(desktopFilters);
+  const hasDesktopFeedback = !hideFeedbackOnDesktop && Boolean(feedbackStrip);
 
-  const desktopGridRowsClass = hideFeedbackOnDesktop
+  const desktopGridRowsClass = !hasDesktopFeedback
     ? 'md:grid-rows-[minmax(0,1fr)_auto]'
     : expandFeedbackOnDesktop
       ? 'md:grid-rows-[minmax(0,1fr)_auto_auto]'
       : 'md:grid-rows-[auto_minmax(0,1fr)_auto]';
 
   return (
-    <div className="space-y-2 md:space-y-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
+    <div className="space-y-2 md:space-y-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 md:h-[calc(100svh-5.25rem)] md:flex md:flex-col md:gap-2.5">
       {/* Compact Single-Row Session Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Link
             to={exitTo}
@@ -122,50 +123,52 @@ export function TrainerLayout({
       </div>
 
       {/* Mobile-only headerContext strip when present */}
-      {headerContext && <div className="sm:hidden">{headerContext}</div>}
+      {headerContext && <div className="sm:hidden shrink-0">{headerContext}</div>}
 
       {/* Optional Context Bar */}
-      {contextBar && <div>{contextBar}</div>}
+      {contextBar && <div className="shrink-0">{contextBar}</div>}
 
       {/* Optional Inline Desktop Filters */}
-      {desktopFilters && <div className="hidden md:block">{desktopFilters}</div>}
+      {desktopFilters && <div className="hidden md:block shrink-0">{desktopFilters}</div>}
 
       {/* Optional Top Banner (errors, warnings, mode tabs) */}
-      {topBanner && <div>{topBanner}</div>}
+      {topBanner && <div className="shrink-0">{topBanner}</div>}
 
       {/* Zero-Scroll 2-Column Desktop Cockpit / Stacked Mobile Layout */}
       <div
-        className={`grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] ${desktopGridRowsClass} gap-2.5 md:gap-4 md:h-[calc(100svh-8.75rem)] items-stretch`}
+        className={`grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] ${desktopGridRowsClass} gap-2.5 md:gap-3.5 md:flex-1 md:min-h-0 items-stretch`}
       >
         {/* Chessboard (Left Column, full height on desktop) */}
         <div
           className={`md:col-start-1 md:row-start-1 ${
-            hideFeedbackOnDesktop ? 'md:row-span-2' : 'md:row-span-3'
+            !hasDesktopFeedback ? 'md:row-span-2' : 'md:row-span-3'
           } flex flex-col items-center justify-center min-w-0`}
         >
           <div className="w-full">{board}</div>
         </div>
 
         {/* Feedback & Notes Strip (Directly below board on mobile; TOP-RIGHT beside board on desktop) */}
-        <div
-          aria-live="polite"
-          aria-atomic="true"
-          className={`md:col-start-2 md:row-start-1 min-w-0 ${
-            hideFeedbackOnDesktop
-              ? 'md:hidden'
-              : expandFeedbackOnDesktop
-                ? 'min-h-0 flex flex-col'
-                : ''
-          }`}
-        >
-          {feedbackStrip}
-        </div>
+        {feedbackStrip && (
+          <div
+            aria-live="polite"
+            aria-atomic="true"
+            className={`md:col-start-2 md:row-start-1 min-w-0 ${
+              hideFeedbackOnDesktop
+                ? 'md:hidden'
+                : expandFeedbackOnDesktop
+                  ? 'min-h-0 flex flex-col'
+                  : ''
+            }`}
+          >
+            {feedbackStrip}
+          </div>
+        )}
 
         {/* Side Panel (Middle of right column on desktop; stretches when needed or stays compact) */}
         {sidePanel && (
           <div
             className={`md:col-start-2 min-h-0 flex flex-col ${
-              hideFeedbackOnDesktop ? 'md:row-start-1' : 'md:row-start-2'
+              !hasDesktopFeedback ? 'md:row-start-1' : 'md:row-start-2'
             }`}
           >
             {sidePanel}
@@ -175,7 +178,7 @@ export function TrainerLayout({
         {/* Action Bar (Fixed bottom thumb bar on mobile; bottom-right anchored card on desktop) */}
         <div
           className={`fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface/95 px-3 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-xs md:static md:col-start-2 ${
-            hideFeedbackOnDesktop ? 'md:row-start-2' : 'md:row-start-3'
+            !hasDesktopFeedback ? 'md:row-start-2' : 'md:row-start-3'
           } md:rounded-2xl md:border md:border-border md:bg-surface md:p-2.5 md:backdrop-blur-none`}
         >
           <div className="mx-auto max-w-[1520px]">{actionBar}</div>

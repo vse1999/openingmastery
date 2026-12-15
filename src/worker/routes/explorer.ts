@@ -4,7 +4,7 @@ import type { Env } from '../env';
 import { getDb } from '../db/client';
 import { explorerCache } from '../db/schema';
 import { explorerQuerySchema } from '@shared/validation';
-import { normalizeFenKey } from '@shared/hash';
+import { canonicalizeFenKey } from '@shared/hash';
 import type { ExplorerMoveStat, ExplorerResponse } from '@shared/types';
 
 export const explorerRoutes = new Hono<{ Bindings: Env }>();
@@ -34,7 +34,7 @@ explorerRoutes.get('/', async (c) => {
   }
 
   const { db: dbType, fen } = parsed.data;
-  const cacheKey = `${dbType}:${normalizeFenKey(fen)}`;
+  const cacheKey = `${dbType}:${canonicalizeFenKey(fen)}`;
   const now = Date.now();
   const drizzleDb = getDb(c.env.DB);
 

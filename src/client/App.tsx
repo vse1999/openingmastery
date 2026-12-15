@@ -34,7 +34,7 @@ export function App() {
         <BrowserRouter>
           <Layout>
             <Suspense
-              fallback={<div className="py-16 text-center text-sm text-slate-400">Loading...</div>}
+              fallback={<div className="py-16 text-center text-sm text-fg-muted">Loading...</div>}
             >
               <Routes>
                 <Route path="/" element={<DashboardPage />} />

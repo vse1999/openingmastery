@@ -108,10 +108,12 @@ export interface OutboxTransport {
     chapterIdx: number;
     lineId: string;
     cards: OutboxCardPayload[];
+    reviewedAt?: number;
   }): Promise<{ ok: boolean; savedCards: number }>;
   completeReview(payload: {
     courseId: string;
     cards: OutboxCardPayload[];
+    reviewedAt?: number;
   }): Promise<{ ok: boolean; savedCards: number }>;
   recordPuzzleResult(payload: {
     courseId: string;
@@ -119,7 +121,8 @@ export interface OutboxTransport {
     rating: number;
     statsCourseId?: string;
     logId: string;
-  }): Promise<{ ok: boolean; stats: PuzzleStats }>;
+    reviewedAt?: number;
+  }): Promise<{ ok: boolean; stats?: PuzzleStats }>;
   applyGameEvidence?(payload: {
     courseId: string;
     card: OutboxCardPayload;
@@ -149,7 +152,7 @@ export interface TrainingOutbox {
   ): Promise<OutboxEntry>;
   enqueuePuzzleResult(
     input: PuzzleResultInput,
-    onSuccess?: (res: { ok: boolean; stats: PuzzleStats }) => void,
+    onSuccess?: (res: { ok: boolean; stats?: PuzzleStats }) => void,
   ): Promise<OutboxEntry>;
   enqueueGameEvidence(
     input: GameEvidenceInput,
@@ -325,7 +328,7 @@ function defaultGenerateId(): string {
 const defaultTransport: OutboxTransport = {
   completeLine: (payload) => api.completeLine(payload),
   completeReview: (payload) => api.completeReview(payload),
-  recordPuzzleResult: (payload) => api.recordPuzzleResult(payload),
+  recordPuzzleResult: (payload) => api.recordPuzzleResult(payload, { skipStats: true }),
   async applyGameEvidence(payload) {
     const res = await fetch('/api/training/game-evidence', {
       method: 'POST',
@@ -419,11 +422,11 @@ export function createTrainingOutbox(options: CreateTrainingOutboxOptions = {}):
   const executeEntry = async (entry: OutboxEntry): Promise<unknown> => {
     switch (entry.type) {
       case 'complete-line':
-        return transport.completeLine(entry.payload);
+        return transport.completeLine({ ...entry.payload, reviewedAt: entry.createdAt });
       case 'complete-review':
-        return transport.completeReview(entry.payload);
+        return transport.completeReview({ ...entry.payload, reviewedAt: entry.createdAt });
       case 'puzzle-result':
-        return transport.recordPuzzleResult(entry.payload);
+        return transport.recordPuzzleResult({ ...entry.payload, reviewedAt: entry.createdAt });
       case 'game-evidence':
         if (!transport.applyGameEvidence) {
           throw new Error('applyGameEvidence transport is not configured');
@@ -535,6 +538,7 @@ export function createTrainingOutbox(options: CreateTrainingOutboxOptions = {}):
     // Serialize enqueues to guarantee strict FIFO order even when fired synchronously
     enqueueChain = enqueueChain
       .then(async () => {
+        api.invalidateBootstrapDashboard();
         const entry = await store.enqueue({ ...mutation, createdAt: Date.now() });
         if (onSuccess) {
           callbacks.set(entry.seq, onSuccess as (res: unknown) => void);

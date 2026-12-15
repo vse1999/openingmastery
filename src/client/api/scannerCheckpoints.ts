@@ -162,8 +162,19 @@ export class IndexedDbCheckpointStore implements CheckpointStore {
     const db = await this.openDb();
     if (!db) return this.fallback.listCompletedGameIds();
 
-    const all = await this.readAll(db);
-    return all.map((rec) => rec.gameId);
+    try {
+      return await new Promise<string[]>((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.getAllKeys();
+        req.onsuccess = () => {
+          resolve(Array.isArray(req.result) ? req.result.map((k) => String(k)) : []);
+        };
+        req.onerror = () => resolve([]);
+      });
+    } catch {
+      return [];
+    }
   }
 
   async markFlushed(gameIds: string[]): Promise<void> {
@@ -173,17 +184,20 @@ export class IndexedDbCheckpointStore implements CheckpointStore {
       return;
     }
 
-    const idSet = new Set(gameIds);
-    const all = await this.readAll(db);
-    const toUpdate = all.filter((rec) => idSet.has(rec.gameId) && !rec.flushed);
-    if (toUpdate.length === 0) return;
+    if (gameIds.length === 0) return;
 
     try {
       await new Promise<void>((resolve) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        for (const rec of toUpdate) {
-          store.put({ ...rec, flushed: true });
+        for (const id of gameIds) {
+          const req = store.get(id);
+          req.onsuccess = () => {
+            const rec = req.result as GameAnalysisCheckpoint | undefined;
+            if (rec && !rec.flushed) {
+              store.put({ ...rec, flushed: true });
+            }
+          };
         }
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
@@ -237,6 +251,8 @@ export interface ScannerCheckpointer {
   flush(): Promise<FlushBatchResult | null>;
 }
 
+const MAX_UPLOAD_GAMES_PER_BATCH = 25;
+
 export function createScannerCheckpointer(
   options: CreateScannerCheckpointerOptions = {},
 ): ScannerCheckpointer {
@@ -249,42 +265,56 @@ export function createScannerCheckpointer(
   const uploadBatch = options.uploadBatch ?? ((payload) => api.uploadAnalysisBatch(payload));
 
   let batchSeq = 0;
+  let flushPromise: Promise<FlushBatchResult | null> | null = null;
 
-  async function flush(): Promise<FlushBatchResult | null> {
+  async function runFlush(): Promise<FlushBatchResult | null> {
     const pending = await store.listPendingFlush();
     if (pending.length === 0) return null;
 
-    batchSeq++;
-    const batchId = `batch-${Date.now()}-${batchSeq}-${pending.length}`;
-    const bundleData = {
-      batchId,
-      games: pending.map((g) => ({
-        gameId: g.gameId,
-        analysisVersion: g.analysisVersion,
-        plies: g.plies,
-      })),
-    };
-    const bundleGzipBase64 = await compressJsonToGzipBase64(bundleData);
+    let lastResult: FlushBatchResult | null = null;
+    for (let i = 0; i < pending.length; i += MAX_UPLOAD_GAMES_PER_BATCH) {
+      const slice = pending.slice(i, i + MAX_UPLOAD_GAMES_PER_BATCH);
+      batchSeq++;
+      const batchId = `batch-${Date.now()}-${batchSeq}-${slice.length}`;
+      const bundleData = {
+        batchId,
+        games: slice.map((g) => ({
+          gameId: g.gameId,
+          analysisVersion: g.analysisVersion,
+          plies: g.plies,
+        })),
+      };
+      const bundleGzipBase64 = await compressJsonToGzipBase64(bundleData);
 
-    const payload: AnalysisBatchPayload = {
-      batchId,
-      bundleGzipBase64,
-      games: pending.map((g) => ({
-        gameId: g.gameId,
-        analysisVersion: g.analysisVersion,
-        maxAdvantageCp: g.maxAdvantageCp,
-        minAdvantageCp: g.minAdvantageCp,
-        mistakes: g.mistakes,
-      })),
-    };
+      const payload: AnalysisBatchPayload = {
+        batchId,
+        bundleGzipBase64,
+        games: slice.map((g) => ({
+          gameId: g.gameId,
+          analysisVersion: g.analysisVersion,
+          maxAdvantageCp: g.maxAdvantageCp,
+          minAdvantageCp: g.minAdvantageCp,
+          mistakes: g.mistakes,
+        })),
+      };
 
-    await uploadBatch(payload);
-    const gameIds = pending.map((g) => g.gameId);
-    await store.markFlushed(gameIds);
+      await uploadBatch(payload);
+      const gameIds = slice.map((g) => g.gameId);
+      await store.markFlushed(gameIds);
 
-    const result: FlushBatchResult = { batchId, gameIds };
-    options.onFlush?.(result);
-    return result;
+      lastResult = { batchId, gameIds };
+      options.onFlush?.(lastResult);
+    }
+
+    return lastResult;
+  }
+
+  function flush(): Promise<FlushBatchResult | null> {
+    if (flushPromise) return flushPromise;
+    flushPromise = runFlush().finally(() => {
+      flushPromise = null;
+    });
+    return flushPromise;
   }
 
   return {

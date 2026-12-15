@@ -550,3 +550,168 @@ describe('platformSync — Window.fetch receiver binding', () => {
     }
   });
 });
+
+describe('Incremental sync, checkpoint mutex & Tier-0 blunder safety', () => {
+  it('fetchChessComGames skips archives older than sinceMs even with empty cachedArchiveEtas', async () => {
+    const oldArchive = 'https://api.chess.com/pub/player/alice/games/2024/01';
+    const currentArchive = 'https://api.chess.com/pub/player/alice/games/2025/03';
+    const requested: string[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith('/games/archives')) {
+        return makeResponse(JSON.stringify({ archives: [oldArchive, currentArchive] }));
+      }
+      return makeResponse(JSON.stringify({ games: [] }));
+    });
+
+    const sinceMs = Date.UTC(2025, 2, 1); // 2025-03-01
+    await fetchChessComGames({
+      username: 'Alice',
+      sinceMs,
+      fetchImpl: fetchMock,
+      nowMs: Date.UTC(2025, 2, 15),
+    });
+
+    expect(requested).toEqual([
+      'https://api.chess.com/pub/player/Alice/games/archives',
+      currentArchive,
+    ]);
+  });
+
+  it('scannerCheckpoints coalesces concurrent flushes and chunks >25 games per batch', async () => {
+    const store = new MemoryCheckpointStore();
+    const batches: number[] = [];
+    const checkpointer = createScannerCheckpointer({
+      store,
+      flushBatchSize: 2,
+      uploadBatch: async (payload) => {
+        await new Promise((r) => setTimeout(r, 15));
+        batches.push(payload.games.length);
+      },
+    });
+
+    await Promise.all([
+      checkpointer.recordGame({
+        gameId: 'c1',
+        analysisVersion: 1,
+        maxAdvantageCp: 0,
+        minAdvantageCp: 0,
+        plies: [],
+        mistakes: [],
+      }),
+      checkpointer.recordGame({
+        gameId: 'c2',
+        analysisVersion: 1,
+        maxAdvantageCp: 0,
+        minAdvantageCp: 0,
+        plies: [],
+        mistakes: [],
+      }),
+      checkpointer.recordGame({
+        gameId: 'c3',
+        analysisVersion: 1,
+        maxAdvantageCp: 0,
+        minAdvantageCp: 0,
+        plies: [],
+        mistakes: [],
+      }),
+    ]);
+    await checkpointer.flush();
+    expect(batches.reduce((a, b) => a + b, 0)).toBe(3);
+
+    // 60 pending games flush in <= 25-game chunks
+    const bulkStore = new MemoryCheckpointStore();
+    const bulkBatches: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      await bulkStore.saveGameCheckpoint({
+        gameId: `bulk-${i}`,
+        analysisVersion: 1,
+        maxAdvantageCp: 0,
+        minAdvantageCp: 0,
+        plies: [],
+        mistakes: [],
+        completedAt: i,
+        flushed: false,
+      });
+    }
+    const bulkCp = createScannerCheckpointer({
+      store: bulkStore,
+      uploadBatch: async (payload) => {
+        bulkBatches.push(payload.games.length);
+      },
+    });
+    await bulkCp.flush();
+    expect(bulkBatches).toEqual([25, 25, 10]);
+  });
+
+  it('runGameAnalysisPool skips alreadyAnalyzedIds with 0 engine calls and resolves true bestUci on Tier-0 blunders', async () => {
+    const engineCalls: string[] = [];
+    const games: ParsedPlatformGame[] = [
+      {
+        id: 'already-done',
+        platform: 'lichess',
+        sourceVerified: true,
+        endTime: 2000,
+        timeClass: 'blitz',
+        playerColor: 'white',
+        playerElo: 1500,
+        oppElo: 1500,
+        result: 1,
+        expectedScore: 0.5,
+        eco: 'C20',
+        pgn: '1. e4 e5 *',
+        movesUci: ['e2e4', 'e7e5'],
+      },
+    ];
+
+    const skippedRes = await runGameAnalysisPool({
+      games,
+      alreadyAnalyzedIds: new Set(['already-done']),
+      checkpointer: createScannerCheckpointer({ store: new MemoryCheckpointStore() }),
+      engineRunner: async (input) => {
+        engineCalls.push(input.fen);
+        return { lines: [] };
+      },
+    });
+    expect(skippedRes.analyzedCount).toBe(0);
+    expect(skippedRes.skippedCount).toBe(1);
+    expect(engineCalls).toHaveLength(0);
+
+    // Tier-0 blunder where Tier-2 is disabled (tier2TriggerWinPctDrop=999) still resolves true bestUci != playedUci
+    const mistakes: string[] = [];
+    await runGameAnalysisPool({
+      games: [{ ...games[0]!, id: 'tier0-blunder' }],
+      tier2TriggerWinPctDrop: 999,
+      checkpointer: createScannerCheckpointer({
+        store: new MemoryCheckpointStore(),
+        uploadBatch: async () => {},
+      }),
+      fetchBookEvals: async () => ({
+        'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -': {
+          fenKey: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -',
+          cp: 20,
+          mate: null,
+          depth: 24,
+          source: 'tier0',
+        },
+        'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -': {
+          fenKey: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -',
+          cp: -400,
+          mate: null,
+          depth: 24,
+          source: 'tier0',
+        },
+      }),
+      engineRunner: async () => ({
+        lines: [{ multipv: 1, scoreCp: 25, scoreMate: null, pvUci: ['d2d4', 'd7d5'] }],
+      }),
+      onGameComplete: (cp) => {
+        for (const m of cp.mistakes) mistakes.push(m.bestUci);
+      },
+    });
+
+    expect(mistakes).toEqual(['d2d4']);
+  });
+});

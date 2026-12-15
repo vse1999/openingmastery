@@ -48,7 +48,7 @@ export function buildDashboardQueries(
   now: number = Date.now(),
 ): D1PreparedStatement[] {
   const offsetMs = tzOffsetMinutes * 60_000;
-  const thirtyOneDaysAgo = now - 31 * 24 * 60 * 60 * 1000;
+  const streakWindowAgo = now - 400 * 24 * 60 * 60 * 1000;
 
   return [
     d1.prepare(
@@ -64,9 +64,8 @@ export function buildDashboardQueries(
       )
       .bind(now),
     d1.prepare(
-      `SELECT course_id AS courseId, count(*) AS total, sum(case when rating >= 3 then 1 else 0 end) AS correct
-       FROM review_log
-       GROUP BY course_id`,
+      `SELECT course_id AS courseId, total_reviews AS total, correct_reviews AS correct
+       FROM course_stats`,
     ),
     d1
       .prepare(
@@ -77,7 +76,7 @@ export function buildDashboardQueries(
          WHERE timestamp >= ?
          GROUP BY day`,
       )
-      .bind(offsetMs, thirtyOneDaysAgo),
+      .bind(offsetMs, streakWindowAgo),
   ];
 }
 
@@ -112,11 +111,15 @@ export function buildDashboardFromResults(
 
   let globalTotal = 0;
   let globalCorrect = 0;
+  const activeDays = new Set<string>();
 
   for (const row of dailyAggRows) {
+    const total = Number(row.total);
+    if (total > 0) {
+      activeDays.add(row.day);
+    }
     const bucket = dayBuckets.get(row.day);
     if (!bucket) continue;
-    const total = Number(row.total);
     const correct = Number(row.correct ?? 0);
     bucket.total += total;
     bucket.correct += correct;
@@ -132,13 +135,13 @@ export function buildDashboardFromResults(
     accuracy: b.total > 0 ? Math.round((b.correct / b.total) * 100) : null,
   }));
 
-  // Compute current daily streak ending today or yesterday
+  // Compute current daily streak ending today or yesterday (up to 400-day window)
   let currentStreak = 0;
-  for (let i = heatmap.length - 1; i >= 0; i--) {
-    const day = heatmap[i]!;
-    if (day.count > 0) {
+  for (let i = 0; i < 400; i++) {
+    const d = formatDateWithOffset(now - i * 24 * 60 * 60 * 1000, tzOffsetMinutes);
+    if (activeDays.has(d)) {
       currentStreak++;
-    } else if (i === heatmap.length - 1) {
+    } else if (i === 0) {
       // Today has 0 so far; check yesterday
       continue;
     } else {

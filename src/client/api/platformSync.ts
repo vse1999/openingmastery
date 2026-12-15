@@ -23,6 +23,8 @@ export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promis
 export interface FetchLichessGamesOptions {
   username: string;
   sinceMs?: number;
+  overlapWindowMs?: number;
+  knownGameIds?: ReadonlySet<string>;
   maxGames?: number;
   timeClasses?: TimeClass[];
   onProgress?: (info: SyncProgressInfo) => void;
@@ -39,6 +41,7 @@ export interface FetchLichessGamesResult {
 
 export interface FetchChessComGamesOptions {
   username: string;
+  sinceMs?: number;
   cachedArchiveEtas?: Record<string, string | null | undefined>;
   timeClasses?: TimeClass[];
   onProgress?: (info: SyncProgressInfo) => void;
@@ -53,6 +56,7 @@ export interface FetchChessComGamesResult {
   games: ParsedPlatformGame[];
   archiveEtas: Record<string, string>;
   currentMonthEtag: string | null;
+  lastSyncMs: number | null;
 }
 
 const DEFAULT_RETRY_AFTER_SEC = 60;
@@ -197,6 +201,8 @@ export async function fetchLichessGames(
   const {
     username,
     sinceMs = 0,
+    overlapWindowMs = 0,
+    knownGameIds,
     maxGames = 200,
     timeClasses,
     onProgress,
@@ -206,6 +212,9 @@ export async function fetchLichessGames(
     maxRetries = DEFAULT_MAX_RETRIES,
   } = options;
 
+  const effectiveSinceMs =
+    sinceMs > 0 && overlapWindowMs > 0 ? Math.max(0, sinceMs - overlapWindowMs) : sinceMs;
+
   const perfTypeParam =
     timeClasses && timeClasses.length > 0
       ? `&perfType=${encodeURIComponent(timeClasses.join(','))}`
@@ -213,7 +222,7 @@ export async function fetchLichessGames(
 
   const url =
     `https://lichess.org/api/games/user/${encodeURIComponent(username)}` +
-    `?since=${sinceMs}&max=${maxGames}&pgnInJson=true&clocks=true&evals=true&opening=true${perfTypeParam}`;
+    `?since=${effectiveSinceMs}&max=${maxGames}&pgnInJson=true&opening=true${perfTypeParam}`;
 
   const res = await fetchWithRateLimitRetry(
     url,
@@ -251,7 +260,7 @@ export async function fetchLichessGames(
 
     if (!item.id) return;
     const gameId = `lichess:${item.id}`;
-    if (deduped.has(gameId)) return;
+    if (deduped.has(gameId) || knownGameIds?.has(gameId)) return;
 
     const timeClass = normalizeTimeClass(item.speed);
     if (allowedClasses && !allowedClasses.has(timeClass)) {
@@ -405,6 +414,7 @@ export async function fetchChessComGames(
 ): Promise<FetchChessComGamesResult> {
   const {
     username,
+    sinceMs = 0,
     cachedArchiveEtas = {},
     timeClasses,
     onProgress,
@@ -414,6 +424,10 @@ export async function fetchChessComGames(
     maxRetries = DEFAULT_MAX_RETRIES,
     nowMs = Date.now(),
   } = options;
+
+  const sinceDate = sinceMs > 0 ? new Date(sinceMs) : null;
+  const sinceYear = sinceDate ? sinceDate.getUTCFullYear() : 0;
+  const sinceMonth = sinceDate ? sinceDate.getUTCMonth() + 1 : 0;
 
   const archivesUrl = `https://api.chess.com/pub/player/${encodeURIComponent(username)}/games/archives`;
   const archivesRes = await fetchWithRateLimitRetry(
@@ -441,8 +455,20 @@ export async function fetchChessComGames(
   const deduped = new Map<string, ParsedPlatformGame>();
   const archiveEtas: Record<string, string> = {};
   let currentMonthEtag: string | null = null;
+  let newestEndTimeMs: number | null = null;
 
   for (const archiveUrl of archives) {
+    if (sinceMs > 0) {
+      const ymMatch = /\/(\d{4})\/(\d{2})$/.exec(archiveUrl);
+      if (ymMatch) {
+        const archYear = Number(ymMatch[1]);
+        const archMonth = Number(ymMatch[2]);
+        if (archYear < sinceYear || (archYear === sinceYear && archMonth < sinceMonth)) {
+          continue;
+        }
+      }
+    }
+
     const isCurrentMonth = archiveUrl.endsWith(currentMonthSuffix);
     const cachedValue = cachedArchiveEtas[archiveUrl];
 
@@ -515,6 +541,12 @@ export async function fetchChessComGames(
       const endTime = normalizeEndTimeMs(
         typeof item.end_time === 'number' ? item.end_time * 1000 : 0,
       );
+      if (sinceMs > 0 && endTime > 0 && endTime <= sinceMs) {
+        continue;
+      }
+      if (newestEndTimeMs === null || endTime > newestEndTimeMs) {
+        newestEndTimeMs = endTime;
+      }
       const pgn = item.pgn?.trim() || '*';
       const movesUci = item.pgn ? extractMovesUciFromPgn(item.pgn) : [];
 
@@ -547,6 +579,7 @@ export async function fetchChessComGames(
     games: Array.from(deduped.values()),
     archiveEtas,
     currentMonthEtag,
+    lastSyncMs: newestEndTimeMs,
   };
 }
 

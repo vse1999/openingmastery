@@ -99,20 +99,57 @@ async function hmacSign(secret: string, message: string): Promise<Uint8Array> {
   return new Uint8Array(sig);
 }
 
+export async function getSessionGeneration(db: D1Database | undefined): Promise<number> {
+  if (!db || typeof db.prepare !== 'function') return 0;
+  try {
+    const row = await db
+      .prepare(`SELECT value FROM settings WHERE key = '__session_gen'`)
+      .first<{ value: string }>();
+    if (!row?.value) return 0;
+    const n = Number(row.value);
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function createSessionToken(
   secret: string,
   ttlSeconds: number = SESSION_TTL_SECONDS,
+  generation: number = 0,
 ): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const sig = await hmacSign(secret, `om-session:${exp}`);
-  return `${exp}.${uint8ArrayToBase64Url(sig)}`;
+  const sig = await hmacSign(secret, `om-session:v${generation}:${exp}`);
+  return `v${generation}.${exp}.${uint8ArrayToBase64Url(sig)}`;
 }
 
-export async function verifySessionToken(token: string, secret: string): Promise<boolean> {
-  const dotIdx = token.indexOf('.');
-  if (dotIdx <= 0) return false;
-  const expStr = token.slice(0, dotIdx);
-  const sigB64 = token.slice(dotIdx + 1);
+export async function verifySessionToken(
+  token: string,
+  secret: string,
+  expectedGeneration: number = 0,
+): Promise<boolean> {
+  const parts = token.split('.');
+  let gen = 0;
+  let expStr: string;
+  let sigB64: string;
+  let messagePrefix: string;
+
+  if (parts.length === 3 && parts[0]?.startsWith('v')) {
+    const parsedGen = Number(parts[0].slice(1));
+    if (!Number.isInteger(parsedGen) || parsedGen < 0) return false;
+    gen = parsedGen;
+    expStr = parts[1]!;
+    sigB64 = parts[2]!;
+    messagePrefix = `om-session:v${gen}:${expStr}`;
+  } else if (parts.length === 2) {
+    expStr = parts[0]!;
+    sigB64 = parts[1]!;
+    messagePrefix = `om-session:${expStr}`;
+  } else {
+    return false;
+  }
+
+  if (gen !== expectedGeneration) return false;
   if (!/^\d+$/.test(expStr) || !sigB64) return false;
 
   const exp = Number(expStr);
@@ -121,12 +158,31 @@ export async function verifySessionToken(token: string, secret: string): Promise
   }
 
   try {
-    const expectedSig = await hmacSign(secret, `om-session:${exp}`);
+    const expectedSig = await hmacSign(secret, messagePrefix);
     const actualSig = base64UrlToUint8Array(sigB64);
     return timingSafeEqual(expectedSig, actualSig);
   } catch {
     return false;
   }
+}
+
+export function isCrossSiteRequest(headers: Headers, requestUrl: string): boolean {
+  const secFetchSite = headers.get('Sec-Fetch-Site')?.trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return true;
+  }
+  const origin = headers.get('Origin')?.trim();
+  if (origin) {
+    try {
+      const reqOrigin = new URL(requestUrl).origin;
+      if (origin !== reqOrigin) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function extractCookie(headers: Headers, name: string): string | null {
@@ -274,8 +330,14 @@ export const accessAuthMiddleware: MiddlewareHandler<{ Bindings: Env }> = async 
 
   const appPassword = c.env.APP_PASSWORD?.trim();
   if (appPassword) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)) {
+      if (isCrossSiteRequest(c.req.raw.headers, c.req.url)) {
+        return c.json({ error: 'Cross-site request blocked' }, 403);
+      }
+    }
     const token = extractCookie(c.req.raw.headers, SESSION_COOKIE_NAME);
-    if (!token || !(await verifySessionToken(token, appPassword))) {
+    const gen = await getSessionGeneration(c.env.DB);
+    if (!token || !(await verifySessionToken(token, appPassword, gen))) {
       return c.json({ error: 'Unauthorized', authMode: 'password' }, 401);
     }
     await next();

@@ -65,6 +65,7 @@ export interface GameAnalysisProgress {
 
 export interface RunGameAnalysisPoolOptions {
   games: readonly ParsedPlatformGame[];
+  alreadyAnalyzedIds?: ReadonlySet<string>;
   tier1Nodes?: number;
   tier2Nodes?: number;
   tier2TriggerWinPctDrop?: number;
@@ -369,24 +370,37 @@ export async function runGameAnalysisPool(
       onFlush: onBatchFlushed,
     });
 
+  const sortedGames = [...games].sort((a, b) => b.endTime - a.endTime);
+  const completedIds = await checkpointer.getCompletedGameIds();
+  const pendingGames = sortedGames.filter(
+    (g) => !completedIds.has(g.id) && !options.alreadyAnalyzedIds?.has(g.id),
+  );
+
+  if (pendingGames.length === 0) {
+    return {
+      analyzedCount: 0,
+      skippedCount: games.length,
+      mistakesCount: 0,
+      aborted: Boolean(signal?.aborted),
+    };
+  }
+
+  const effectiveWorkers = Math.min(Math.max(1, workerCount), pendingGames.length);
+
   let ownRunner: ReturnType<typeof createBrowserStockfishRunner> | null = null;
   const runEngine: EngineRunner =
     options.engineRunner ??
     (() => {
-      ownRunner = createBrowserStockfishRunner(workerCount);
+      ownRunner = createBrowserStockfishRunner(effectiveWorkers);
       return ownRunner.run;
     })();
-
-  const sortedGames = [...games].sort((a, b) => b.endTime - a.endTime);
-  const completedIds = await checkpointer.getCompletedGameIds();
-  const pendingGames = sortedGames.filter((g) => !completedIds.has(g.id));
 
   let analyzedCount = 0;
   let mistakesCount = 0;
   let aborted = false;
 
   try {
-    await runPool(pendingGames, workerCount, async (game) => {
+    await runPool(pendingGames, effectiveWorkers, async (game) => {
       if (signal?.aborted) {
         aborted = true;
         return;
@@ -418,7 +432,10 @@ export async function runGameAnalysisPool(
 
       let bookEvals: Record<string, Tier0EvalEntry> = {};
       try {
-        bookEvals = await fetchBookEvals(positions.map((p) => p.fenKey));
+        const openingFens = positions.filter((p) => p.ply <= 24).map((p) => p.fenKey);
+        if (openingFens.length > 0) {
+          bookEvals = await fetchBookEvals(openingFens);
+        }
       } catch {
         bookEvals = {};
       }
@@ -665,6 +682,28 @@ export async function runGameAnalysisPool(
       for (const rec of plyRecords) {
         if (rec.moverColor !== game.playerColor) continue;
         if (rec.winPctDrop < TIER2_TRIGGER_WIN_PCT_DROP) continue;
+
+        if (!rec.bestUci) {
+          try {
+            const fallbackRes = await runEngine({
+              fen: rec.fen,
+              nodes: getNodeBudgetForPosition(tier1Nodes, null),
+              multiPv: 1,
+              hashMb: 16,
+              signal,
+            });
+            const topFallback = fallbackRes.lines[0];
+            if (topFallback?.pvUci[0]) {
+              rec.bestUci = normalizeCastlingUci(rec.fen, topFallback.pvUci[0]);
+              rec.pvUci = topFallback.pvUci;
+            }
+          } catch (err) {
+            if (isAbortError(err)) {
+              aborted = true;
+              return;
+            }
+          }
+        }
 
         const bestUci = rec.bestUci ?? rec.playedUci;
         const afterEval = posEvals[rec.ply];

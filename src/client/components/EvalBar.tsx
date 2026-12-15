@@ -38,7 +38,7 @@ export function EvalBar({ topLine, orientation = 'white', enabled }: EvalBarProp
     <div
       role="meter"
       aria-label={`Position evaluation ${label}`}
-      className="eval-bar-bg relative w-7 shrink-0 self-stretch overflow-hidden rounded-md border border-slate-700 bg-slate-900 select-none"
+      className="eval-bar-bg relative w-7 sm:w-8 shrink-0 self-stretch overflow-hidden rounded-md border border-border-strong bg-slate-900 select-none"
       title={`Evaluation: ${label}`}
     >
       <div
@@ -46,7 +46,7 @@ export function EvalBar({ topLine, orientation = 'white', enabled }: EvalBarProp
         style={{ height: `${whitePct}%` }}
       />
       <span
-        className={`absolute inset-x-0 z-10 text-center text-[9px] font-bold leading-none py-1 ${labelPosClass}`}
+        className={`absolute inset-x-0 z-10 text-center text-[9px] font-bold tabular-nums tracking-tighter leading-none py-1 ${labelPosClass}`}
       >
         {label}
       </span>

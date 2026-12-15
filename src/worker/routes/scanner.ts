@@ -5,6 +5,7 @@ import {
   SYSTEM_MISTAKES_COURSE_ID,
   type ChapterData,
   type ChapterMeta,
+  type CoachReport,
   type CourseColor,
   type CourseIndex,
   type ImportedGameSummary,
@@ -13,6 +14,7 @@ import {
   type MistakeTagId,
   type OpeningFeatureGraph,
   type Platform,
+  type PlayerProfile,
   type RepertoireOutcome,
   type RepertoireReport,
   type TagPrecisionStat,
@@ -29,7 +31,7 @@ import {
   tier2EvalRequestSchema,
 } from '@shared/validation';
 import { TIER0_MIN_DEPTH } from '@shared/eval';
-import { normalizeFenKey, stableHash } from '@shared/hash';
+import { canonicalizeFenKey, stableHash } from '@shared/hash';
 import { buildMistakePuzzleChapter } from '@shared/puzzles';
 import { isTagAutoDisabled } from '@shared/taggers/index';
 import {
@@ -37,6 +39,7 @@ import {
   matchChoiceNodeRecommendations,
   type PlayedEcoStat,
 } from '@shared/recommender/choiceNodeMatcher';
+import { DEFAULT_OPENING_FEATURE_GRAPH } from '@shared/recommender/defaultOpeningGraph';
 import {
   coachRoutes,
   computePlayerProfileFromDb,
@@ -226,6 +229,8 @@ scannerRoutes.post('/sync', async (c) => {
       ).bind(...bindings),
     );
   }
+
+  stmts.push(c.env.DB.prepare(`DELETE FROM player_profile_snapshots`));
 
   await runBatchChunked(c.env.DB, stmts);
 
@@ -433,6 +438,8 @@ scannerRoutes.post('/repertoire-events', async (c) => {
       ).bind(...idSlice),
     );
   }
+
+  stmts.push(c.env.DB.prepare(`DELETE FROM player_profile_snapshots`));
 
   await runBatchChunked(c.env.DB, stmts);
 
@@ -642,7 +649,7 @@ scannerRoutes.get('/book-evals', async (c) => {
 
   const shardToFenKeys = new Map<string, string[]>();
   for (const fen of fenList) {
-    const fenKey = normalizeFenKey(fen);
+    const fenKey = canonicalizeFenKey(fen);
     const prefix = stableHash(fenKey).slice(0, 2);
     const list = shardToFenKeys.get(prefix);
     if (list) {
@@ -758,6 +765,8 @@ scannerRoutes.post('/analysis/batch', async (c) => {
     );
   }
 
+  stmts.push(c.env.DB.prepare(`DELETE FROM player_profile_snapshots`));
+
   await runBatchChunked(c.env.DB, stmts);
 
   return c.json({
@@ -796,25 +805,83 @@ scannerRoutes.post('/tier2-eval', async (c) => {
   );
 });
 
-scannerRoutes.get('/profile', async (c) => {
-  const { profile } = await computePlayerProfileFromDb(c.env.DB);
+interface ProfileSnapshotRow {
+  id: string;
+  computed_at: number;
+  games_count: number;
+  profile_json: string;
+  coach_report_json: string | null;
+}
 
+async function getOrComputeProfileWithSnapshot(
+  db: D1Database,
+  force = false,
+): Promise<{ profile: PlayerProfile; coachReport: CoachReport | null }> {
+  if (!force) {
+    const [latestSnapshot, countRow] = await Promise.all([
+      db
+        .prepare(
+          `SELECT id, computed_at, games_count, profile_json, coach_report_json
+           FROM player_profile_snapshots
+           ORDER BY computed_at DESC
+           LIMIT 1`,
+        )
+        .first<ProfileSnapshotRow>(),
+      db.prepare(`SELECT COUNT(*) AS total FROM imported_games`).first<{ total: number }>(),
+    ]);
+
+    const totalGames = countRow?.total ?? 0;
+    if (latestSnapshot && latestSnapshot.games_count === totalGames) {
+      try {
+        const profile = JSON.parse(latestSnapshot.profile_json) as PlayerProfile;
+        let coachReport: CoachReport | null = null;
+        if (latestSnapshot.coach_report_json) {
+          try {
+            coachReport = JSON.parse(latestSnapshot.coach_report_json) as CoachReport;
+          } catch {
+            coachReport = null;
+          }
+        }
+        return { profile, coachReport };
+      } catch {
+        // Corrupted snapshot JSON: fall through to recompute
+      }
+    }
+  }
+
+  const { profile } = await computePlayerProfileFromDb(db);
   const snapshotId = `snap_${profile.computedAt}_${Math.random().toString(36).slice(2, 8)}`;
-  await c.env.DB.prepare(
-    `INSERT INTO player_profile_snapshots (id, computed_at, games_count, profile_json, coach_report_json, model_version)
-     VALUES (?, ?, ?, ?, NULL, ?)`,
-  )
+  await db
+    .prepare(
+      `INSERT INTO player_profile_snapshots (id, computed_at, games_count, profile_json, coach_report_json, model_version)
+       VALUES (?, ?, ?, ?, NULL, ?)`,
+    )
     .bind(snapshotId, profile.computedAt, profile.gamesCount, JSON.stringify(profile), 'fh-v1')
     .run();
 
-  await c.env.DB.prepare(
-    `DELETE FROM player_profile_snapshots
-     WHERE id NOT IN (
-       SELECT id FROM player_profile_snapshots ORDER BY computed_at DESC LIMIT 20
-     )`,
-  ).run();
+  await db
+    .prepare(
+      `DELETE FROM player_profile_snapshots
+       WHERE id NOT IN (
+         SELECT id FROM player_profile_snapshots ORDER BY computed_at DESC LIMIT 20
+       )`,
+    )
+    .run();
 
+  return { profile, coachReport: null };
+}
+
+scannerRoutes.get('/profile', async (c) => {
+  const force = c.req.query('force') === '1';
+  const { profile } = await getOrComputeProfileWithSnapshot(c.env.DB, force);
   return c.json(profile);
+});
+
+scannerRoutes.get('/mistakes', async (c) => {
+  const rawLimit = Number(c.req.query('limit') ?? '100');
+  const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.trunc(rawLimit))) : 100;
+  const mistakes = await loadMistakeEventsFromDb(c.env.DB, limit);
+  return c.json({ mistakes });
 });
 
 scannerRoutes.post('/mistakes/sync-course', async (c) => {
@@ -998,6 +1065,8 @@ scannerRoutes.post('/mistakes/sync-course', async (c) => {
     );
   }
 
+  stmts.push(c.env.DB.prepare(`DELETE FROM player_profile_snapshots`));
+
   await runBatchChunked(c.env.DB, stmts);
 
   return c.json({
@@ -1029,6 +1098,8 @@ scannerRoutes.post('/tags/:tagEventId/flag', async (c) => {
     .bind(parsed.data.flagged ? 1 : 0, tagEventId)
     .run();
 
+  await c.env.DB.prepare(`DELETE FROM player_profile_snapshots`).run();
+
   const statsRow = await c.env.DB.prepare(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN user_flagged_wrong = 1 THEN 1 ELSE 0 END) AS flagged
@@ -1054,53 +1125,42 @@ scannerRoutes.post('/tags/:tagEventId/flag', async (c) => {
   return c.json(stat);
 });
 
-const EMPTY_OPENING_GRAPH: OpeningFeatureGraph = {
-  version: '1.0.0',
-  studyStatus: 'preregistered-baseline',
-  validated: false,
-  sampleSize: 0,
-  populationTauSq: {
-    color: 0.01,
-    pawn_structure: 0.01,
-    phase: 0.01,
-    choice_node: 0.01,
-  },
-  nodes: [],
-};
-
-scannerRoutes.get('/recommendations', async (c) => {
-  let graph = EMPTY_OPENING_GRAPH;
-  const graphObj = await c.env.BUCKET.get('static/opening-feature-graph.json');
+async function computeRecommendationsForProfile(
+  bucket: R2Bucket,
+  db: D1Database,
+  profile: PlayerProfile,
+) {
+  let graph: OpeningFeatureGraph = DEFAULT_OPENING_FEATURE_GRAPH;
+  const graphObj = await bucket.get('static/opening-feature-graph.json');
   if (graphObj) {
     try {
       graph = (await graphObj.json()) as OpeningFeatureGraph;
     } catch {
-      // Fallback to empty graph
+      // Fallback to bundled graph
     }
   }
 
   const thirtyDaysAgo = Date.now() - 30 * 86_400_000;
-  const throughputRow = await c.env.DB.prepare(
-    `SELECT COUNT(*) AS cnt FROM review_log WHERE timestamp >= ?`,
-  )
+  const throughputRow = await db
+    .prepare(`SELECT COUNT(*) AS cnt FROM review_log WHERE timestamp >= ?`)
     .bind(thirtyDaysAgo)
     .first<{ cnt: number }>();
   const dailyThroughput = (throughputRow?.cnt ?? 0) / 30;
 
-  const diffRow = await c.env.DB.prepare(`SELECT AVG(difficulty) AS avg_diff FROM cards`).first<{
+  const diffRow = await db.prepare(`SELECT AVG(difficulty) AS avg_diff FROM cards`).first<{
     avg_diff: number | null;
   }>();
   const avgDifficulty = diffRow?.avg_diff ?? 5;
   const theoryCapacity = computeTheoryCapacity(dailyThroughput, avgDifficulty);
 
-  const { profile } = await computePlayerProfileFromDb(c.env.DB);
-
-  const ecoRes = await c.env.DB.prepare(
-    `SELECT eco, player_color, COUNT(*) AS games, AVG(result - expected_score) AS residual
-     FROM imported_games
-     WHERE eco IS NOT NULL AND expected_score IS NOT NULL
-     GROUP BY eco, player_color`,
-  ).all<{ eco: string; player_color: string; games: number; residual: number }>();
+  const ecoRes = await db
+    .prepare(
+      `SELECT eco, player_color, COUNT(*) AS games, AVG(result - expected_score) AS residual
+       FROM imported_games
+       WHERE eco IS NOT NULL AND expected_score IS NOT NULL
+       GROUP BY eco, player_color`,
+    )
+    .all<{ eco: string; player_color: string; games: number; residual: number }>();
 
   const playedEcos: PlayedEcoStat[] = (ecoRes.results ?? []).map((r) => ({
     eco: r.eco,
@@ -1116,10 +1176,29 @@ scannerRoutes.get('/recommendations', async (c) => {
     theoryCapacity,
   );
 
-  return c.json({
+  return {
     recommendations,
     theoryCapacity,
     graphVersion: graph.version,
+    studyStatus: graph.studyStatus,
+    validated: graph.validated,
+  };
+}
+
+scannerRoutes.get('/recommendations', async (c) => {
+  const { profile } = await getOrComputeProfileWithSnapshot(c.env.DB);
+  const rec = await computeRecommendationsForProfile(c.env.BUCKET, c.env.DB, profile);
+  return c.json(rec);
+});
+
+scannerRoutes.get('/insights', async (c) => {
+  const force = c.req.query('force') === '1';
+  const { profile, coachReport } = await getOrComputeProfileWithSnapshot(c.env.DB, force);
+  const rec = await computeRecommendationsForProfile(c.env.BUCKET, c.env.DB, profile);
+  return c.json({
+    profile,
+    coachReport,
+    ...rec,
   });
 });
 

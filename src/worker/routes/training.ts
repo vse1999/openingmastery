@@ -5,6 +5,7 @@ import { getDb } from '../db/client';
 import { cards } from '../db/schema';
 import type { CardRecord } from '@shared/types';
 import { completeLineSchema, completeReviewSchema, gameEvidenceSchema } from '@shared/validation';
+import { buildCourseStatsIncrementStmt, clampReviewedAt } from '../db/statsHelper';
 
 export const trainingRoutes = new Hono<{ Bindings: Env }>();
 
@@ -56,14 +57,16 @@ trainingRoutes.post('/complete-line', async (c) => {
     return c.json({ error: 'Invalid complete-line payload', details: parsed.error.flatten() }, 400);
   }
 
-  const { courseId, chapterIdx, lineId, cards: cardList } = parsed.data;
+  const { courseId, chapterIdx, lineId, cards: cardList, reviewedAt } = parsed.data;
   if (!(await courseExists(c.env.DB, courseId))) {
     return c.json({ error: 'Course not found' }, 404);
   }
   const now = Date.now();
+  const reviewTs = clampReviewedAt(reviewedAt, now);
   const stmts: D1PreparedStatement[] = [];
 
   for (const card of cardList) {
+    const logId = card.logId ?? crypto.randomUUID();
     stmts.push(
       c.env.DB.prepare(
         `INSERT INTO cards (id, course_id, fen, uci, san, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review)
@@ -97,11 +100,13 @@ trainingRoutes.post('/complete-line', async (c) => {
       ),
     );
 
+    stmts.push(buildCourseStatsIncrementStmt(c.env.DB, courseId, card.rating, reviewTs, logId));
+
     stmts.push(
       c.env.DB.prepare(
         `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
          VALUES (?, ?, ?, ?, ?, 'learn')`,
-      ).bind(card.logId ?? crypto.randomUUID(), card.id, courseId, card.rating, now),
+      ).bind(logId, card.id, courseId, card.rating, reviewTs),
     );
   }
 
@@ -110,11 +115,11 @@ trainingRoutes.post('/complete-line', async (c) => {
       `INSERT INTO line_progress (id, course_id, chapter_idx, line_id, learned_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(course_id, line_id) DO UPDATE SET learned_at = excluded.learned_at`,
-    ).bind(`${courseId}:${lineId}`, courseId, chapterIdx, lineId, now),
+    ).bind(`${courseId}:${lineId}`, courseId, chapterIdx, lineId, reviewTs),
   );
 
-  for (let i = 0; i < stmts.length; i += 80) {
-    await c.env.DB.batch(stmts.slice(i, i + 80));
+  for (let i = 0; i < stmts.length; i += 75) {
+    await c.env.DB.batch(stmts.slice(i, i + 75));
   }
 
   return c.json({ ok: true, savedCards: cardList.length });
@@ -137,6 +142,9 @@ trainingRoutes.post('/game-evidence', async (c) => {
   if (!existing || existing.lastReview !== baseLastReview) {
     return c.json({ error: 'Stale card state', stale: true }, 409);
   }
+
+  const logId = card.logId ?? crypto.randomUUID();
+  const reviewTs = event.gameEndTime > 0 ? event.gameEndTime : Date.now();
 
   await c.env.DB.batch([
     c.env.DB.prepare(
@@ -176,6 +184,11 @@ trainingRoutes.post('/game-evidence', async (c) => {
       event.fsrsApplied ? 1 : 0,
       event.gameEndTime,
     ),
+    buildCourseStatsIncrementStmt(c.env.DB, courseId, card.rating, reviewTs, logId),
+    c.env.DB.prepare(
+      `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
+       VALUES (?, ?, ?, ?, ?, 'review')`,
+    ).bind(logId, existing.id, courseId, card.rating, reviewTs),
   ]);
 
   return c.json({ ok: true, applied: true });
@@ -188,14 +201,16 @@ trainingRoutes.post('/complete-review', async (c) => {
     return c.json({ error: 'Invalid complete-review payload', details: parsed.error.flatten() }, 400);
   }
 
-  const { courseId, cards: cardList } = parsed.data;
+  const { courseId, cards: cardList, reviewedAt } = parsed.data;
   if (!(await courseExists(c.env.DB, courseId))) {
     return c.json({ error: 'Course not found' }, 404);
   }
   const now = Date.now();
+  const reviewTs = clampReviewedAt(reviewedAt, now);
   const stmts: D1PreparedStatement[] = [];
 
   for (const card of cardList) {
+    const logId = card.logId ?? crypto.randomUUID();
     stmts.push(
       c.env.DB.prepare(
         `INSERT INTO cards (id, course_id, fen, uci, san, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review)
@@ -229,78 +244,19 @@ trainingRoutes.post('/complete-review', async (c) => {
       ),
     );
 
+    stmts.push(buildCourseStatsIncrementStmt(c.env.DB, courseId, card.rating, reviewTs, logId));
+
     stmts.push(
       c.env.DB.prepare(
         `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
          VALUES (?, ?, ?, ?, ?, 'review')`,
-      ).bind(card.logId ?? crypto.randomUUID(), card.id, courseId, card.rating, now),
+      ).bind(logId, card.id, courseId, card.rating, reviewTs),
     );
   }
 
-  for (let i = 0; i < stmts.length; i += 80) {
-    await c.env.DB.batch(stmts.slice(i, i + 80));
+  for (let i = 0; i < stmts.length; i += 75) {
+    await c.env.DB.batch(stmts.slice(i, i + 75));
   }
 
   return c.json({ ok: true, savedCards: cardList.length });
-});
-
-trainingRoutes.post('/game-evidence', async (c) => {
-  const body = await c.req.json().catch(() => null);
-  const parsed = gameEvidenceSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: 'Invalid game-evidence payload', details: parsed.error.flatten() }, 400);
-  }
-
-  const { courseId, card, baseLastReview, event } = parsed.data;
-  const existing = await c.env.DB.prepare(
-    'SELECT id, last_review AS lastReview FROM cards WHERE course_id = ? AND fen = ? AND uci = ?',
-  )
-    .bind(courseId, card.fen, card.uci)
-    .first<{ id: string; lastReview: number | null }>();
-
-  if (!existing || existing.lastReview !== baseLastReview) {
-    return c.json({ error: 'Stale card state', stale: true }, 409);
-  }
-
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `UPDATE cards
-       SET due = ?, stability = ?, difficulty = ?, elapsed_days = ?, scheduled_days = ?,
-           reps = ?, lapses = ?, state = ?, last_review = ?
-       WHERE id = ? AND (last_review IS ? OR (? IS NULL AND last_review IS NULL))`,
-    ).bind(
-      card.due,
-      card.stability,
-      card.difficulty,
-      card.elapsedDays,
-      card.scheduledDays,
-      card.reps,
-      card.lapses,
-      card.state,
-      card.lastReview,
-      existing.id,
-      baseLastReview,
-      baseLastReview,
-    ),
-    c.env.DB.prepare(
-      `INSERT OR IGNORE INTO game_repertoire_events
-         (id, game_id, ply, course_id, chapter_idx, card_id, fen_key, played_uci, expected_uci, outcome, fsrs_applied, game_end_time)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
-      event.id,
-      event.gameId,
-      event.ply,
-      event.courseId,
-      event.chapterIdx,
-      event.cardId,
-      event.fenKey,
-      event.playedUci,
-      event.expectedUci,
-      event.outcome,
-      event.fsrsApplied ? 1 : 0,
-      event.gameEndTime,
-    ),
-  ]);
-
-  return c.json({ ok: true, applied: true });
 });

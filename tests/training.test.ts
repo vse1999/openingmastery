@@ -5,7 +5,7 @@ import {
   normalizeCastlingUci,
   playAnalysisMove,
 } from '../src/shared/analysis';
-import { makeCardId, normalizeFenKey } from '../src/shared/hash';
+import { makeCardId, normalizeFenKey, canonicalizeFenKey } from '../src/shared/hash';
 import { parsePgnCourse } from '../src/shared/pgn';
 import { Rating, rateCardAttempt, scheduleCardReview } from '../src/shared/fsrs';
 import {
@@ -424,5 +424,23 @@ describe('Training & FSRS logic', () => {
     expect(res.length).toBe(50);
     expect(res[0]!.mostOverdueAt).toBe(now - 5000);
     expect(elapsedMs).toBeLessThan(2000);
+  });
+
+  it('canonicalizes castling card IDs (e1g1 == e1h1) and strips pseudo-en-passant targets', () => {
+    const whiteCastleFen = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+    expect(makeCardId('c1', whiteCastleFen, 'e1g1')).toBe(makeCardId('c1', whiteCastleFen, 'e1h1'));
+    expect(makeCardId('c1', whiteCastleFen, 'e1c1')).toBe(makeCardId('c1', whiteCastleFen, 'e1a1'));
+
+    const blackCastleFen = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R b KQkq - 0 4';
+    expect(makeCardId('c1', blackCastleFen, 'e8g8')).toBe(makeCardId('c1', blackCastleFen, 'e8h8'));
+
+    // After 1. e4, no black pawn on d4/f4 -> pseudo-ep e3 is stripped
+    const pseudoEpFen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+    const cleanE4Fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    expect(canonicalizeFenKey(pseudoEpFen)).toBe(normalizeFenKey(cleanE4Fen));
+
+    // Legal en-passant (black pawn on d4, white played e2-e4 -> e3 is legal) is preserved
+    const legalEpFen = 'rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 2';
+    expect(canonicalizeFenKey(legalEpFen)).toBe(normalizeFenKey(legalEpFen));
   });
 });

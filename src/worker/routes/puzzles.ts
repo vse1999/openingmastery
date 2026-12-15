@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Env } from '../env';
 import type { PuzzleStats } from '@shared/types';
 import { puzzleResultSchema } from '@shared/validation';
+import { buildCourseStatsIncrementStmt, clampReviewedAt } from '../db/statsHelper';
 
 export const puzzlesRoutes = new Hono<{ Bindings: Env }>();
 
@@ -146,20 +147,34 @@ puzzlesRoutes.post('/result', async (c) => {
     return c.json({ error: 'Course not found' }, 404);
   }
 
+  const logId = parsed.data.logId ?? crypto.randomUUID();
+  const reviewTs = clampReviewedAt(parsed.data.reviewedAt, Date.now());
+  const courseStatsStmt = buildCourseStatsIncrementStmt(
+    c.env.DB,
+    parsed.data.courseId,
+    parsed.data.rating,
+    reviewTs,
+    logId,
+  );
   const insertStmt = c.env.DB.prepare(
     `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
      VALUES (?, ?, ?, ?, ?, 'puzzle')`,
   ).bind(
-    parsed.data.logId ?? crypto.randomUUID(),
+    logId,
     parsed.data.cardId ?? null,
     parsed.data.courseId,
     parsed.data.rating,
-    Date.now(),
+    reviewTs,
   );
 
+  if (c.req.query('skipStats') === '1') {
+    await c.env.DB.batch([courseStatsStmt, insertStmt]);
+    return c.json({ ok: true });
+  }
+
   const statsStmts = buildPuzzleStatsStatements(c.env.DB, parsed.data.statsCourseId);
-  const results = await c.env.DB.batch([insertStmt, ...statsStmts]);
-  const stats = parsePuzzleStatsResults(results.slice(1));
+  const results = await c.env.DB.batch([courseStatsStmt, insertStmt, ...statsStmts]);
+  const stats = parsePuzzleStatsResults(results.slice(2));
 
   return c.json({ ok: true, stats });
 });

@@ -9,6 +9,7 @@ import type {
   CourseColor,
   CourseNode,
 } from '@shared/types';
+import { isModalOpen } from './useModalDialog';
 import { useSettings } from './useSettings';
 import { useSound } from './useSound';
 
@@ -849,6 +850,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
   // Unified keyboard shortcuts: F flips board, H triggers hint when isUserNext, Left/Right navigate in show phase
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isModalOpen()) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

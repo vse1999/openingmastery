@@ -25,12 +25,12 @@ export function TrainerSkeleton({ label = 'Loading trainer...' }: TrainerSkeleto
       role="status"
       aria-live="polite"
       aria-label={label}
-      className="mx-auto flex w-full max-w-6xl flex-col gap-4"
+      className="flex w-full flex-col gap-3 md:h-[calc(100svh-4.75rem)]"
     >
       <span className="sr-only">{label}</span>
 
       {/* Top bar skeleton */}
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-4 py-3">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-4 py-2.5 shrink-0">
         <div className="flex items-center gap-3">
           <Skeleton className="h-5 w-40" />
           <Skeleton className="hidden h-5 w-20 sm:block" />
@@ -42,14 +42,10 @@ export function TrainerSkeleton({ label = 'Loading trainer...' }: TrainerSkeleto
       </div>
 
       {/* Main trainer workspace skeleton */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 gap-3 md:flex-1 md:min-h-0 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] md:gap-4">
         {/* Board column */}
-        <div className="flex flex-col items-center gap-3">
-          <Skeleton className="aspect-square w-full max-w-[600px] rounded-xl" />
-          <div className="flex w-full max-w-[600px] items-center justify-between gap-2">
-            <Skeleton className="h-9 w-28 rounded-xl" />
-            <Skeleton className="h-9 w-24 rounded-xl" />
-          </div>
+        <div className="flex flex-col items-center justify-center gap-3">
+          <Skeleton className="aspect-square w-full max-w-[min(100%,52svh,460px)] md:max-w-[min(100%,calc(100svh-11rem),560px)] rounded-xl" />
         </div>
 
         {/* Side panel */}

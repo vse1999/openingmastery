@@ -11,8 +11,9 @@ import 'chessground/assets/chessground.base.css';
 import 'chessground/assets/chessground.brown.css';
 import 'chessground/assets/chessground.cburnett.css';
 import '../styles/board-themes.css';
+import '../styles/piece-themes.css';
 import { normalizeCastlingUci } from '@shared/analysis';
-import type { BoardArrow, BoardHighlight } from '@shared/types';
+import type { ArrowColor, BoardArrow, BoardHighlight } from '@shared/types';
 import { useSettings } from '../hooks/useSettings';
 import { PromotionModal } from './PromotionModal';
 
@@ -29,6 +30,7 @@ export interface ChessBoardProps {
   maxSizeClassName?: string;
   onMove?: (uci: string) => void;
   onTapBoard?: () => void;
+  onUserShapesChange?: (arrows: BoardArrow[], highlights: BoardHighlight[]) => void;
 }
 
 const EMPTY_ARROWS: BoardArrow[] = [];
@@ -48,12 +50,15 @@ export const ChessBoard = memo(function ChessBoard({
   maxSizeClassName = 'max-w-[min(68svh,560px)]',
   onMove,
   onTapBoard,
+  onUserShapesChange,
 }: ChessBoardProps) {
   const { settings } = useSettings();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<Api | null>(null);
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
+  const onUserShapesChangeRef = useRef(onUserShapesChange);
+  onUserShapesChangeRef.current = onUserShapesChange;
 
   const [pendingPromo, setPendingPromo] = useState<{
     orig: string;
@@ -152,7 +157,27 @@ export const ChessBoard = memo(function ChessBoard({
         dests: interactive ? dests : EMPTY_DESTS,
         showDests: true,
       },
-      drawable: { enabled: true, visible: true, autoShapes: shapes },
+      drawable: {
+        enabled: true,
+        visible: true,
+        autoShapes: shapes,
+        onChange: (userShapes: DrawShape[]) => {
+          if (!onUserShapesChangeRef.current) return;
+          const nextArrows: BoardArrow[] = [];
+          const nextHighlights: BoardHighlight[] = [];
+          for (const s of userShapes) {
+            const brush = (
+              s.brush === 'red' || s.brush === 'yellow' || s.brush === 'blue' ? s.brush : 'green'
+            ) as ArrowColor;
+            if (s.dest) {
+              nextArrows.push({ orig: s.orig, dest: s.dest, brush });
+            } else {
+              nextHighlights.push({ square: s.orig, brush });
+            }
+          }
+          onUserShapesChangeRef.current(nextArrows, nextHighlights);
+        },
+      },
     });
     apiRef.current = cg;
 

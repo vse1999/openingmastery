@@ -91,6 +91,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
   );
   const [editingChapterIdx, setEditingChapterIdx] = useState<number | null>(null);
   const [chapterTitleDraft, setChapterTitleDraft] = useState('');
+  const [visibleChapterCap, setVisibleChapterCap] = useState(80);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const depthByChapterIdx = useMemo(() => {
@@ -251,6 +252,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
         key={ch.id}
         data-chapter-idx={ch.idx}
         aria-current={active ? 'true' : undefined}
+        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 42px' }}
         className={`rounded-control border-l-2 transition-colors ${
           insideSection ? 'ml-2' : ''
         } ${
@@ -586,7 +588,18 @@ export const ChapterNavigator = memo(function ChapterNavigator({
 
                 {!isCollapsed && (
                   <div className="space-y-1 border-l border-border-strong ml-2.5 pl-1">
-                    {group.chapters.map((ch) => renderChapterRow(ch, true, group.title))}
+                    {(normalizedFilter ? group.chapters : group.chapters.slice(0, visibleChapterCap)).map((ch) =>
+                      renderChapterRow(ch, true, group.title),
+                    )}
+                    {!normalizedFilter && group.chapters.length > visibleChapterCap && (
+                      <button
+                        type="button"
+                        onClick={() => setVisibleChapterCap((c) => c + 80)}
+                        className="w-full py-1.5 text-center text-xs font-medium text-accent-text hover:underline cursor-pointer"
+                      >
+                        Show more chapters ({group.chapters.length - visibleChapterCap} remaining)
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

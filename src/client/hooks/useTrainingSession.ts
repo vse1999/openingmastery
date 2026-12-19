@@ -93,6 +93,7 @@ export interface ComputeLineCompletionInput {
   usedHintForNode: ReadonlySet<string>;
   sessionReviewedCardIds?: ReadonlySet<string>;
   fastEasyEnabled: boolean;
+  desiredRetention?: number;
   now?: Date;
 }
 
@@ -285,6 +286,7 @@ export function computeLineCompletion(input: ComputeLineCompletionInput): LineCo
     usedHintForNode,
     sessionReviewedCardIds,
     fastEasyEnabled,
+    desiredRetention = 0.9,
     now = new Date(),
   } = input;
 
@@ -343,6 +345,7 @@ export function computeLineCompletion(input: ComputeLineCompletionInput): LineCo
       { id: cid, courseId, fen: fenKey, uci: n.uci, san: n.san },
       grade,
       now,
+      desiredRetention,
     );
     updatedCards.push({ ...updatedCard, rating });
   }
@@ -606,6 +609,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
         usedHintForNode,
         sessionReviewedCardIds: sessionReviewedCardIdsRef.current,
         fastEasyEnabled: settings.fastEasyEnabled,
+        desiredRetention: settings.desiredRetention,
       });
 
       const payload: CommitLinePayload<T> = {
@@ -743,6 +747,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     usedHintForNode,
     settings.autoPlayDelayMs,
     settings.fastEasyEnabled,
+    settings.desiredRetention,
     queueIdx,
     lineRepCount,
     commitError,

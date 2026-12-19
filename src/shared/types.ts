@@ -5,7 +5,7 @@ export const MAX_PGN_BYTES = 8 * 1024 * 1024; // 8 MB
 export const SYSTEM_MISTAKES_COURSE_ID = 'sys:my-game-mistakes';
 export type ArrowColor = 'green' | 'red' | 'yellow' | 'blue';
 export type BoardTheme = 'brown' | 'blue' | 'green' | 'slate';
-export type PieceTheme = 'cburnett' | 'merida' | 'alpha';
+export type PieceTheme = 'cburnett' | 'merida' | 'alpha' | 'neo';
 export type ReviewStartMode = 'start' | 'near-due';
 export type TrainingMode = 'learn' | 'review' | 'puzzle';
 export type SiteTheme = 'midnight' | 'obsidian' | 'walnut' | 'royal' | 'light';
@@ -81,6 +81,8 @@ export interface CourseIndex {
   contentVersion?: number;
   puzzleFirstMoveAuto?: boolean;
   treatAsExercises?: boolean;
+  tags?: string[];
+  lichessStudyId?: string | null;
   chapters: ChapterMeta[];
 }
 
@@ -97,6 +99,8 @@ export interface CourseSummary {
   contentVersion?: number;
   puzzleFirstMoveAuto?: boolean;
   treatAsExercises?: boolean;
+  tags?: string[];
+  lichessStudyId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -132,6 +136,10 @@ export interface AppSettings {
   darkMode: boolean;
   siteTheme: SiteTheme;
   designStyle: DesignStyle;
+  desiredRetention: number;
+  hapticsEnabled: boolean;
+  learnMaxDepth: number;
+  sparringRatingBucket: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -148,6 +156,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   darkMode: true,
   siteTheme: 'midnight',
   designStyle: 'studio',
+  desiredRetention: 0.9,
+  hapticsEnabled: true,
+  learnMaxDepth: 0,
+  sparringRatingBucket: 1600,
 };
 
 export interface HeatmapDay {
@@ -156,12 +168,19 @@ export interface HeatmapDay {
   accuracy: number | null;
 }
 
+export interface ForecastDay {
+  date: string; // YYYY-MM-DD
+  dueCount: number;
+}
+
 export interface DashboardStats {
   dueToday: number;
   reviewsToday: number;
   currentStreak: number;
   overallAccuracy: number | null;
   heatmap: HeatmapDay[];
+  forecast?: ForecastDay[];
+  leechCount?: number;
   courses: CourseSummary[];
 }
 
@@ -174,6 +193,14 @@ export interface ExplorerMoveStat {
   averageRating?: number;
 }
 
+export interface ExplorerTopGame {
+  id: string;
+  white: { name: string; rating: number };
+  black: { name: string; rating: number };
+  winner?: 'white' | 'black' | null;
+  year?: number;
+}
+
 export interface ExplorerResponse {
   db: 'masters' | 'lichess';
   fen: string;
@@ -181,6 +208,7 @@ export interface ExplorerResponse {
   draws: number;
   black: number;
   moves: ExplorerMoveStat[];
+  topGames?: ExplorerTopGame[];
 }
 
 export interface PuzzleStats {

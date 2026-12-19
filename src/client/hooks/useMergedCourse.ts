@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { buildMergedCourseTree, type MergedCourseTree } from '@shared/mergedTree';
+import type { MergedCourseTree } from '@shared/mergedTree';
 import type { ChapterData, CourseIndex } from '@shared/types';
 import { api } from '../api/client';
+import { trainingWorkerClient } from '../workers/trainingWorkerClient';
 
 export interface UseMergedCourseResult {
   mergedTree: MergedCourseTree | null;
@@ -21,6 +22,7 @@ export function useMergedCourse(
     chapters: ChapterData[];
     nodeEdits: Record<string, string>;
   } | null>(null);
+  const [mergedTree, setMergedTree] = useState<MergedCourseTree | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +42,6 @@ export function useMergedCourse(
           chapters,
           nodeEdits: editsRes.nodeEdits,
         });
-        setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -62,16 +63,35 @@ export function useMergedCourse(
     return titles;
   }, [courseIndex]);
 
-  const mergedTree = useMemo(() => {
+  useEffect(() => {
     if (!enabled || !courseId || !loadedData || loadedData.courseId !== courseId) {
-      return null;
+      setMergedTree(null);
+      return;
     }
-    return buildMergedCourseTree(
-      courseId,
-      loadedData.chapters,
-      loadedData.nodeEdits,
-      chapterTitles,
-    );
+
+    let cancelled = false;
+    setLoading(true);
+    trainingWorkerClient
+      .buildMergedCourse({
+        courseId,
+        chapters: loadedData.chapters,
+        nodeEdits: loadedData.nodeEdits,
+        chapterTitles,
+      })
+      .then((tree) => {
+        if (cancelled) return;
+        setMergedTree(tree);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Failed to build merged tree');
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [enabled, courseId, loadedData, chapterTitles]);
 
   const updateNodeEditLocal = (nodeId: string, comment: string) => {

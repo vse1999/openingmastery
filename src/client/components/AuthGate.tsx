@@ -68,21 +68,35 @@ export function useAuth() {
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
-  const [checking, setChecking] = useState(true);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [mode, setMode] = useState<AuthMode>('bypass');
+  const [initialCache] = useState(() => {
+    const cachedMode = readLastAuthedMode();
+    const cachedDash = api.getCachedDashboard();
+    if (cachedMode && cachedDash) {
+      return { mode: cachedMode, dash: cachedDash };
+    }
+    return null;
+  });
+
+  const [checking, setChecking] = useState(() => initialCache === null);
+  const [authenticated, setAuthenticated] = useState(() => initialCache !== null);
+  const [mode, setMode] = useState<AuthMode>(() => initialCache?.mode ?? 'bypass');
   const [initialSettings, setInitialSettings] = useState<AppSettings | null>(null);
-  const [initialDashboard, setInitialDashboard] = useState<DashboardStats | null>(null);
+  const [initialDashboard, setInitialDashboard] = useState<DashboardStats | null>(
+    () => initialCache?.dash ?? null,
+  );
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const isFirstCheckRef = useRef(true);
+  const hasOptimisticAuthRef = useRef(initialCache !== null);
 
   const checkStatus = useCallback(async () => {
     const isFirstCheck = isFirstCheckRef.current;
     isFirstCheckRef.current = false;
-    setChecking(true);
+    if (!hasOptimisticAuthRef.current) {
+      setChecking(true);
+    }
     setStatusError(null);
     try {
       const res = await api.getBootstrap(!isFirstCheck);
@@ -91,9 +105,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setInitialSettings(res.settings ?? null);
       setInitialDashboard(res.dashboard ?? null);
       if (res.authenticated) {
+        hasOptimisticAuthRef.current = true;
         writeLastAuthedMode(res.mode);
       } else {
+        hasOptimisticAuthRef.current = false;
         clearLastAuthedMode();
+        api.clearClientCaches();
       }
       if (res.dashboard) {
         api.setCachedDashboard(res.dashboard);
@@ -111,6 +128,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         setInitialDashboard(cachedDash);
         setStatusError(null);
       } else {
+        hasOptimisticAuthRef.current = false;
         setAuthenticated(false);
         setInitialSettings(null);
         setInitialDashboard(null);

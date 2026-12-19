@@ -1,4 +1,5 @@
 import {
+  runBuildMergedCourse,
   runPrepareLearnCourse,
   runPreparePuzzlesCourse,
   runPrepareReviewCourse,
@@ -46,6 +47,16 @@ self.onmessage = (ev: MessageEvent<TrainingWorkerRequest>) => {
         self.postMessage({
           id: req.id,
           type: 'scanGamesRepertoire',
+          ok: true,
+          result,
+        } satisfies TrainingWorkerResponse);
+        break;
+      }
+      case 'buildMergedCourse': {
+        const result = runBuildMergedCourse(req.payload);
+        self.postMessage({
+          id: req.id,
+          type: 'buildMergedCourse',
           ok: true,
           result,
         } satisfies TrainingWorkerResponse);

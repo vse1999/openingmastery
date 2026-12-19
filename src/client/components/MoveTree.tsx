@@ -324,6 +324,7 @@ const LineMoves = memo(function LineMoves({
       elements.push(
         <div
           key={`${main.id}-vars`}
+          style={{ contentVisibility: 'auto' }}
           className={`my-1.5 ml-3 border-l pl-2.5 space-y-1 ${
             hasScratchVar ? 'border-info-text/60' : 'border-border-strong'
           }`}

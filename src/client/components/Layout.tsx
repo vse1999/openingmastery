@@ -12,6 +12,7 @@ import {
   Brain,
   ChevronRight,
   GraduationCap,
+  Keyboard,
   LayoutDashboard,
   LayoutGrid,
   Lock,
@@ -25,9 +26,11 @@ import {
 } from 'lucide-react';
 import type { DesignStyle } from '@shared/types';
 import { useAuth } from './AuthGate';
+import { ShortcutsModal } from './ShortcutsModal';
 import { SyncStatusPill } from './SyncStatusPill';
 import { HeaderThemePicker } from './ThemePicker';
 import { BottomSheet, Button, buttonClasses } from './ui';
+import { isModalOpen } from '../hooks/useModalDialog';
 import { useSettings } from '../hooks/useSettings';
 
 const NAV_ITEMS = [
@@ -121,6 +124,7 @@ interface ShellUtilitiesProps {
   showMobileSettings?: boolean;
   compact?: boolean;
   pickerPlacement?: 'bottom' | 'top';
+  onOpenShortcuts?: () => void;
 }
 
 function ShellUtilities({
@@ -128,12 +132,29 @@ function ShellUtilities({
   showMobileSettings = true,
   compact = false,
   pickerPlacement = 'bottom',
+  onOpenShortcuts,
 }: ShellUtilitiesProps) {
   const { settings, setSiteTheme, setDesignStyle, toggleDarkMode } = useSettings();
   const { mode: authMode, logout } = useAuth();
 
   return (
     <div className="flex items-center gap-1 shrink-0">
+      {onOpenShortcuts && (
+        <Button
+          variant="ghost"
+          size={compact ? 'xs' : 'icon'}
+          onClick={onOpenShortcuts}
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts (?)"
+          className={
+            compact
+              ? 'hidden sm:inline-flex h-6 min-h-0 px-1.5 text-fg-muted'
+              : 'hidden sm:inline-flex text-fg-muted'
+          }
+        >
+          <Keyboard className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} aria-hidden="true" />
+        </Button>
+      )}
       {showMobileSettings && (
         <Link
           to="/settings"
@@ -333,6 +354,20 @@ export function Layout({ children }: { children: ReactNode }) {
   const [focusCount, setFocusCount] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
   const [railPinned, setRailPinned] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isModalOpen()) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      setShortcutsOpen((v) => !v);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const styleId = settings.designStyle;
 
@@ -601,6 +636,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 showMobileSettings={false}
                 compact
                 pickerPlacement="top"
+                onOpenShortcuts={() => setShortcutsOpen(true)}
               />
             </footer>
           </div>
@@ -642,7 +678,10 @@ export function Layout({ children }: { children: ReactNode }) {
                   </span>
                 </Link>
 
-                <ShellUtilities isSettingsActive={isActive('/settings')} />
+                <ShellUtilities
+                  isSettingsActive={isActive('/settings')}
+                  onOpenShortcuts={() => setShortcutsOpen(true)}
+                />
               </div>
 
               {/* Desktop editorial nav row with hairline divider */}
@@ -692,6 +731,7 @@ export function Layout({ children }: { children: ReactNode }) {
             />
           )}
           {moreSheet}
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </div>
       </FocusModeContext.Provider>
     );
@@ -754,7 +794,10 @@ export function Layout({ children }: { children: ReactNode }) {
               </nav>
 
               <div className="flex items-center">
-                <ShellUtilities isSettingsActive={isActive('/settings')} />
+                <ShellUtilities
+                  isSettingsActive={isActive('/settings')}
+                  onOpenShortcuts={() => setShortcutsOpen(true)}
+                />
               </div>
             </div>
           </header>
@@ -776,6 +819,7 @@ export function Layout({ children }: { children: ReactNode }) {
             />
           )}
           {moreSheet}
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </div>
       </FocusModeContext.Provider>
     );
@@ -833,7 +877,10 @@ export function Layout({ children }: { children: ReactNode }) {
               })}
             </nav>
 
-            <ShellUtilities isSettingsActive={isActive('/settings')} />
+            <ShellUtilities
+              isSettingsActive={isActive('/settings')}
+              onOpenShortcuts={() => setShortcutsOpen(true)}
+            />
           </div>
         </header>
 
@@ -854,6 +901,7 @@ export function Layout({ children }: { children: ReactNode }) {
           />
         )}
         {moreSheet}
+        <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       </div>
     </FocusModeContext.Provider>
   );

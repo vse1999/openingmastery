@@ -21,11 +21,18 @@ import {
   type DueLineItem,
   type EnumeratedLine,
 } from '@shared/training';
+import {
+  buildMergedCourseTree,
+  type MergedCourseTree,
+  type MergedNodeMeta,
+  type PositionMoveOption,
+} from '@shared/mergedTree';
 import type {
   CardRecord,
   ChapterData,
   CourseColor,
   CourseIndex,
+  CourseNode,
   GameRepertoireEventRecord,
   ReviewStartMode,
 } from '@shared/types';
@@ -74,6 +81,8 @@ export interface PrepareReviewCourseInput {
   dailyReviewLimit: number;
   nowMs: number;
   reviewStartMode: ReviewStartMode;
+  leechesOnly?: boolean;
+  filterLineIds?: string[];
   drill?: {
     chapterIdx: number;
     nodeId?: string | null;
@@ -130,17 +139,58 @@ export interface ScanGamesRepertoireResult {
   cardUpdates: GameEvidenceCardUpdate[];
 }
 
+export interface BuildMergedCourseInput {
+  courseId: string;
+  chapters: ChapterData[];
+  nodeEdits: Record<string, string>;
+  chapterTitles?: Record<number, string>;
+}
+
+export interface BuildMergedCourseWireResult {
+  root: CourseNode;
+  metaEntries: Array<[string, MergedNodeMeta]>;
+  movesByFenEntries: Array<[string, PositionMoveOption[]]>;
+  includedChapterCount: number;
+  skippedExerciseCount: number;
+  skippedCustomFenCount: number;
+  totalLines: number;
+}
+
+export function deserializeMergedCourseTree(wire: BuildMergedCourseWireResult): MergedCourseTree {
+  const nodeById = new Map<string, { node: CourseNode; parent: CourseNode | null }>();
+  const walk = (node: CourseNode, parent: CourseNode | null) => {
+    nodeById.set(node.id, { node, parent });
+    for (const child of node.children) {
+      walk(child, node);
+    }
+  };
+  walk(wire.root, null);
+
+  return {
+    root: wire.root,
+    metaByNodeId: new Map(wire.metaEntries),
+    nodeById,
+    movesByFenKey: new Map(wire.movesByFenEntries),
+    includedChapterCount: wire.includedChapterCount,
+    skippedExerciseCount: wire.skippedExerciseCount,
+    skippedCustomFenCount: wire.skippedCustomFenCount,
+    totalLines: wire.totalLines,
+  };
+}
+
 export type TrainingWorkerRequest =
   | { id: number; type: 'prepareLearnCourse'; payload: PrepareLearnCourseInput }
   | { id: number; type: 'prepareReviewCourse'; payload: PrepareReviewCourseInput }
   | { id: number; type: 'preparePuzzlesCourse'; payload: PreparePuzzlesCourseInput }
-  | { id: number; type: 'scanGamesRepertoire'; payload: ScanGamesRepertoireInput };
+  | { id: number; type: 'scanGamesRepertoire'; payload: ScanGamesRepertoireInput }
+  | { id: number; type: 'buildMergedCourse'; payload: BuildMergedCourseInput };
 
 export type TrainingWorkerResponse =
   | { id: number; type: 'prepareLearnCourse'; ok: true; result: PrepareLearnCourseWireResult }
   | { id: number; type: 'prepareReviewCourse'; ok: true; result: PrepareReviewCourseWireResult }
   | { id: number; type: 'preparePuzzlesCourse'; ok: true; result: PreparePuzzlesCourseWireResult }
   | { id: number; type: 'scanGamesRepertoire'; ok: true; result: ScanGamesRepertoireResult }
+  | { id: number; type: 'buildMergedCourse'; ok: true; result: BuildMergedCourseWireResult }
   | { id: number; ok: false; error: string };
 
 export function runPrepareLearnCourse(
@@ -198,7 +248,12 @@ export function runPrepareReviewCourse(
   } else {
     const cardsById = new Map<string, CardRecord>();
     for (const card of input.cards) {
-      if (card.courseId === input.courseId) {
+      if (card.courseId !== input.courseId) continue;
+      if (input.leechesOnly) {
+        if (card.lapses >= 4) {
+          cardsById.set(card.id, { ...card, due: 0 });
+        }
+      } else {
         cardsById.set(card.id, card);
       }
     }
@@ -211,7 +266,10 @@ export function runPrepareReviewCourse(
       input.nowMs,
       input.reviewStartMode,
     );
+    const allowedLineIds =
+      input.filterLineIds && input.filterLineIds.length > 0 ? new Set(input.filterLineIds) : null;
     for (const item of due) {
+      if (allowedLineIds && !allowedLineIds.has(item.line.lineId)) continue;
       items.push({ ...item, courseId: input.courseId });
     }
   }
@@ -308,4 +366,24 @@ export function runScanGamesRepertoire(
   });
 
   return { events, cardUpdates };
+}
+
+export function runBuildMergedCourse(
+  input: BuildMergedCourseInput,
+): BuildMergedCourseWireResult {
+  const tree = buildMergedCourseTree(
+    input.courseId,
+    input.chapters,
+    input.nodeEdits,
+    input.chapterTitles,
+  );
+  return {
+    root: tree.root,
+    metaEntries: Array.from(tree.metaByNodeId.entries()),
+    movesByFenEntries: Array.from(tree.movesByFenKey.entries()),
+    includedChapterCount: tree.includedChapterCount,
+    skippedExerciseCount: tree.skippedExerciseCount,
+    skippedCustomFenCount: tree.skippedCustomFenCount,
+    totalLines: tree.totalLines,
+  };
 }

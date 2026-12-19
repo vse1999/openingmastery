@@ -8,7 +8,18 @@ import {
 } from 'ts-fsrs';
 import type { CardRecord } from './types';
 
-const scheduler = fsrs();
+const schedulerCache = new Map<number, ReturnType<typeof fsrs>>();
+
+function getScheduler(desiredRetention: number): ReturnType<typeof fsrs> {
+  const clamped = Math.min(0.97, Math.max(0.75, desiredRetention));
+  const key = Math.round(clamped * 100);
+  let cached = schedulerCache.get(key);
+  if (!cached) {
+    cached = fsrs({ request_retention: key / 100 });
+    schedulerCache.set(key, cached);
+  }
+  return cached;
+}
 
 export { Rating, State };
 
@@ -54,9 +65,10 @@ export function scheduleCardReview(
   meta: { id: string; courseId: string; fen: string; uci: string; san: string },
   grade: Grade,
   now: Date = new Date(),
+  desiredRetention: number = 0.9,
 ): { updatedCard: CardRecord; rating: number } {
   const baseCard = toFsrsCard(existing, now);
-  const result = scheduler.repeat(baseCard, now);
+  const result = getScheduler(desiredRetention).repeat(baseCard, now);
   const item = result[grade];
 
   const updatedCard: CardRecord = {

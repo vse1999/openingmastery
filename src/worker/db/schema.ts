@@ -12,6 +12,8 @@ export const courses = sqliteTable('courses', {
   kind: text('kind').notNull().default('user'),
   puzzleFirstMoveAuto: integer('puzzle_first_move_auto', { mode: 'boolean' }).notNull().default(false),
   treatAsExercises: integer('treat_as_exercises', { mode: 'boolean' }).notNull().default(false),
+  tagsJson: text('tags_json').notNull().default('[]'),
+  lichessStudyId: text('lichess_study_id'),
 });
 
 export const chapters = sqliteTable(
@@ -94,10 +96,12 @@ export const lineProgress = sqliteTable(
     chapterIdx: integer('chapter_idx').notNull(),
     lineId: text('line_id').notNull(),
     learnedAt: integer('learned_at').notNull(),
+    suspended: integer('suspended', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => [
     uniqueIndex('line_progress_course_line_unique').on(table.courseId, table.lineId),
     index('line_progress_course_idx').on(table.courseId),
+    index('line_progress_course_suspended_idx').on(table.courseId, table.suspended),
   ],
 );
 

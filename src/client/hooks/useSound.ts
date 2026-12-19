@@ -60,11 +60,29 @@ function playTone(ctx: AudioContext, kind: SoundKind) {
   }
 }
 
+function triggerHaptic(kind: SoundKind) {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    if (kind === 'capture' || kind === 'check') {
+      navigator.vibrate(10);
+    } else if (kind === 'wrong') {
+      navigator.vibrate([20, 30, 20]);
+    } else if (kind === 'complete') {
+      navigator.vibrate([15, 40, 25]);
+    }
+  } catch {
+    // Ignore vibration errors
+  }
+}
+
 export function useSound() {
   const { settings } = useSettings();
 
   const play = useCallback(
     (kind: SoundKind) => {
+      if (settings.hapticsEnabled) {
+        triggerHaptic(kind);
+      }
       if (!settings.soundEnabled) return;
       try {
         const AudioCtx =
@@ -89,7 +107,7 @@ export function useSound() {
         // Ignore audio errors when autoplay is blocked
       }
     },
-    [settings.soundEnabled],
+    [settings.soundEnabled, settings.hapticsEnabled],
   );
 
   return { play };

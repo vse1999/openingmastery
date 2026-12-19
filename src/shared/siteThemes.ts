@@ -173,10 +173,43 @@ export function normalizeAppSettings(
     ? input.designStyle
     : DEFAULT_SETTINGS.designStyle;
 
+  const desiredRetention =
+    typeof input.desiredRetention === 'number' &&
+    Number.isFinite(input.desiredRetention) &&
+    input.desiredRetention >= 0.75 &&
+    input.desiredRetention <= 0.97
+      ? input.desiredRetention
+      : DEFAULT_SETTINGS.desiredRetention;
+
+  const hapticsEnabled =
+    typeof input.hapticsEnabled === 'boolean'
+      ? input.hapticsEnabled
+      : DEFAULT_SETTINGS.hapticsEnabled;
+
+  const learnMaxDepth =
+    typeof input.learnMaxDepth === 'number' &&
+    Number.isFinite(input.learnMaxDepth) &&
+    input.learnMaxDepth >= 0 &&
+    input.learnMaxDepth <= 40
+      ? Math.round(input.learnMaxDepth)
+      : DEFAULT_SETTINGS.learnMaxDepth;
+
+  const sparringRatingBucket =
+    typeof input.sparringRatingBucket === 'number' &&
+    Number.isFinite(input.sparringRatingBucket) &&
+    input.sparringRatingBucket >= 1000 &&
+    input.sparringRatingBucket <= 2500
+      ? Math.round(input.sparringRatingBucket)
+      : DEFAULT_SETTINGS.sparringRatingBucket;
+
   return {
     ...merged,
     siteTheme,
     darkMode: siteTheme !== 'light',
     designStyle,
+    desiredRetention,
+    hapticsEnabled,
+    learnMaxDepth,
+    sparringRatingBucket,
   };
 }

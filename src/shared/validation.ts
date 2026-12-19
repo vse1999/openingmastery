@@ -32,6 +32,8 @@ export const courseIndexSchema = z.object({
   contentVersion: z.number().int().min(1).optional(),
   puzzleFirstMoveAuto: z.boolean().optional(),
   treatAsExercises: z.boolean().optional(),
+  tags: z.array(z.string().trim().min(1).max(32)).max(12).optional(),
+  lichessStudyId: z.string().max(64).nullable().optional(),
   chapters: z.array(chapterMetaSchema).min(1),
 });
 
@@ -51,6 +53,24 @@ export const updateCourseSchema = z.object({
   color: courseColorSchema.optional(),
   puzzleFirstMoveAuto: z.boolean().optional(),
   treatAsExercises: z.boolean().optional(),
+  tags: z.array(z.string().trim().min(1).max(32)).max(12).optional(),
+  lichessStudyId: z.string().max(64).nullable().optional(),
+});
+
+export const saveChapterTreeSchema = z.object({
+  chapter: z.object({
+    idx: z.number().int().min(0),
+    id: z.string().min(1),
+    title: z.string().min(1).max(300),
+    headers: z.record(z.string(), z.string()),
+    detectedColor: courseColorSchema,
+    lineCount: z.number().int().min(0),
+    isExercise: z.boolean(),
+    exerciseOverride: z.boolean().nullable().optional(),
+    firstMoveAutoOverride: z.boolean().nullable().optional(),
+    startFen: z.string().min(1),
+    root: z.any(),
+  }),
 });
 
 export const updateChapterSchema = z.object({
@@ -97,6 +117,20 @@ export const completeReviewSchema = z.object({
   reviewedAt: z.number().int().min(0).optional(),
 });
 
+export const suspendLineSchema = z.object({
+  courseId: z.string().min(1),
+  chapterIdx: z.number().int().min(0),
+  lineId: z.string().min(1),
+  suspended: z.boolean(),
+});
+
+export const markKnownSchema = z.object({
+  courseId: z.string().min(1),
+  chapterIdx: z.number().int().min(0),
+  lineId: z.string().min(1),
+  cards: z.array(cardUpdatePayloadSchema),
+});
+
 export const puzzleResultSchema = z.object({
   courseId: z.string().min(1),
   cardId: z.string().nullable().optional(),
@@ -117,12 +151,16 @@ export const settingsSchema = z.object({
   reviewStartMode: z.enum(['start', 'near-due']),
   fastEasyEnabled: z.boolean(),
   boardTheme: z.enum(['brown', 'blue', 'green', 'slate']),
-  pieceTheme: z.enum(['cburnett', 'merida', 'alpha']),
+  pieceTheme: z.enum(['cburnett', 'merida', 'alpha', 'neo']),
   soundEnabled: z.boolean(),
   showCoordinates: z.boolean(),
   darkMode: z.boolean(),
   siteTheme: siteThemeSchema,
   designStyle: designStyleSchema.default('studio'),
+  desiredRetention: z.number().min(0.75).max(0.97).default(0.9),
+  hapticsEnabled: z.boolean().default(true),
+  learnMaxDepth: z.number().int().min(0).max(40).default(0),
+  sparringRatingBucket: z.number().int().min(1000).max(2500).default(1600),
 });
 
 export const partialSettingsSchema = settingsSchema.partial();
@@ -130,6 +168,17 @@ export const partialSettingsSchema = settingsSchema.partial();
 export const explorerQuerySchema = z.object({
   db: z.enum(['masters', 'lichess']),
   fen: z.string().min(10).max(120).refine(validateFenString, 'Invalid FEN'),
+  ratings: z
+    .string()
+    .regex(/^\d+(,\d+)*$/)
+    .max(64)
+    .optional(),
+  speeds: z
+    .string()
+    .regex(/^[a-zA-Z]+(,[a-zA-Z]+)*$/)
+    .max(64)
+    .optional(),
+  topGames: z.coerce.number().int().min(0).max(4).optional(),
 });
 
 export const platformSchema = z.enum(['lichess', 'chesscom']);

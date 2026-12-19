@@ -1,9 +1,14 @@
+import type { MergedCourseTree } from '@shared/mergedTree';
 import {
+  deserializeMergedCourseTree,
   deserializeRepertoireMap,
+  runBuildMergedCourse,
   runPrepareLearnCourse,
   runPreparePuzzlesCourse,
   runPrepareReviewCourse,
   runScanGamesRepertoire,
+  type BuildMergedCourseInput,
+  type BuildMergedCourseWireResult,
   type PreparedLearnCourse,
   type PreparedPuzzlesCourse,
   type PreparedReviewCourse,
@@ -20,6 +25,7 @@ import {
 } from './trainingTasks';
 
 export type {
+  BuildMergedCourseInput,
   PreparedLearnCourse,
   PreparedPuzzlesCourse,
   PreparedReviewCourse,
@@ -150,6 +156,15 @@ class TrainingWorkerClient {
       { id, type: 'scanGamesRepertoire', payload: input },
       () => runScanGamesRepertoire(input),
     );
+  }
+
+  async buildMergedCourse(input: BuildMergedCourseInput): Promise<MergedCourseTree> {
+    const id = this.nextId++;
+    const wire = await this.invoke<BuildMergedCourseWireResult>(
+      { id, type: 'buildMergedCourse', payload: input },
+      () => runBuildMergedCourse(input),
+    );
+    return deserializeMergedCourseTree(wire);
   }
 
   dispose(): void {

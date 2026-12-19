@@ -20,12 +20,16 @@ export const ExplorerPanel = memo(function ExplorerPanel({
   onSelectUci,
 }: ExplorerPanelProps) {
   const [db, setDb] = useState<'masters' | 'lichess'>('masters');
+  const [ratings, setRatings] = useState<string>('all');
+  const [speeds, setSpeeds] = useState<string>('all');
   const [data, setData] = useState<ExplorerResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const cacheKey = `${db}:${normalizeFenKey(fen)}`;
+    const filterKey =
+      db === 'lichess' ? `:r=${ratings}:s=${speeds}` : '';
+    const cacheKey = `${db}:${normalizeFenKey(fen)}${filterKey}`;
     const cached = explorerResponseCache.get(cacheKey);
     if (cached) {
       explorerResponseCache.delete(cacheKey);
@@ -43,7 +47,11 @@ export const ExplorerPanel = memo(function ExplorerPanel({
 
     const timer = setTimeout(() => {
       api
-        .getExplorer(db, fen, controller.signal)
+        .getExplorer(db, fen, controller.signal, {
+          ratings: db === 'lichess' && ratings !== 'all' ? ratings : undefined,
+          speeds: db === 'lichess' && speeds !== 'all' ? speeds : undefined,
+          topGames: 4,
+        })
         .then((res) => {
           if (!explorerResponseCache.has(cacheKey) && explorerResponseCache.size >= MAX_EXPLORER_CACHE) {
             const oldestKey = explorerResponseCache.keys().next().value;
@@ -73,7 +81,7 @@ export const ExplorerPanel = memo(function ExplorerPanel({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [db, fen]);
+  }, [db, fen, ratings, speeds]);
 
   return (
     <div className="space-y-3">
@@ -104,6 +112,32 @@ export const ExplorerPanel = memo(function ExplorerPanel({
           />
         )}
       </div>
+
+      {db === 'lichess' && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            aria-label="Explorer rating filter"
+            value={ratings}
+            onChange={(e) => setRatings(e.target.value)}
+            className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-[11px] text-fg"
+          >
+            <option value="all">All ratings</option>
+            <option value="1200,1400,1600">1200–1600</option>
+            <option value="1600,1800,2000">1600–2000</option>
+            <option value="2000,2200,2500">2000+</option>
+          </select>
+          <select
+            aria-label="Explorer speed filter"
+            value={speeds}
+            onChange={(e) => setSpeeds(e.target.value)}
+            className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-[11px] text-fg"
+          >
+            <option value="all">All speeds</option>
+            <option value="bullet,blitz">Bullet &amp; Blitz</option>
+            <option value="rapid,classical">Rapid &amp; Classical</option>
+          </select>
+        </div>
+      )}
 
       {error && (
         <FeedbackBanner
@@ -175,6 +209,32 @@ export const ExplorerPanel = memo(function ExplorerPanel({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {data?.topGames && data.topGames.length > 0 && (
+        <div className="space-y-1.5 pt-1">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+            Top Games
+          </div>
+          <div className="space-y-1">
+            {data.topGames.map((g) => (
+              <a
+                key={g.id}
+                href={`https://lichess.org/${g.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between gap-2 rounded-control border border-border bg-surface-subtle/60 px-2 py-1 text-[11px] text-fg-secondary hover:border-accent/50 hover:text-fg transition-colors"
+              >
+                <span className="truncate">
+                  {g.white.name} ({g.white.rating}) vs {g.black.name} ({g.black.rating})
+                </span>
+                <span className="shrink-0 text-fg-muted tabular-nums">
+                  {g.year ?? ''} {g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '½-½'}
+                </span>
+              </a>
+            ))}
+          </div>
         </div>
       )}
     </div>

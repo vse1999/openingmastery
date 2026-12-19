@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rateCardAttempt, scheduleCardReview } from '@shared/fsrs';
 import { makeCardId, normalizeFenKey } from '@shared/hash';
+import { fetchHumanMoveWeights } from '@shared/humanPrior';
 import type { MergedCourseTree } from '@shared/mergedTree';
 import { isUserTurn } from '@shared/training';
 import {
@@ -38,6 +39,7 @@ export interface UseTreePracticeResult {
   canChangeSide: boolean;
   updateFsrs: boolean;
   fsrsLoading: boolean;
+  humanEloBucket: number | null;
   wrongFlashKey: number;
   snapbackKey: number;
   lastMove: [string, string] | null;
@@ -57,6 +59,7 @@ export interface UseTreePracticeResult {
   setStrategy: (strategy: TreePracticeStrategy) => void;
   setSide: (side: PracticeSide) => void;
   setUpdateFsrs: (enabled: boolean) => void;
+  setHumanEloBucket: (bucket: number | null) => void;
 }
 
 function playNodeMoveSound(
@@ -81,6 +84,9 @@ export function useTreePractice({
   const [state, setState] = useState<TreePracticeState | null>(null);
   const [updateFsrs, setUpdateFsrsState] = useState(false);
   const [fsrsLoading, setFsrsLoading] = useState(false);
+  const [humanEloBucket, setHumanEloBucket] = useState<number | null>(
+    settings.sparringRatingBucket ?? 1600,
+  );
   const [cardsMap, setCardsMap] = useState<Map<string, CardRecord>>(() => new Map());
   const [wrongFlashKey, setWrongFlashKey] = useState(0);
   const [snapbackKey, setSnapbackKey] = useState(0);
@@ -257,20 +263,50 @@ export function useTreePractice({
     if (!active || !tree || !state) return;
 
     if (state.phase === 'playing' && currentNode && !isUserTurn(currentNode.turn, state.side)) {
+      let cancelled = false;
+      const controller = new AbortController();
+      const shouldFetchHumanPrior =
+        state.strategy === 'sparring' &&
+        humanEloBucket !== null &&
+        currentNode.children.length > 1;
+
       const timer = setTimeout(() => {
-        const res = stepOpponentOrComplete(tree, state);
-        if (res.playedNode) {
-          playNodeMoveSound(res.playedNode.san, play);
+        const runStep = (weights?: Record<string, number>) => {
+          if (cancelled) return;
+          const res = stepOpponentOrComplete(tree, state, Math.random, weights);
+          if (res.playedNode) {
+            playNodeMoveSound(res.playedNode.san, play);
+          }
+          if (
+            res.state.phase === 'done' ||
+            res.state.phase === 'branch_complete' ||
+            res.state.phase === 'rewinding'
+          ) {
+            play('complete');
+          }
+          setState(res.state);
+          moveStartTimeRef.current = Date.now();
+        };
+
+        if (shouldFetchHumanPrior && humanEloBucket !== null) {
+          void fetchHumanMoveWeights(
+            currentNode.fen,
+            humanEloBucket,
+            api.getExplorer,
+            controller.signal,
+          ).then((weights) => runStep(weights));
+        } else {
+          runStep();
         }
-        if (res.state.phase === 'done' || res.state.phase === 'branch_complete' || res.state.phase === 'rewinding') {
-          play('complete');
-        }
-        setState(res.state);
-        moveStartTimeRef.current = Date.now();
       }, settings.autoPlayDelayMs);
-      return () => clearTimeout(timer);
+
+      return () => {
+        cancelled = true;
+        controller.abort();
+        clearTimeout(timer);
+      };
     }
-  }, [active, tree, state, currentNode, settings.autoPlayDelayMs, play]);
+  }, [active, tree, state, currentNode, settings.autoPlayDelayMs, humanEloBucket, play]);
 
   const handleMove = useCallback(
     (playedUci: string) => {
@@ -309,6 +345,7 @@ export function useTreePractice({
               },
               grade,
               new Date(),
+              settings.desiredRetention,
             );
             setCardsMap((prev) => {
               const next = new Map(prev);
@@ -340,6 +377,7 @@ export function useTreePractice({
       updateFsrs,
       courseId,
       settings.fastEasyEnabled,
+      settings.desiredRetention,
       cardsMap,
     ],
   );
@@ -364,6 +402,7 @@ export function useTreePractice({
     canChangeSide,
     updateFsrs,
     fsrsLoading,
+    humanEloBucket,
     wrongFlashKey,
     snapbackKey,
     lastMove,
@@ -379,5 +418,6 @@ export function useTreePractice({
     setStrategy,
     setSide,
     setUpdateFsrs,
+    setHumanEloBucket,
   };
 }

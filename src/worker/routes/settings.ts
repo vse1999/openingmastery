@@ -107,3 +107,45 @@ settingsRoutes.patch('/', async (c) => {
 
   return c.json({ settings: merged });
 });
+
+settingsRoutes.get('/export-backup', async (c) => {
+  const [settingsRes, coursesRes, cardsRes, progressRes, statsRes, reviewCountRes] =
+    await c.env.DB.batch([
+      c.env.DB.prepare('SELECT key, value, updated_at AS updatedAt FROM settings'),
+      c.env.DB.prepare(
+        `SELECT id, name, color, kind, chapter_count AS chapterCount, line_count AS lineCount,
+                tags_json AS tagsJson, lichess_study_id AS lichessStudyId, created_at AS createdAt, updated_at AS updatedAt
+         FROM courses`,
+      ),
+      c.env.DB.prepare(
+        `SELECT id, course_id AS courseId, fen, uci, san, due, stability, difficulty,
+                elapsed_days AS elapsedDays, scheduled_days AS scheduledDays, reps, lapses, state, last_review AS lastReview
+         FROM cards`,
+      ),
+      c.env.DB.prepare(
+        `SELECT course_id AS courseId, line_id AS lineId, chapter_idx AS chapterIdx, learned_at AS learnedAt, suspended
+         FROM line_progress`,
+      ),
+      c.env.DB.prepare(
+        `SELECT course_id AS courseId, total_reviews AS totalReviews, correct_reviews AS correctReviews, updated_at AS updatedAt
+         FROM course_stats`,
+      ),
+      c.env.DB.prepare('SELECT count(*) AS count FROM review_log'),
+    ]);
+
+  const reviewCountRow = (reviewCountRes?.results?.[0] ?? null) as { count?: number } | null;
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    version: 1,
+    settings: parseSettingsRows((settingsRes?.results ?? []) as Array<{ key: string; value: string }>),
+    courses: coursesRes?.results ?? [],
+    cards: cardsRes?.results ?? [],
+    lineProgress: progressRes?.results ?? [],
+    courseStats: statsRes?.results ?? [],
+    reviewLogCount: Number(reviewCountRow?.count ?? 0),
+  };
+
+  return c.json(payload, 200, {
+    'Content-Disposition': 'attachment; filename="opening-mastery-backup.json"',
+  });
+});

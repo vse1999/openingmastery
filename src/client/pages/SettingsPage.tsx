@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Save } from 'lucide-react';
+import { Check, Download, Save } from 'lucide-react';
 import type {
   AppSettings,
   BoardTheme,
@@ -8,6 +8,7 @@ import type {
   ReviewStartMode,
   SiteTheme,
 } from '@shared/types';
+import { api } from '../api/client';
 import { ChessBoard } from '../components/ChessBoard';
 import { DesignStyleCards, SiteThemeCards } from '../components/ThemePicker';
 import {
@@ -285,6 +286,7 @@ export function SettingsPage() {
                           <option value="cburnett">CBurnett</option>
                           <option value="merida">Merida</option>
                           <option value="alpha">Alpha</option>
+                          <option value="neo">Neo</option>
                         </Select>
                       </div>
                     </div>
@@ -314,6 +316,21 @@ export function SettingsPage() {
                           dirtyRef.current = true;
                           setDraft((prev) => ({ ...prev, showCoordinates }));
                           void handlePatch({ showCoordinates });
+                        }}
+                        className="h-4 w-4 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-4 px-4 py-3.5 style-editorial:px-0 hover:bg-surface-subtle/60 transition-colors cursor-pointer">
+                      <span className="text-sm font-medium text-fg">Haptic feedback (mobile)</span>
+                      <input
+                        type="checkbox"
+                        checked={draft.hapticsEnabled}
+                        onChange={(e) => {
+                          const hapticsEnabled = e.target.checked;
+                          dirtyRef.current = true;
+                          setDraft((prev) => ({ ...prev, hapticsEnabled }));
+                          void handlePatch({ hapticsEnabled });
                         }}
                         className="h-4 w-4 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                       />
@@ -498,7 +515,7 @@ export function SettingsPage() {
                   />
                 </label>
 
-                <label className="flex items-start justify-between gap-4 px-4 py-3.5 style-editorial:px-0 hover:bg-surface-subtle/60 transition-colors cursor-pointer">
+                    <label className="flex items-start justify-between gap-4 px-4 py-3.5 style-editorial:px-0 hover:bg-surface-subtle/60 transition-colors cursor-pointer">
                   <span className="space-y-0.5 min-w-0">
                     <span className="block text-sm font-medium text-fg">
                       Rate fast answers (&le;2.5s) as Easy
@@ -520,6 +537,122 @@ export function SettingsPage() {
                     className="mt-0.5 h-4 w-4 shrink-0 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                   />
                 </label>
+
+                <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 style-editorial:px-0">
+                  <span className="space-y-0.5 min-w-0">
+                    <span className="block text-sm font-medium text-fg">
+                      FSRS desired retention:{' '}
+                      <span className="tabular-nums style-console:om-mono text-accent-text">
+                        {Math.round(draft.desiredRetention * 100)}%
+                      </span>
+                    </span>
+                    <span className="block text-xs text-fg-muted">
+                      Higher retention schedules reviews more often (75%–97%).
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.75}
+                    max={0.97}
+                    step={0.01}
+                    value={draft.desiredRetention}
+                    onChange={(e) => {
+                      dirtyRef.current = true;
+                      setDraft((prev) => ({ ...prev, desiredRetention: Number(e.target.value) }));
+                    }}
+                    onPointerUp={() => {
+                      void handlePatch({ desiredRetention: draft.desiredRetention });
+                    }}
+                    onKeyUp={() => {
+                      void handlePatch({ desiredRetention: draft.desiredRetention });
+                    }}
+                    className="w-full sm:w-52 rounded accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                  />
+                </label>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 style-editorial:px-0">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-sm font-medium text-fg">Default Learn depth cap</div>
+                    <div className="text-xs text-fg-muted">
+                      Limit new Learn lines to a maximum number of moves.
+                    </div>
+                  </div>
+                  <div className="w-full sm:w-48 shrink-0">
+                    <Select
+                      aria-label="Default Learn depth cap"
+                      value={String(draft.learnMaxDepth)}
+                      onChange={(e) => {
+                        const learnMaxDepth = Number(e.target.value);
+                        dirtyRef.current = true;
+                        setDraft((prev) => ({ ...prev, learnMaxDepth }));
+                        void handlePatch({ learnMaxDepth });
+                      }}
+                    >
+                      <option value="0">Full line</option>
+                      <option value="5">5 moves</option>
+                      <option value="8">8 moves</option>
+                      <option value="10">10 moves</option>
+                      <option value="12">12 moves</option>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 style-editorial:px-0">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-sm font-medium text-fg">Default Sparring Elo</div>
+                    <div className="text-xs text-fg-muted">
+                      Lichess Explorer rating priors active (Maia-2 ONNX hook ready)
+                    </div>
+                  </div>
+                  <div className="w-full sm:w-48 shrink-0">
+                    <Select
+                      aria-label="Default Sparring Elo"
+                      value={String(draft.sparringRatingBucket)}
+                      onChange={(e) => {
+                        const sparringRatingBucket = Number(e.target.value);
+                        dirtyRef.current = true;
+                        setDraft((prev) => ({ ...prev, sparringRatingBucket }));
+                        void handlePatch({ sparringRatingBucket });
+                      }}
+                    >
+                      <option value="1200">1200</option>
+                      <option value="1400">1400</option>
+                      <option value="1600">1600</option>
+                      <option value="1800">1800</option>
+                      <option value="2000">2000</option>
+                      <option value="2200">2200+</option>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 style-editorial:px-0">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-sm font-medium text-fg">Database backup</div>
+                    <div className="text-xs text-fg-muted">
+                      Export all courses, FSRS cards, progress, and settings as JSON.
+                    </div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      void api.exportFullBackup().then((data) => {
+                        const blob = new Blob([JSON.stringify(data, null, 2)], {
+                          type: 'application/json',
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `opening-mastery-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      });
+                    }}
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>Download Full Backup (.json)</span>
+                  </Button>
+                </div>
               </Panel>
             </Section>
           </div>

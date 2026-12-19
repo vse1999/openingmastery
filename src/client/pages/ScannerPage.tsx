@@ -18,14 +18,17 @@ import {
   Sparkles,
   Swords,
 } from 'lucide-react';
+import { addMovesAtFen } from '@shared/repertoireEdit';
 import {
   SYSTEM_MISTAKES_COURSE_ID,
   type ChapterData,
   type CourseIndex,
+  type CourseSummary,
   type ImportedGameSummary,
   type LinkedAccount,
   type ParsedPlatformGame,
   type Platform,
+  type PlyEvalRecord,
   type RepertoireReport,
   type TimeClass,
 } from '@shared/types';
@@ -41,6 +44,7 @@ import {
 import { createScannerCheckpointer } from '../api/scannerCheckpoints';
 import { ChessBoard } from '../components/ChessBoard';
 import { ExplorerPanel } from '../components/ExplorerPanel';
+import { GameReviewPanel } from '../components/GameReviewPanel';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import {
   Badge,
@@ -160,6 +164,20 @@ export function ScannerPage() {
   const [syncingMistakesCourse, setSyncingMistakesCourse] = useState(false);
   const [mistakesSynced, setMistakesSynced] = useState(false);
 
+  // Hole-to-repertoire state
+  const [userCourses, setUserCourses] = useState<CourseSummary[]>([]);
+  const [holeTargetCourseId, setHoleTargetCourseId] = useState('');
+  const [holeTargetCourseIndex, setHoleTargetCourseIndex] = useState<CourseIndex | null>(null);
+  const [holeTargetChapterIdx, setHoleTargetChapterIdx] = useState(0);
+  const [holeReplyUci, setHoleReplyUci] = useState<string>('');
+  const [addingHoleToRep, setAddingHoleToRep] = useState(false);
+  const [holeAddedHref, setHoleAddedHref] = useState<string | null>(null);
+  const [reviewingGame, setReviewingGame] = useState<{
+    game: ImportedGameSummary;
+    plies: PlyEvalRecord[];
+  } | null>(null);
+  const [loadingReviewGameId, setLoadingReviewGameId] = useState<string | null>(null);
+
   const analysisAbortRef = useRef<AbortController | null>(null);
 
   // 429 backoff countdown timer
@@ -185,12 +203,17 @@ export function ScannerPage() {
   const loadInitialData = useCallback(async () => {
     setLoadingInit(true);
     try {
-      const [acctRes, reportRes, gamesRes, mistakesRes] = await Promise.all([
+      const [acctRes, reportRes, gamesRes, mistakesRes, coursesRes] = await Promise.all([
         api.getScannerAccounts(),
         api.getRepertoireReport().catch(() => null),
         api.getScannerGames({ limit: 200 }).catch(() => ({ games: [] })),
         api.getScannerMistakes(100).catch(() => ({ mistakes: [] })),
+        api.getCourses().catch(() => ({ courses: [] })),
       ]);
+      setUserCourses(coursesRes.courses);
+      if (coursesRes.courses.length > 0) {
+        setHoleTargetCourseId((prev) => prev || coursesRes.courses[0]!.id);
+      }
 
       setAccounts(acctRes.accounts);
       const lichess = acctRes.accounts.find((a) => a.platform === 'lichess');
@@ -692,6 +715,49 @@ export function ScannerPage() {
     }
   };
 
+  const handleOpenGameReview = async (game: ImportedGameSummary) => {
+    if (loadingReviewGameId) return;
+    setLoadingReviewGameId(game.id);
+    try {
+      const checkpointer = createScannerCheckpointer();
+      const cp = await checkpointer.store.getGameCheckpoint(game.id);
+      if (cp && cp.plies.length > 0) {
+        setReviewingGame({ game, plies: cp.plies });
+        return;
+      }
+      if (game.r2AnalysisKey) {
+        const bundle = await api.getScannerBundle<{
+          games?: Array<{ gameId: string; plies?: PlyEvalRecord[] }>;
+        }>(game.r2AnalysisKey);
+        const match = bundle.games?.find((g) => g.gameId === game.id);
+        if (match?.plies && match.plies.length > 0) {
+          setReviewingGame({ game, plies: match.plies });
+          return;
+        }
+      }
+      setBanner({
+        kind: 'info',
+        text: 'No ply-by-ply analysis stored for this game yet — run Engine Scan first.',
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to load game review',
+      });
+    } finally {
+      setLoadingReviewGameId(null);
+    }
+  };
+
+  const analyzedGames = useMemo(
+    () => importedSummaries.filter((g) => g.analysisStatus === 'analyzed'),
+    [importedSummaries],
+  );
+  const summaryById = useMemo(
+    () => new Map(importedSummaries.map((g) => [g.id, g])),
+    [importedSummaries],
+  );
+
   const rankedHoles = useMemo(() => {
     if (!report) return [];
     return [...report.holes].sort((a, b) => b.count - a.count);
@@ -1122,20 +1188,124 @@ export function ScannerPage() {
                     </BentoItem>
 
                     <BentoItem span={{ base: 12, lg: 7 }}>
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-                        <div className="space-y-2">
-                          <div className="om-eyebrow">Position Preview</div>
-                          <BoardFrame>
-                            <ChessBoard fen={selectedHoleFen} interactive={false} />
-                          </BoardFrame>
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
+                          <div className="space-y-2">
+                            <div className="om-eyebrow">Position Preview</div>
+                            <BoardFrame>
+                              <ChessBoard fen={selectedHoleFen} interactive={false} />
+                            </BoardFrame>
+                          </div>
+                          <div className="space-y-2">
+                            <div className="om-eyebrow">Opening Explorer (click move to queue reply)</div>
+                            <ExplorerPanel
+                              fen={selectedHoleFen}
+                              repertoireChildUcis={emptyRepertoireSet}
+                              onSelectUci={(uci) => setHoleReplyUci(uci)}
+                            />
+                          </div>
                         </div>
-                        <div className="space-y-2">
-                          <div className="om-eyebrow">Opening Explorer</div>
-                          <ExplorerPanel
-                            fen={selectedHoleFen}
-                            repertoireChildUcis={emptyRepertoireSet}
-                          />
-                        </div>
+
+                        {selectedHole && userCourses.length > 0 && (
+                          <div className="rounded-inset border border-border bg-surface-subtle/70 p-3 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-fg">
+                                Add Hole ({uciToSanFromFenKey(selectedHole.fenKey, selectedHole.opponentMoveUci)}
+                                {holeReplyUci ? ` → ${uciToSanFromFenKey(selectedHole.fenKey, holeReplyUci)}` : ''}) to Repertoire
+                              </span>
+                              {holeAddedHref && (
+                                <Link to={holeAddedHref} className="text-xs font-semibold text-accent-text hover:underline">
+                                  Drill New Line →
+                                </Link>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                aria-label="Target course"
+                                value={holeTargetCourseId || selectedHole.courseId || userCourses[0]!.id}
+                                onChange={(e) => {
+                                  const cid = e.target.value;
+                                  setHoleTargetCourseId(cid);
+                                  setHoleTargetChapterIdx(0);
+                                  void api.getCourseIndex(cid).then(setHoleTargetCourseIndex).catch(() => {});
+                                }}
+                                className="rounded-control border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs text-fg"
+                              >
+                                {userCourses.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                              {holeTargetCourseIndex && (
+                                <select
+                                  aria-label="Target chapter"
+                                  value={holeTargetChapterIdx}
+                                  onChange={(e) => setHoleTargetChapterIdx(Number(e.target.value))}
+                                  className="max-w-[200px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs text-fg"
+                                >
+                                  {holeTargetCourseIndex.chapters.map((ch) => (
+                                    <option key={ch.idx} value={ch.idx}>
+                                      {ch.idx + 1}. {ch.title}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <Button
+                                variant="primary"
+                                size="xs"
+                                disabled={addingHoleToRep}
+                                onClick={() => {
+                                  const cid = holeTargetCourseId || selectedHole.courseId || userCourses[0]!.id;
+                                  const chIdx = holeTargetCourseIndex
+                                    ? holeTargetChapterIdx
+                                    : (selectedHole.chapterIdx ?? 0);
+                                  setAddingHoleToRep(true);
+                                  setHoleAddedHref(null);
+                                  void (async () => {
+                                    try {
+                                      const idx = await api.getCourseIndex(cid);
+                                      const { chapter } = await api.loadSingleChapter(idx, chIdx);
+                                      const seq = [selectedHole.opponentMoveUci];
+                                      if (holeReplyUci && holeReplyUci !== selectedHole.opponentMoveUci) {
+                                        seq.push(holeReplyUci);
+                                      }
+                                      const res = addMovesAtFen(chapter.root, selectedHole.fenKey, seq);
+                                      if (!res) {
+                                        setBanner({
+                                          kind: 'warn',
+                                          text: 'Position not found in the selected chapter. Try another chapter.',
+                                        });
+                                        return;
+                                      }
+                                      await api.saveChapterTree(cid, chIdx, {
+                                        ...chapter,
+                                        root: res.root,
+                                      });
+                                      setHoleReplyUci('');
+                                      setHoleAddedHref(
+                                        `/review?courseId=${encodeURIComponent(cid)}&chapterIdx=${chIdx}&nodeId=${encodeURIComponent(res.lastNodeId)}&drill=1`,
+                                      );
+                                      setBanner({
+                                        kind: 'success',
+                                        text: `Added ${res.addedCount} move(s) to ${idx.name} (Chapter ${chIdx + 1}).`,
+                                      });
+                                    } catch (err) {
+                                      setBanner({
+                                        kind: 'error',
+                                        text: err instanceof Error ? err.message : 'Failed to add hole to repertoire',
+                                      });
+                                    } finally {
+                                      setAddingHoleToRep(false);
+                                    }
+                                  })();
+                                }}
+                              >
+                                {addingHoleToRep ? 'Adding…' : 'Add to Repertoire'}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </BentoItem>
                   </BentoGrid>
@@ -1232,6 +1402,7 @@ export function ScannerPage() {
                       const isFlagged = flaggedIds.has(m.id) || Boolean(m.userFlaggedWrong);
                       const playedSan = uciToSanFromFen(m.fen, m.playedUci);
                       const bestSan = uciToSanFromFen(m.fen, m.bestUci);
+                      const linkedGame = summaryById.get(m.gameId);
                       return (
                         <DataRow
                           key={m.id}
@@ -1261,15 +1432,27 @@ export function ScannerPage() {
                             </span>
                           }
                           trailing={
-                            <Button
-                              variant={isFlagged ? 'ghost' : 'outline'}
-                              size="xs"
-                              disabled={isFlagged || flaggingId === m.id}
-                              onClick={() => handleFlagMistake(m.id)}
-                            >
-                              <Flag className="h-3 w-3" aria-hidden="true" />
-                              {isFlagged ? 'Flagged' : 'This tag is wrong'}
-                            </Button>
+                            <div className="flex items-center gap-1.5">
+                              {linkedGame && (
+                                <Button
+                                  variant="secondary"
+                                  size="xs"
+                                  disabled={loadingReviewGameId === linkedGame.id}
+                                  onClick={() => void handleOpenGameReview(linkedGame)}
+                                >
+                                  Review Game
+                                </Button>
+                              )}
+                              <Button
+                                variant={isFlagged ? 'ghost' : 'outline'}
+                                size="xs"
+                                disabled={isFlagged || flaggingId === m.id}
+                                onClick={() => handleFlagMistake(m.id)}
+                              >
+                                <Flag className="h-3 w-3" aria-hidden="true" />
+                                {isFlagged ? 'Flagged' : 'This tag is wrong'}
+                              </Button>
+                            </div>
                           }
                         />
                       );
@@ -1277,6 +1460,44 @@ export function ScannerPage() {
                   </DataList>
                 )}
               </div>
+
+              {reviewingGame && (
+                <GameReviewPanel
+                  game={reviewingGame.game}
+                  plies={reviewingGame.plies}
+                  onClose={() => setReviewingGame(null)}
+                />
+              )}
+
+              {analyzedGames.length > 0 && (
+                <div className="space-y-2 pt-3 border-t border-border">
+                  <div className="om-eyebrow">Reviewed Games ({analyzedGames.length})</div>
+                  <DataList className="max-h-64 overflow-y-auto">
+                    {analyzedGames.slice(0, 30).map((g) => (
+                      <DataRow
+                        key={g.id}
+                        title={
+                          <span className="text-xs font-medium text-fg">
+                            {g.eco ?? 'Game'} · {g.playerColor === 'white' ? 'White' : 'Black'} (
+                            {g.playerElo ?? '—'} vs {g.oppElo ?? '—'})
+                          </span>
+                        }
+                        subtitle={`${g.platform} · ${g.timeClass} · ${formatDateShort(g.endTime)}`}
+                        trailing={
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            disabled={loadingReviewGameId === g.id}
+                            onClick={() => void handleOpenGameReview(g)}
+                          >
+                            {loadingReviewGameId === g.id ? 'Loading…' : 'Review Game'}
+                          </Button>
+                        }
+                      />
+                    ))}
+                  </DataList>
+                </div>
+              )}
             </Panel>
           </Section>
         </div>

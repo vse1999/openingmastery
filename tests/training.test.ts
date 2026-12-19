@@ -18,6 +18,7 @@ import {
   getNodeComment,
   pickBestOpponentBranch,
   selectDueLines,
+  truncateLinesToDepth,
 } from '../src/shared/training';
 import type { CardRecord, ChapterData, CourseNode } from '../src/shared/types';
 
@@ -457,5 +458,20 @@ describe('Training & FSRS logic', () => {
     const realLines = enumerateChapterLines(res.chapters[1]!);
     expect(realLines.length).toBe(1);
     expect(getNodeComment(realLines[0]!.nodes[0]!)).toBe('Play central control.');
+  });
+
+  it('truncates lines to maxFullMoves and deduplicates collapsed prefixes in truncateLinesToDepth', () => {
+    const pgn = `
+[Event "Depth Cap"]
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 (3... Nf6 4. O-O) 4. Ba4 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c-depth' });
+    const lines = enumerateChapterLines(res.chapters[0]!);
+    expect(lines.length).toBe(2);
+
+    const capped = truncateLinesToDepth(lines, 2);
+    expect(capped.length).toBe(1);
+    expect(capped[0]!.nodes.length).toBe(4);
+    expect(truncateLinesToDepth(lines, 0).length).toBe(2);
   });
 });

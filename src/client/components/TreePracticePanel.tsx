@@ -24,6 +24,8 @@ interface TreePracticePanelProps {
   canChangeSide: boolean;
   updateFsrs: boolean;
   fsrsLoading: boolean;
+  humanEloBucket?: number | null;
+  onHumanEloChange?: (bucket: number | null) => void;
   onHint: () => void;
   onNextBranch: () => void;
   onReplayBranch: () => void;
@@ -45,6 +47,8 @@ export function TreePracticePanel({
   canChangeSide,
   updateFsrs,
   fsrsLoading,
+  humanEloBucket = 1600,
+  onHumanEloChange,
   onHint,
   onNextBranch,
   onReplayBranch,
@@ -151,6 +155,29 @@ export function TreePracticePanel({
             <span>Sparring</span>
           </button>
         </SegmentedControl>
+
+        {state.strategy === 'sparring' && onHumanEloChange && (
+          <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+            <span>Human Elo</span>
+            <select
+              aria-label="Sparring opponent Elo"
+              value={humanEloBucket === null ? 'uniform' : String(humanEloBucket)}
+              onChange={(e) => {
+                const v = e.target.value;
+                onHumanEloChange(v === 'uniform' ? null : Number(v));
+              }}
+              className="rounded-control border border-border-strong bg-surface-control px-1.5 py-0.5 text-[11px] text-fg"
+            >
+              <option value="uniform">Uniform</option>
+              <option value="1200">1200</option>
+              <option value="1400">1400</option>
+              <option value="1600">1600</option>
+              <option value="1800">1800</option>
+              <option value="2000">2000</option>
+              <option value="2200">2200+</option>
+            </select>
+          </label>
+        )}
 
         {canChangeSide ? (
           <SegmentedControl role="group" aria-label="Side to play">

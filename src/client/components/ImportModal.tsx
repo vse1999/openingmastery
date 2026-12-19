@@ -6,7 +6,7 @@ import {
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { AlertTriangle, FileUp, Loader2, X } from 'lucide-react';
+import { AlertTriangle, FileUp, Globe, Loader2, X } from 'lucide-react';
 import { enumerateChapterLines } from '@shared/training';
 import {
   CHAPTER_CHUNK_SIZE,
@@ -17,11 +17,12 @@ import {
 import { api, runPool } from '../api/client';
 import { useModalDialog } from '../hooks/useModalDialog';
 import type { ParseWorkerRequest, ParseWorkerResponse } from '../workers/pgnParser.worker';
-import { Button, FeedbackBanner } from './ui';
+import { Button, FeedbackBanner, SegmentedControl, segmentedItemClasses } from './ui';
 
 interface ImportModalProps {
   reimportCourseId?: string;
   reimportCourseName?: string;
+  initialLichessStudyId?: string;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -29,12 +30,17 @@ interface ImportModalProps {
 export function ImportModal({
   reimportCourseId,
   reimportCourseName,
+  initialLichessStudyId,
   onClose,
   onSuccess,
 }: ImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const [sourceTab, setSourceTab] = useState<'file' | 'lichess'>(
+    initialLichessStudyId ? 'lichess' : 'file',
+  );
+  const [studyUrlInput, setStudyUrlInput] = useState(initialLichessStudyId ?? '');
   const [courseName, setCourseName] = useState(reimportCourseName ?? '');
   const [status, setStatus] = useState<'idle' | 'parsing' | 'uploading' | 'done' | 'error'>('idle');
   const [progress, setProgress] = useState({ current: 0, total: 0, label: '' });
@@ -57,7 +63,11 @@ export function ImportModal({
     };
   }, []);
 
-  const handleFiles = async (fileList: File[] | FileList | null) => {
+  const handleFiles = async (
+    fileList: File[] | FileList | null,
+    overrideLichessStudyId?: string,
+    overrideDefaultName?: string,
+  ) => {
     const files = fileList ? Array.from(fileList) : [];
     if (files.length === 0) return;
     setError(null);
@@ -83,7 +93,7 @@ export function ImportModal({
         const defaultName =
           files.length === 1 && courseName.trim()
             ? courseName.trim()
-            : file.name.replace(/\.pgn$/i, '');
+            : overrideDefaultName?.trim() || file.name.replace(/\.pgn$/i, '');
 
         setStatus('parsing');
         setProgress({ current: 0, total: 1, label: `Parsing ${file.name}...` });
@@ -148,6 +158,9 @@ export function ImportModal({
         setStatus('uploading');
         const targetId = reimportCourseId ?? parsed.courseIndex.id;
         parsed.courseIndex.chunkSize = CHAPTER_CHUNK_SIZE;
+        if (overrideLichessStudyId) {
+          parsed.courseIndex.lichessStudyId = overrideLichessStudyId;
+        }
 
         const chunks: ChapterData[][] = [];
         for (let i = 0; i < parsed.chapters.length; i += CHAPTER_CHUNK_SIZE) {
@@ -173,6 +186,9 @@ export function ImportModal({
             validLineIds,
             chunks.length,
           );
+          if (overrideLichessStudyId) {
+            await api.updateCourse(reimportCourseId, { lichessStudyId: overrideLichessStudyId });
+          }
         } else {
           await api.createCourse(parsed.courseIndex, bytesCopy.byteLength);
           createdNewCourseId = targetId;
@@ -275,6 +291,28 @@ export function ImportModal({
     }
   };
 
+  const handleImportLichessStudy = async () => {
+    const trimmed = studyUrlInput.trim();
+    if (!trimmed || busy) return;
+    setError(null);
+    setWarnings([]);
+    setStatus('parsing');
+    setProgress({ current: 0, total: 1, label: 'Fetching Lichess Study...' });
+    try {
+      const res = await api.fetchLichessStudy(trimmed);
+      if (!courseName.trim() && res.suggestedName) {
+        setCourseName(res.suggestedName);
+      }
+      const pgnFile = new File([res.pgn], `${res.studyId}.pgn`, {
+        type: 'application/x-chess-pgn',
+      });
+      await handleFiles([pgnFile], res.studyId, res.suggestedName);
+    } catch (err) {
+      setStatus('error');
+      setError(err instanceof Error ? err.message : 'Failed to fetch Lichess study');
+    }
+  };
+
   const pct = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
   return (
@@ -314,6 +352,29 @@ export function ImportModal({
           </p>
         )}
 
+        <SegmentedControl role="tablist" aria-label="Import source" fullWidth className="mb-3 grid grid-cols-2">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sourceTab === 'file'}
+            disabled={busy}
+            onClick={() => setSourceTab('file')}
+            className={segmentedItemClasses(sourceTab === 'file')}
+          >
+            PGN File
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sourceTab === 'lichess'}
+            disabled={busy}
+            onClick={() => setSourceTab('lichess')}
+            className={segmentedItemClasses(sourceTab === 'lichess')}
+          >
+            Lichess Study
+          </button>
+        </SegmentedControl>
+
         <label className="block mb-3">
           <span className="block text-xs font-medium text-fg-muted mb-1">
             Course Name (optional — defaults to filename)
@@ -327,6 +388,32 @@ export function ImportModal({
           />
         </label>
 
+        {sourceTab === 'lichess' ? (
+          <div className="space-y-3 rounded-inset border border-border bg-surface-subtle p-4">
+            <label className="block">
+              <span className="block text-xs font-medium text-fg-muted mb-1">
+                Lichess Study URL or 8-character Study ID
+              </span>
+              <input
+                type="text"
+                value={studyUrlInput}
+                onChange={(e) => setStudyUrlInput(e.target.value)}
+                placeholder="https://lichess.org/study/ab12CD34 or ab12CD34"
+                className="w-full rounded-control border border-border-strong bg-surface-control px-3 py-2 text-sm text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:border-accent"
+              />
+            </label>
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              disabled={busy || !studyUrlInput.trim()}
+              onClick={() => void handleImportLichessStudy()}
+            >
+              <Globe className="h-4 w-4" aria-hidden="true" />
+              <span>{reimportCourseId ? 'Sync Study Chapters' : 'Import Lichess Study'}</span>
+            </Button>
+          </div>
+        ) : (
         <div
           role="button"
           tabIndex={0}
@@ -356,6 +443,7 @@ export function ImportModal({
             className="hidden"
           />
         </div>
+        )}
 
         {(status === 'parsing' || status === 'uploading') && (
           <div aria-live="polite" className="mt-4 space-y-1.5">

@@ -1460,4 +1460,108 @@ describe('Security & Scaling Hardening', () => {
     expect(spaRouteRes.headers.get('Cache-Control')).toBe('no-cache');
     expect(await spaRouteRes.text()).toContain('SPA');
   });
+
+  it('handles suspend-line, mark-known, dashboard forecast/leeches, and settings export-backup', async () => {
+    let suspendedFlag = 0;
+    const mockDb = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        return {
+          bind(...args: unknown[]) {
+            bound = args;
+            return this;
+          },
+          async first() {
+            if (sql.includes('SELECT id FROM courses')) return { id: 'c1' };
+            return null;
+          },
+          async run() {
+            if (sql.includes('INSERT INTO line_progress') && bound.length >= 4) {
+              suspendedFlag = Number(bound[3] ?? 0);
+            }
+            return { success: true };
+          },
+          async all() {
+            if (sql.includes('lapses >= 4')) return { results: [{ count: 2 }] };
+            if (sql.includes('due >= ? AND due < ?')) {
+              const today = new Date().toISOString().slice(0, 10);
+              return { results: [{ day: today, count: 3 }] };
+            }
+            if (sql.includes('FROM courses')) {
+              return {
+                results: [
+                  {
+                    id: 'c1',
+                    name: 'Sicilian',
+                    color: 'black',
+                    chapterCount: 1,
+                    lineCount: 2,
+                    tagsJson: '["e4","sicilian"]',
+                    lichessStudyId: null,
+                    createdAt: 1000,
+                    updatedAt: 2000,
+                  },
+                ],
+              };
+            }
+            if (sql.includes('FROM line_progress')) return { results: [{ courseId: 'c1', count: 1 }] };
+            if (sql.includes('FROM cards')) return { results: [{ courseId: 'c1', count: 1 }] };
+            if (sql.includes('FROM course_stats')) return { results: [] };
+            if (sql.includes('FROM review_log')) return { results: [] };
+            return { results: [] };
+          },
+        };
+      },
+      async batch(stmts: Array<{ all: () => Promise<{ results: unknown[] }>; run: () => Promise<unknown> }>) {
+        const out = [];
+        for (const s of stmts) {
+          await s.run();
+          out.push(await s.all());
+        }
+        return out;
+      },
+    } as unknown as D1Database;
+
+    const env = createMockEnv({ DB: mockDb });
+
+    const suspendRes = await app.request(
+      '/api/training/suspend-line',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: 'c1', chapterIdx: 0, lineId: 'l1', suspended: true }),
+      },
+      env,
+    );
+    expect(suspendRes.status).toBe(200);
+    expect(suspendedFlag).toBe(1);
+
+    const markKnownRes = await app.request(
+      '/api/training/mark-known',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId: 'c1', chapterIdx: 0, lineId: 'l1', cards: [] }),
+      },
+      env,
+    );
+    expect(markKnownRes.status).toBe(200);
+
+    const dashRes = await app.request('/api/dashboard?tzOffset=0', {}, env);
+    expect(dashRes.status).toBe(200);
+    const dashBody = (await dashRes.json()) as {
+      forecast?: Array<{ date: string; dueCount: number }>;
+      leechCount?: number;
+      courses: Array<{ tags?: string[] }>;
+    };
+    expect(dashBody.forecast?.length).toBe(7);
+    expect(dashBody.leechCount).toBe(2);
+    expect(dashBody.courses[0]?.tags).toEqual(['e4', 'sicilian']);
+
+    const backupRes = await app.request('/api/settings/export-backup', {}, env);
+    expect(backupRes.status).toBe(200);
+    const backupBody = (await backupRes.json()) as { version: number; courses: unknown[] };
+    expect(backupBody.version).toBe(1);
+    expect(backupBody.courses.length).toBe(1);
+  });
 });

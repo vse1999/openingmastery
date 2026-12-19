@@ -1,5 +1,6 @@
 import { normalizeCastlingUci } from './analysis';
 import { normalizeFenKey } from './hash';
+import { selectWeightedOpponentChild } from './humanPrior';
 import { getPathToNode, type MergedCourseTree } from './mergedTree';
 import { formatMoveAtPly } from './sections';
 import { isUserTurn } from './training';
@@ -448,6 +449,7 @@ export function stepOpponentOrComplete(
   tree: MergedCourseTree,
   state: TreePracticeState,
   rng: () => number = Math.random,
+  opponentMoveWeights?: Record<string, number>,
 ): { state: TreePracticeState; playedNode: CourseNode | null; reachedLeaf: boolean } {
   if (state.phase !== 'playing') {
     return { state, playedNode: null, reachedLeaf: false };
@@ -497,8 +499,10 @@ export function stepOpponentOrComplete(
       (c) => !state.visitedOpponentEdges.includes(`${state.currentNodeId}->${c.id}`),
     );
     const pool = unvisited.length > 0 ? unvisited : oppChildren;
-    const idx = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
-    chosen = pool[idx]!;
+    chosen =
+      opponentMoveWeights !== undefined
+        ? selectWeightedOpponentChild(pool, opponentMoveWeights, rng)
+        : pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))]!;
   }
 
   const edgeKey = `${state.currentNodeId}->${chosen.id}`;

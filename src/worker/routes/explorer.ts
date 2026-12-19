@@ -5,7 +5,7 @@ import { getDb } from '../db/client';
 import { explorerCache } from '../db/schema';
 import { explorerQuerySchema } from '@shared/validation';
 import { canonicalizeFenKey } from '@shared/hash';
-import type { ExplorerMoveStat, ExplorerResponse } from '@shared/types';
+import type { ExplorerMoveStat, ExplorerResponse, ExplorerTopGame } from '@shared/types';
 
 export const explorerRoutes = new Hono<{ Bindings: Env }>();
 
@@ -21,20 +21,38 @@ interface LichessApiResponse {
     black: number;
     averageRating?: number;
   }>;
+  topGames?: Array<{
+    id: string;
+    white: { name: string; rating: number };
+    black: { name: string; rating: number };
+    winner?: 'white' | 'black' | null;
+    year?: number;
+  }>;
 }
 
 explorerRoutes.get('/', async (c) => {
   const parsed = explorerQuerySchema.safeParse({
     db: c.req.query('db') ?? 'masters',
     fen: c.req.query('fen') ?? '',
+    ratings: c.req.query('ratings') || undefined,
+    speeds: c.req.query('speeds') || undefined,
+    topGames: c.req.query('topGames') || undefined,
   });
 
   if (!parsed.success) {
     return c.json({ error: 'Invalid explorer query parameters' }, 400);
   }
 
-  const { db: dbType, fen } = parsed.data;
-  const cacheKey = `${dbType}:${canonicalizeFenKey(fen)}`;
+  const { db: dbType, fen, ratings, speeds, topGames } = parsed.data;
+  const topGamesCount = Math.min(4, Math.max(0, topGames ?? 0));
+  const filterSuffix = [
+    dbType === 'lichess' && ratings ? `r=${ratings}` : '',
+    dbType === 'lichess' && speeds ? `s=${speeds}` : '',
+    topGamesCount > 0 ? `tg=${topGamesCount}` : '',
+  ]
+    .filter(Boolean)
+    .join(':');
+  const cacheKey = `${dbType}:${canonicalizeFenKey(fen)}${filterSuffix ? `:${filterSuffix}` : ''}`;
   const now = Date.now();
   const drizzleDb = getDb(c.env.DB);
 
@@ -59,7 +77,15 @@ explorerRoutes.get('/', async (c) => {
       ? 'https://explorer.lichess.ovh/masters'
       : 'https://explorer.lichess.ovh/lichess';
 
-  const url = `${baseUrl}?fen=${encodeURIComponent(fen)}&moves=12&topGames=0&recentGames=0`;
+  const params = new URLSearchParams({
+    fen,
+    moves: '12',
+    topGames: String(topGamesCount),
+    recentGames: '0',
+  });
+  if (dbType === 'lichess' && ratings) params.set('ratings', ratings);
+  if (dbType === 'lichess' && speeds) params.set('speeds', speeds);
+  const url = `${baseUrl}?${params.toString()}`;
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'User-Agent': 'OpeningMastery/1.0',
@@ -91,6 +117,14 @@ explorerRoutes.get('/', async (c) => {
       averageRating: m.averageRating,
     }));
 
+    const mappedTopGames: ExplorerTopGame[] = (raw.topGames ?? []).slice(0, 4).map((g) => ({
+      id: g.id,
+      white: { name: g.white.name, rating: g.white.rating },
+      black: { name: g.black.name, rating: g.black.rating },
+      winner: g.winner ?? null,
+      year: g.year,
+    }));
+
     const payload: ExplorerResponse = {
       db: dbType,
       fen,
@@ -98,6 +132,7 @@ explorerRoutes.get('/', async (c) => {
       draws: raw.draws ?? 0,
       black: raw.black ?? 0,
       moves,
+      topGames: mappedTopGames.length > 0 ? mappedTopGames : undefined,
     };
 
     const ttlMs = dbType === 'masters' ? 24 * 60 * 60 * 1000 : 6 * 60 * 60 * 1000;

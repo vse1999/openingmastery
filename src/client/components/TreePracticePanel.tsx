@@ -1,4 +1,4 @@
-import { CheckCircle2, Lightbulb, RotateCcw, Shuffle, Swords, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lightbulb, RotateCcw, Shuffle, Swords, X } from 'lucide-react';
 import type { MergedCourseTree } from '@shared/mergedTree';
 import { formatMoveAtPly } from '@shared/sections';
 import type {
@@ -25,6 +25,8 @@ interface TreePracticePanelProps {
   updateFsrs: boolean;
   fsrsLoading: boolean;
   onHint: () => void;
+  onNextBranch: () => void;
+  onReplayBranch: () => void;
   onNextSparring: () => void;
   onRestart: () => void;
   onExit: () => void;
@@ -44,6 +46,8 @@ export function TreePracticePanel({
   updateFsrs,
   fsrsLoading,
   onHint,
+  onNextBranch,
+  onReplayBranch,
   onNextSparring,
   onRestart,
   onExit,
@@ -90,9 +94,11 @@ export function TreePracticePanel({
     }
     if (state.phase === 'rewinding') {
       return (
-        <Badge tone="info" size="sm">
-          <RotateCcw className="h-3 w-3 animate-spin" aria-hidden="true" />
-          <span>Next branch...</span>
+        <Badge tone="accent" size="sm">
+          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>
+            Branch Complete{state.branchRepCount > 1 ? ` · ×${state.branchRepCount}` : ''}
+          </span>
         </Badge>
       );
     }
@@ -213,11 +219,56 @@ export function TreePracticePanel({
 
       {/* Action Controls */}
       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-        {state.phase === 'branch_complete' ? (
-          <Button variant="primary" size="xs" onClick={onNextSparring} className="flex-1">
-            <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Next Sparring Line</span>
-          </Button>
+        {state.phase === 'rewinding' ? (
+          <>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={onReplayBranch}
+              title="Replay this line from the start (R)"
+              className="flex-1"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Replay Line</span>
+              <Kbd>R</Kbd>
+            </Button>
+            <Button
+              variant="primary"
+              size="xs"
+              onClick={onNextBranch}
+              title="Continue to next variation (Enter)"
+              className="flex-1"
+            >
+              <span>Next Variation</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <Kbd>Enter</Kbd>
+            </Button>
+          </>
+        ) : state.phase === 'branch_complete' ? (
+          <>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={onReplayBranch}
+              title="Replay this line from the start (R)"
+              className="flex-1"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Replay Line</span>
+              <Kbd>R</Kbd>
+            </Button>
+            <Button
+              variant="primary"
+              size="xs"
+              onClick={onNextSparring}
+              title="Next sparring line (Enter)"
+              className="flex-1"
+            >
+              <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Next Sparring</span>
+              <Kbd>Enter</Kbd>
+            </Button>
+          </>
         ) : state.phase !== 'done' ? (
           <Button
             variant="warn"
@@ -299,6 +350,10 @@ export function TreePracticePanel({
             )}
 
             <div className="flex flex-wrap gap-2 pt-1">
+              <Button variant="outline" size="xs" onClick={onReplayBranch}>
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Replay Last Line</span>
+              </Button>
               <Button variant="primary" size="xs" onClick={onRestart}>
                 Practice Again
               </Button>

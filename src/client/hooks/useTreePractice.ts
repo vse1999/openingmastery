@@ -7,6 +7,7 @@ import {
   applyPendingRewind,
   createTreePracticeState,
   estimateRemainingCoverageBranches,
+  replayCompletedBranch,
   requestTreePracticeHint,
   stepOpponentOrComplete,
   submitTreePracticeMove,
@@ -47,6 +48,8 @@ export interface UseTreePracticeResult {
   ) => void;
   stop: () => void;
   restart: () => void;
+  nextBranch: () => void;
+  replayBranch: () => void;
   nextSparringLine: () => void;
   practiceAlternative: (parentNodeId: string) => void;
   handleMove: (uci: string) => void;
@@ -161,6 +164,25 @@ export function useTreePractice({
     moveStartTimeRef.current = Date.now();
   }, [tree, state]);
 
+  const nextBranch = useCallback(() => {
+    if (!tree || !state || state.phase !== 'rewinding') return;
+    const res = applyPendingRewind(tree, state);
+    if (res.playedNode) {
+      playNodeMoveSound(res.playedNode.san, play);
+    }
+    if (res.state.phase === 'done') {
+      play('complete');
+    }
+    setState(res.state);
+    moveStartTimeRef.current = Date.now();
+  }, [tree, state, play]);
+
+  const replayBranch = useCallback(() => {
+    if (!tree || !state) return;
+    setState(replayCompletedBranch(tree, state));
+    moveStartTimeRef.current = Date.now();
+  }, [tree, state]);
+
   const nextSparringLine = useCallback(() => {
     if (!tree || !state) return;
     const base = createTreePracticeState(tree, state.startNodeId, state.side, 'sparring');
@@ -168,6 +190,9 @@ export function useTreePractice({
       ...base,
       visitedOpponentEdges: state.visitedOpponentEdges,
       branchesCompleted: state.branchesCompleted,
+      branchRepCount: 0,
+      replayOpponentByNodeId: null,
+      savedPendingRewind: null,
       reviewedMoves: state.reviewedMoves,
       firstTryMoves: state.firstTryMoves,
       missedMoves: state.missedMoves,
@@ -227,24 +252,9 @@ export function useTreePractice({
     return estimateRemainingCoverageBranches(tree, state);
   }, [tree, state]);
 
-  // Auto-play opponent moves & handle rewinding pause
+  // Auto-play opponent moves (do NOT auto-rewind when a branch completes so the user can replay it)
   useEffect(() => {
     if (!active || !tree || !state) return;
-
-    if (state.phase === 'rewinding') {
-      const timer = setTimeout(() => {
-        const res = applyPendingRewind(tree, state);
-        if (res.playedNode) {
-          playNodeMoveSound(res.playedNode.san, play);
-        }
-        if (res.state.phase === 'done') {
-          play('complete');
-        }
-        setState(res.state);
-        moveStartTimeRef.current = Date.now();
-      }, 620);
-      return () => clearTimeout(timer);
-    }
 
     if (state.phase === 'playing' && currentNode && !isUserTurn(currentNode.turn, state.side)) {
       const timer = setTimeout(() => {
@@ -252,7 +262,7 @@ export function useTreePractice({
         if (res.playedNode) {
           playNodeMoveSound(res.playedNode.san, play);
         }
-        if (res.state.phase === 'done' || res.state.phase === 'branch_complete') {
+        if (res.state.phase === 'done' || res.state.phase === 'branch_complete' || res.state.phase === 'rewinding') {
           play('complete');
         }
         setState(res.state);
@@ -272,7 +282,7 @@ export function useTreePractice({
 
       if (res.outcome === 'correct' && res.matchedNode) {
         playNodeMoveSound(res.matchedNode.san, play);
-        if (res.state.phase === 'done' || res.state.phase === 'branch_complete') {
+        if (res.state.phase === 'done' || res.state.phase === 'branch_complete' || res.state.phase === 'rewinding') {
           play('complete');
         }
 
@@ -360,6 +370,8 @@ export function useTreePractice({
     start,
     stop,
     restart,
+    nextBranch,
+    replayBranch,
     nextSparringLine,
     practiceAlternative,
     handleMove,

@@ -14,7 +14,22 @@ import { useSettings } from './useSettings';
 import { useSound } from './useSound';
 
 export type TrainingSessionMode = 'learn' | 'review' | 'drill';
-export type TrainingPhase = 'show' | 'recall' | 'done';
+export type TrainingPhase = 'show' | 'recall' | 'line_complete' | 'done';
+
+export interface LineCompletionStats {
+  reviewedCount: number;
+  firstTryCount: number;
+  mistakes: number;
+}
+
+export function resolvePostLineTransition(
+  mode: TrainingSessionMode,
+  queueIdx: number,
+  queueLength: number,
+): 'line_complete' | 'next' | 'done' {
+  if (mode === 'drill') return 'line_complete';
+  return queueIdx + 1 < queueLength ? 'next' : 'done';
+}
 
 export interface TrainingFeedback {
   kind: 'info' | 'warn' | 'error';
@@ -388,6 +403,9 @@ export interface UseTrainingSessionResult<T extends TrainingQueueItem = Training
   missedMoves: MissedMoveInfo[];
   sessionReviewed: number;
   sessionCorrectFirstTry: number;
+  lineRepCount: number;
+  lastLineStats: LineCompletionStats | null;
+  hasNextLine: boolean;
   saving: boolean;
   commitError: string | null;
   handleMove: (uci: string) => void;
@@ -397,6 +415,8 @@ export interface UseTrainingSessionResult<T extends TrainingQueueItem = Training
   jumpToShowStep: (targetStep: number) => void;
   startRecall: (infoText?: string) => void;
   returnToShow: () => void;
+  replayCurrentLine: () => void;
+  advanceToNextLine: () => void;
   toggleBoardFlip: () => void;
   retryCommit: () => void;
 }
@@ -435,6 +455,8 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
   const [missedMoves, setMissedMoves] = useState<MissedMoveInfo[]>([]);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionCorrectFirstTry, setSessionCorrectFirstTry] = useState(0);
+  const [lineRepCount, setLineRepCount] = useState(0);
+  const [lastLineStats, setLastLineStats] = useState<LineCompletionStats | null>(null);
   const [moveStartTime, setMoveStartTime] = useState<number>(() => Date.now());
   const [saving, setSaving] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
@@ -493,6 +515,8 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     setMissedMoves([]);
     setSessionReviewed(0);
     setSessionCorrectFirstTry(0);
+    setLineRepCount(0);
+    setLastLineStats(null);
     setCommitError(null);
     setSaving(false);
     setMoveStartTime(Date.now());
@@ -553,6 +577,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
       clearPersistedSession(sessionStorageKey);
       return;
     }
+    if (phase !== 'show' && phase !== 'recall') return;
     if (currentItem) {
       savePersistedSession(sessionStorageKey, {
         courseId: currentItem.courseId,
@@ -599,12 +624,35 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
         setSessionCorrectFirstTry((c) => c + completion.firstTryCount);
 
         const currentQueue = queueRef.current;
-        if (queueIdx + 1 < currentQueue.length) {
+        const transition = resolvePostLineTransition(mode, queueIdx, currentQueue.length);
+
+        if (transition === 'line_complete') {
+          const totalMistakes = Object.values(mistakesByNodeId).reduce((a, b) => a + b, 0);
+          const nextRep = lineRepCount + 1;
+          setLineRepCount(nextRep);
+          setLastLineStats({
+            reviewedCount: completion.reviewedCount,
+            firstTryCount: completion.firstTryCount,
+            mistakes: totalMistakes,
+          });
+          setPhase('line_complete');
+          setFeedback({
+            kind: 'info',
+            text: `Line complete (${completion.firstTryCount}/${completion.reviewedCount} first try${
+              nextRep > 1 ? ` · Rep #${nextRep}` : ''
+            }). Replay to lock it in or continue.`,
+          });
+          return;
+        }
+
+        if (transition === 'next') {
           const nextQ = queueIdx + 1;
           const nextPhase: TrainingPhase = mode === 'learn' ? 'show' : 'recall';
           setQueueIdx(nextQ);
           setPhase(nextPhase);
           setStepIdx(nextPhase === 'recall' ? (currentQueue[nextQ]?.startIndex ?? 0) : 0);
+          setLineRepCount(0);
+          setLastLineStats(null);
           setMistakesByNodeId({});
           setElapsedByNodeId({});
           setUsedHintForNode(new Set());
@@ -614,6 +662,8 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
           setMoveStartTime(Date.now());
         } else {
           setQueueIdx(queueIdx + 1);
+          setLineRepCount(0);
+          setLastLineStats(null);
           setPhase('done');
         }
       };
@@ -694,6 +744,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     settings.autoPlayDelayMs,
     settings.fastEasyEnabled,
     queueIdx,
+    lineRepCount,
     commitError,
     optimisticCommit,
     play,
@@ -839,6 +890,43 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     ],
   );
 
+  const replayCurrentLine = useCallback(() => {
+    if (!currentItem) return;
+    setPhase('recall');
+    setStepIdx(currentItem.startIndex);
+    setMistakesByNodeId({});
+    setElapsedByNodeId({});
+    setUsedHintForNode(new Set());
+    setHintSquare(null);
+    setExpectedArrow(null);
+    setFeedback(null);
+    setLastLineStats(null);
+    setMoveStartTime(Date.now());
+  }, [currentItem]);
+
+  const advanceToNextLine = useCallback(() => {
+    const currentQueue = queueRef.current;
+    setLineRepCount(0);
+    setLastLineStats(null);
+    if (queueIdx + 1 < currentQueue.length) {
+      const nextQ = queueIdx + 1;
+      const nextPhase: TrainingPhase = mode === 'learn' ? 'show' : 'recall';
+      setQueueIdx(nextQ);
+      setPhase(nextPhase);
+      setStepIdx(nextPhase === 'recall' ? (currentQueue[nextQ]?.startIndex ?? 0) : 0);
+      setMistakesByNodeId({});
+      setElapsedByNodeId({});
+      setUsedHintForNode(new Set());
+      setHintSquare(null);
+      setExpectedArrow(null);
+      setFeedback(null);
+      setMoveStartTime(Date.now());
+    } else {
+      setQueueIdx(queueIdx + 1);
+      setPhase('done');
+    }
+  }, [queueIdx, mode]);
+
   const toggleBoardFlip = useCallback(() => {
     setBoardFlipped((v) => !v);
   }, []);
@@ -859,6 +947,14 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
       } else if ((e.key === 'h' || e.key === 'H') && phase === 'recall' && isUserNext) {
         e.preventDefault();
         handleHint();
+      } else if (phase === 'line_complete') {
+        if (e.key === 'r' || e.key === 'R') {
+          e.preventDefault();
+          replayCurrentLine();
+        } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          advanceToNextLine();
+        }
       } else if (phase === 'show') {
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
@@ -871,7 +967,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, isUserNext, handleHint, handleShowPrev, handleShowNext]);
+  }, [phase, isUserNext, handleHint, handleShowPrev, handleShowNext, replayCurrentLine, advanceToNextLine]);
 
   const orientation: 'white' | 'black' = useMemo(() => {
     const baseColor = currentItem?.effectiveColor === 'black' ? 'black' : 'white';
@@ -929,6 +1025,9 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     missedMoves,
     sessionReviewed,
     sessionCorrectFirstTry,
+    lineRepCount,
+    lastLineStats,
+    hasNextLine: queueIdx + 1 < queue.length,
     saving,
     commitError,
     handleMove,
@@ -938,6 +1037,8 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     jumpToShowStep,
     startRecall,
     returnToShow,
+    replayCurrentLine,
+    advanceToNextLine,
     toggleBoardFlip,
     retryCommit,
   };

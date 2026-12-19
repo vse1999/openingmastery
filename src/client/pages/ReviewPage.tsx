@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Brain, CheckCircle2, Lightbulb, Loader2, Repeat, RotateCcw } from 'lucide-react';
-import { groupChaptersIntoSections } from '@shared/sections';
+import { ArrowLeft, ArrowRight, Brain, CheckCircle2, Lightbulb, Loader2, Repeat, RotateCcw } from 'lucide-react';
+import { fixMojibake } from '@shared/pgn';
+import { formatMoveAtPly, groupChaptersIntoSections } from '@shared/sections';
 import { isUserTurn } from '@shared/training';
 import type { CardRecord, CourseIndex, CourseSummary } from '@shared/types';
 import { api, runPool } from '../api/client';
@@ -132,16 +133,73 @@ export function ReviewPage() {
         if (selectedCourseId !== 'all') {
           setSelectedCourseIndex(idx);
         }
+        const drill =
+          isDrillMode && paramCourseId === course.id && paramChapterIdx !== null
+            ? { chapterIdx: Number(paramChapterIdx), nodeId: paramNodeId }
+            : undefined;
+
+        if (drill) {
+          const singleRes = await api.loadSingleChapter(idx, drill.chapterIdx);
+          if (loadSeqRef.current !== seq) return;
+
+          const prepared = await trainingWorkerClient.prepareReviewCourse({
+            courseId: course.id,
+            courseIndex: idx,
+            chapters: [singleRes.chapter],
+            nodeEdits: singleRes.nodeEdits,
+            cards: [],
+            dailyReviewLimit: settings.dailyReviewLimit,
+            nowMs,
+            reviewStartMode: settings.reviewStartMode,
+            drill,
+          });
+          if (loadSeqRef.current !== seq) return;
+
+          completedCount++;
+          setRepertoireByCourse((prev) => {
+            const next = new Map(prev);
+            next.set(course.id, prepared.repertoireMap);
+            return next;
+          });
+
+          if (prepared.items.length > 0) {
+            hasShownFirst = true;
+            setQueue(prepared.items.slice(0, settings.dailyReviewLimit));
+            setQueueVersion((v) => v + 1);
+            setLoading(false);
+          }
+
+          if (idx.chapters.length > 1) {
+            void (async () => {
+              try {
+                const [allChapters, allEditsRes] = await Promise.all([
+                  api.loadAllCourseChapters(idx),
+                  api.getNodeEdits(course.id),
+                ]);
+                if (loadSeqRef.current !== seq) return;
+                const fullPrepared = await trainingWorkerClient.prepareLearnCourse({
+                  chapters: allChapters,
+                  nodeEdits: allEditsRes.nodeEdits,
+                });
+                if (loadSeqRef.current !== seq) return;
+                setRepertoireByCourse((prev) => {
+                  const next = new Map(prev);
+                  next.set(course.id, fullPrepared.repertoireMap);
+                  return next;
+                });
+              } catch {
+                // Keep single-chapter repertoire map if background hydration fails
+              }
+            })();
+          }
+          return;
+        }
+
         const [rawChapters, editsRes] = await Promise.all([
           api.loadAllCourseChapters(idx),
           api.getNodeEdits(course.id),
         ]);
         if (loadSeqRef.current !== seq) return;
-
-        const drill =
-          isDrillMode && paramCourseId === course.id && paramChapterIdx !== null
-            ? { chapterIdx: Number(paramChapterIdx), nodeId: paramNodeId }
-            : undefined;
 
         const prepared = await trainingWorkerClient.prepareReviewCourse({
           courseId: course.id,
@@ -152,7 +210,6 @@ export function ReviewPage() {
           dailyReviewLimit: settings.dailyReviewLimit,
           nowMs,
           reviewStartMode: settings.reviewStartMode,
-          drill,
         });
         if (loadSeqRef.current !== seq) return;
 
@@ -406,7 +463,9 @@ export function ReviewPage() {
           <div className="flex items-center gap-3">
             <CheckCircle2 className="h-8 w-8 shrink-0 text-accent-text" aria-hidden="true" />
             <div>
-              <h2 className="om-display text-xl text-fg">Review Session Summary</h2>
+              <h2 className="om-display text-xl text-fg">
+                {isDrillMode ? 'Drill Session Summary' : 'Review Session Summary'}
+              </h2>
               <p className="text-sm text-fg-secondary">
                 Reviewed <strong className="text-fg">{session.sessionReviewed}</strong> moves ·
                 Accuracy: <strong className="text-fg">{accuracyPct}%</strong>
@@ -431,8 +490,16 @@ export function ReviewPage() {
           <div className="flex flex-wrap justify-end gap-2 pt-1">
             <Button variant="secondary" onClick={() => void loadReviewQueue()}>
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>Check Again</span>
+              <span>{isDrillMode ? 'Drill Again' : 'Check Again'}</span>
             </Button>
+            {isDrillMode && paramCourseId && (
+              <Link
+                to={`/viewer/${paramCourseId}?chapterIdx=${paramChapterIdx ?? 0}`}
+                className={buttonClasses({ variant: 'secondary' })}
+              >
+                Back to Viewer
+              </Link>
+            )}
             <Link to="/" className={buttonClasses({ variant: 'primary' })}>
               Back to Library
             </Link>
@@ -476,11 +543,19 @@ export function ReviewPage() {
       ? courses.find((c) => c.id === currentItem.courseId)?.name
       : undefined;
 
-  const statusBadge = (
-    <Badge tone={session.isUserNext ? 'accent' : 'neutral'} size="sm">
-      {session.isUserNext ? `Your turn (${turnColor})` : 'Opponent...'}
-    </Badge>
-  );
+  const statusBadge =
+    session.phase === 'line_complete' ? (
+      <Badge tone="accent" size="sm">
+        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>
+          Line Complete{session.lineRepCount > 1 ? ` · ×${session.lineRepCount}` : ''}
+        </span>
+      </Badge>
+    ) : (
+      <Badge tone={session.isUserNext ? 'accent' : 'neutral'} size="sm">
+        {session.isUserNext ? `Your turn (${turnColor})` : 'Opponent...'}
+      </Badge>
+    );
 
   const headerFilters = (
     <div className="hidden md:flex items-center gap-1.5 min-w-0">
@@ -547,38 +622,77 @@ export function ReviewPage() {
     </div>
   ) : undefined;
 
-  const actionBar = (
-    <div className="flex items-center justify-center gap-2">
-      <Button
-        variant="warn"
-        size="sm"
-        disabled={!session.isUserNext || session.saving}
-        onClick={session.handleHint}
-        title={
-          isDrillMode
-            ? 'Highlight the piece to move (H)'
-            : 'Highlight the piece to move — rates this move as Hard (H)'
-        }
-        className="flex-1 sm:flex-initial"
-      >
-        <Lightbulb className="h-4 w-4" aria-hidden="true" />
-        <span>{isDrillMode ? 'Hint' : 'Hint (Hard)'}</span>
-        <Kbd>H</Kbd>
-      </Button>
+  const actionBar =
+    session.phase === 'line_complete' ? (
+      <div className="flex items-center justify-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={session.replayCurrentLine}
+          title="Replay this variation from the start (R)"
+          className="flex-1 sm:flex-initial"
+        >
+          <RotateCcw className="h-4 w-4" aria-hidden="true" />
+          <span>Replay Line</span>
+          <Kbd>R</Kbd>
+        </Button>
 
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={session.toggleBoardFlip}
-        aria-label="Flip board"
-        title="Flip board (F)"
-      >
-        <Repeat className="h-4 w-4" aria-hidden="true" />
-        <span>Flip</span>
-        <Kbd>F</Kbd>
-      </Button>
-    </div>
-  );
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={session.advanceToNextLine}
+          title={session.hasNextLine ? 'Continue to next variation (Enter)' : 'Finish drill (Enter)'}
+          className="flex-1 sm:flex-initial"
+        >
+          <span>{session.hasNextLine ? 'Next Variation' : 'Finish Drill'}</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          <Kbd>Enter</Kbd>
+        </Button>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={session.toggleBoardFlip}
+          aria-label="Flip board"
+          title="Flip board (F)"
+        >
+          <Repeat className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden sm:inline">Flip</span>
+          <Kbd>F</Kbd>
+        </Button>
+      </div>
+    ) : (
+      <div className="flex items-center justify-center gap-2">
+        <Button
+          variant="warn"
+          size="sm"
+          disabled={!session.isUserNext || session.saving}
+          onClick={session.handleHint}
+          title={
+            isDrillMode
+              ? 'Highlight the piece to move (H)'
+              : 'Highlight the piece to move — rates this move as Hard (H)'
+          }
+          className="flex-1 sm:flex-initial"
+        >
+          <Lightbulb className="h-4 w-4" aria-hidden="true" />
+          <span>{isDrillMode ? 'Hint' : 'Hint (Hard)'}</span>
+          <Kbd>H</Kbd>
+        </Button>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={session.toggleBoardFlip}
+          aria-label="Flip board"
+          title="Flip board (F)"
+        >
+          <Repeat className="h-4 w-4" aria-hidden="true" />
+          <span>Flip</span>
+          <Kbd>F</Kbd>
+        </Button>
+      </div>
+    );
 
   const playedNodes = currentLine.nodes.slice(0, session.stepIdx);
   const remainingCount = Math.max(0, currentLine.nodes.length - session.stepIdx);
@@ -587,7 +701,6 @@ export function ReviewPage() {
     <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 p-3.5 style-editorial:px-0 style-console:p-2.5">
       <div className="space-y-3 overflow-y-auto min-h-0">
         <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
-          {statusBadge}
           <span className="tabular-nums style-console:om-mono">
             Line {session.queueIdx + 1} / {filteredQueue.length} · Move {session.stepIdx} /{' '}
             {currentLine.nodes.length}
@@ -610,8 +723,6 @@ export function ReviewPage() {
             playedNodes.map((n, idx) => {
               const parentNode = idx === 0 ? currentLine.rootNode : currentLine.nodes[idx - 1]!;
               const mine = isUserTurn(parentNode.turn, currentItem.effectiveColor);
-              const moveNum = Math.floor(idx / 2) + 1;
-              const prefix = idx % 2 === 0 ? `${moveNum}.` : '';
               return (
                 <span
                   key={n.id}
@@ -623,8 +734,7 @@ export function ReviewPage() {
                         : 'text-fg-muted'
                   }`}
                 >
-                  {prefix}
-                  {n.san}
+                  {formatMoveAtPly(n.san, n.ply, currentLine.startFen)}
                 </span>
               );
             })
@@ -658,9 +768,9 @@ export function ReviewPage() {
   return (
     <TrainerLayout
       title={isDrillMode ? 'Drill Line' : 'Review'}
-      subtitle={currentLine.chapterTitle}
+      subtitle={fixMojibake(currentLine.chapterTitle)}
       progressText={`Line ${session.queueIdx + 1}/${filteredQueue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
-      headerContext={headerFilters}
+      desktopFilters={headerFilters}
       statusBadge={statusBadge}
       syncStatus={<SyncStatusPill />}
       filterTriggerLabel="Filter"

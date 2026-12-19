@@ -30,6 +30,7 @@ import {
   getNextMovesForNode,
   type PositionMoveOption,
 } from '@shared/mergedTree';
+import { fixMojibake } from '@shared/pgn';
 import { computeChapterAvgDepth, getChapterDisplayTitle, groupChaptersIntoSections } from '@shared/sections';
 import { enumerateChapterLines, isUserTurn } from '@shared/training';
 import type {
@@ -261,6 +262,12 @@ export function ViewerPage() {
     onOrientationChange: setOrientation,
   });
 
+  const chapterRef = useRef(chapter);
+  chapterRef.current = chapter;
+  const activeNodeIdRef = useRef(activeNodeId);
+  activeNodeIdRef.current = activeNodeId;
+  const prevMergedModeRef = useRef(isMergedMode);
+
   // Sync merged working root & active node when mergedTree loads or updates
   useEffect(() => {
     const tree = merged.mergedTree;
@@ -270,8 +277,10 @@ export function ViewerPage() {
     setMergedActiveNodeId((prev) => {
       if (prev && tree.nodeById.has(prev)) return prev;
       // Try to match current single-chapter node FEN in mergedTree
-      if (chapter) {
-        const chNode = indexTree(chapter.root).get(activeNodeId)?.node;
+      const currentChapter = chapterRef.current;
+      const currentActiveId = activeNodeIdRef.current;
+      if (currentChapter) {
+        const chNode = indexTree(currentChapter.root).get(currentActiveId)?.node;
         if (chNode) {
           const targetKey = normalizeFenKey(chNode.fen);
           for (const entry of tree.nodeById.values()) {
@@ -283,7 +292,9 @@ export function ViewerPage() {
       }
       return tree.root.id;
     });
-  }, [isMergedMode, merged.mergedTree, chapter, activeNodeId]);
+  }, [isMergedMode, merged.mergedTree]);
+
+  const { active: practiceActive, start: startPractice, stop: stopPractice } = practice;
 
   // Auto-start practice when ?mode=merged&practice=1 is provided
   useEffect(() => {
@@ -292,19 +303,21 @@ export function ViewerPage() {
     }
     if (merged.mergedTree.totalLines > 0) {
       autoStartedPracticeRef.current = true;
-      practice.start(merged.mergedTree.root.id);
+      startPractice(merged.mergedTree.root.id);
     }
-  }, [isMergedMode, wantPracticeParam, merged.mergedTree, practice]);
+  }, [isMergedMode, wantPracticeParam, merged.mergedTree, startPractice]);
 
   // Stop practice and normalize rightTab when switching between chapter & merged modes
   useEffect(() => {
+    const wasMerged = prevMergedModeRef.current;
+    prevMergedModeRef.current = isMergedMode;
     if (!isMergedMode) {
-      if (practice.active) practice.stop();
+      if (practiceActive) stopPractice();
       setRightTab((t) => (t === 'next' ? 'moves' : t));
-    } else if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches) {
+    } else if (!wasMerged && typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches) {
       setRightTab('next');
     }
-  }, [isMergedMode, practice]);
+  }, [isMergedMode, practiceActive, stopPractice]);
 
   const effectiveRoot = isMergedMode
     ? practice.active
@@ -418,11 +431,26 @@ export function ViewerPage() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (practice.active) {
+        const phase = practice.state?.phase;
         if (e.key === 'h' || e.key === 'H') {
           e.preventDefault();
           practice.handleHint();
         } else if (e.key === 'f' || e.key === 'F') {
           setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+        } else if (
+          (e.key === 'r' || e.key === 'R') &&
+          (phase === 'rewinding' || phase === 'branch_complete' || phase === 'done')
+        ) {
+          e.preventDefault();
+          practice.replayBranch();
+        } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
+          if (phase === 'rewinding') {
+            e.preventDefault();
+            practice.nextBranch();
+          } else if (phase === 'branch_complete') {
+            e.preventDefault();
+            practice.nextSparringLine();
+          }
         }
         return;
       }
@@ -555,7 +583,7 @@ export function ViewerPage() {
   const handleModeSwitch = useCallback(
     (nextMode: 'chapter' | 'merged') => {
       if (nextMode === 'merged') {
-        setSearchParams({ mode: 'merged' });
+        setSearchParams({ mode: 'merged', chapterIdx: String(chapterIdx) });
       } else {
         practice.stop();
         setSearchParams({ chapterIdx: String(chapterIdx) });
@@ -645,6 +673,56 @@ export function ViewerPage() {
         );
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Failed to update chapter color');
+      }
+    },
+    [courseId],
+  );
+
+  const handleChapterExerciseOverride = useCallback(
+    async (idx: number, val: string) => {
+      if (!courseId) return;
+      const exerciseOverride = val === 'inherit' ? null : val === 'true';
+      setActionError(null);
+      try {
+        await api.updateChapter(courseId, idx, { exerciseOverride });
+        setCourseIndex((prev) =>
+          prev
+            ? {
+                ...prev,
+                chapters: prev.chapters.map((c) =>
+                  c.idx === idx ? { ...c, exerciseOverride } : c,
+                ),
+              }
+            : prev,
+        );
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to update exercise override');
+      }
+    },
+    [courseId],
+  );
+
+  const handleChapterFirstMoveAutoOverride = useCallback(
+    async (idx: number, val: string) => {
+      if (!courseId) return;
+      const firstMoveAutoOverride = val === 'inherit' ? null : val === 'true';
+      setActionError(null);
+      try {
+        await api.updateChapter(courseId, idx, { firstMoveAutoOverride });
+        setCourseIndex((prev) =>
+          prev
+            ? {
+                ...prev,
+                chapters: prev.chapters.map((c) =>
+                  c.idx === idx ? { ...c, firstMoveAutoOverride } : c,
+                ),
+              }
+            : prev,
+        );
+      } catch (err) {
+        setActionError(
+          err instanceof Error ? err.message : 'Failed to update first-move override',
+        );
       }
     },
     [courseId],
@@ -818,9 +896,11 @@ export function ViewerPage() {
   const hasMoves = chapter.root.children.length > 0;
   const mergedHasMoves = (merged.mergedTree?.totalLines ?? 0) > 0;
   const capColor = courseIndex.color.charAt(0).toUpperCase() + courseIndex.color.slice(1);
-  const displayChapterTitle = currentMeta
-    ? getChapterDisplayTitle(currentMeta, activeSectionTitle)
-    : chapter.title;
+  const displayChapterTitle = fixMojibake(
+    currentMeta
+      ? getChapterDisplayTitle(currentMeta, activeSectionTitle)
+      : chapter.title,
+  );
   const fullBreadcrumbTitle = isMergedMode
     ? `${courseIndex.name} — All Chapters (Merged)`
     : activeSectionTitle
@@ -952,23 +1032,71 @@ export function ViewerPage() {
           </SegmentedControl>
 
           {!isMergedMode && (
-            <label
-              className="hidden sm:flex items-center gap-1 text-xs text-fg-muted"
-              title="Side to study and train in this chapter"
-            >
-              <span>Side:</span>
-              <select
-                aria-label={`Color override for chapter ${chapter.idx + 1}`}
-                value={currentMeta?.colorOverride ?? 'inherit'}
-                onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
-                className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            <div className="hidden sm:flex items-center gap-2">
+              <label
+                className="flex items-center gap-1 text-xs text-fg-muted"
+                title="Side to study and train in this chapter"
               >
-                <option value="inherit">Auto ({capColor})</option>
-                <option value="white">White</option>
-                <option value="black">Black</option>
-                <option value="both">Both</option>
-              </select>
-            </label>
+                <span>Side:</span>
+                <select
+                  aria-label={`Color override for chapter ${chapter.idx + 1}`}
+                  value={currentMeta?.colorOverride ?? 'inherit'}
+                  onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
+                  className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                >
+                  <option value="inherit">Auto ({capColor})</option>
+                  <option value="white">White</option>
+                  <option value="black">Black</option>
+                  <option value="both">Both</option>
+                </select>
+              </label>
+              <label
+                className="hidden md:flex items-center gap-1 text-xs text-fg-muted"
+                title="Whether this chapter is treated as a puzzle exercise"
+              >
+                <span>Exercise:</span>
+                <select
+                  aria-label={`Exercise override for chapter ${chapter.idx + 1}`}
+                  value={
+                    currentMeta?.exerciseOverride === true
+                      ? 'true'
+                      : currentMeta?.exerciseOverride === false
+                        ? 'false'
+                        : 'inherit'
+                  }
+                  onChange={(e) => void handleChapterExerciseOverride(chapter.idx, e.target.value)}
+                  className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                >
+                  <option value="inherit">Auto ({chapter.isExercise ? 'Yes' : 'No'})</option>
+                  <option value="true">Yes</option>
+                  <option value="false">No</option>
+                </select>
+              </label>
+              <label
+                className="hidden md:flex items-center gap-1 text-xs text-fg-muted"
+                title="Whether ply 1 auto-plays as opponent setup move"
+              >
+                <span>1st move:</span>
+                <select
+                  aria-label={`First move auto override for chapter ${chapter.idx + 1}`}
+                  value={
+                    currentMeta?.firstMoveAutoOverride === true
+                      ? 'true'
+                      : currentMeta?.firstMoveAutoOverride === false
+                        ? 'false'
+                        : 'inherit'
+                  }
+                  onChange={(e) =>
+                    void handleChapterFirstMoveAutoOverride(chapter.idx, e.target.value)
+                  }
+                  className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                >
+                  <option value="inherit">Auto</option>
+                  <option value="true">Opponent plays</option>
+                  <option value="false">User plays</option>
+                </select>
+              </label>
+            </div>
           )}
 
           {/* Mobile secondary actions trigger */}
@@ -1269,7 +1397,7 @@ export function ViewerPage() {
           )}
           {practice.active && (
             <p className="hidden lg:block text-center text-[11px] text-fg-muted style-console:om-mono">
-              Shortcuts: H hint · F flip · Esc exit practice
+              Shortcuts: H hint · R replay · Enter next · F flip · Esc exit
             </p>
           )}
         </section>
@@ -1305,6 +1433,8 @@ export function ViewerPage() {
                 updateFsrs={practice.updateFsrs}
                 fsrsLoading={practice.fsrsLoading}
                 onHint={practice.handleHint}
+                onNextBranch={practice.nextBranch}
+                onReplayBranch={practice.replayBranch}
                 onNextSparring={practice.nextSparringLine}
                 onRestart={practice.restart}
                 onExit={practice.stop}
@@ -1573,6 +1703,46 @@ export function ViewerPage() {
               <option value="white">White</option>
               <option value="black">Black</option>
               <option value="both">Both</option>
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-control border border-border bg-surface-subtle px-3 py-2 text-xs">
+            <span className="font-medium text-fg-muted">Exercise:</span>
+            <select
+              aria-label={`Exercise override for chapter ${chapter.idx + 1}`}
+              value={
+                currentMeta?.exerciseOverride === true
+                  ? 'true'
+                  : currentMeta?.exerciseOverride === false
+                    ? 'false'
+                    : 'inherit'
+              }
+              onChange={(e) => void handleChapterExerciseOverride(chapter.idx, e.target.value)}
+              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            >
+              <option value="inherit">Auto ({chapter.isExercise ? 'Yes' : 'No'})</option>
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-control border border-border bg-surface-subtle px-3 py-2 text-xs">
+            <span className="font-medium text-fg-muted">1st move:</span>
+            <select
+              aria-label={`First move auto override for chapter ${chapter.idx + 1}`}
+              value={
+                currentMeta?.firstMoveAutoOverride === true
+                  ? 'true'
+                  : currentMeta?.firstMoveAutoOverride === false
+                    ? 'false'
+                    : 'inherit'
+              }
+              onChange={(e) =>
+                void handleChapterFirstMoveAutoOverride(chapter.idx, e.target.value)
+              }
+              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+            >
+              <option value="inherit">Auto</option>
+              <option value="true">Opponent plays</option>
+              <option value="false">User plays</option>
             </select>
           </label>
           <div className="space-y-2">

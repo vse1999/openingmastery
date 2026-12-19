@@ -9,6 +9,7 @@ import {
   evaluateWrongMove,
   loadPersistedSession,
   parsePersistedSession,
+  resolvePostLineTransition,
   resolveSessionPosition,
   savePersistedSession,
   type StorageLike,
@@ -408,5 +409,20 @@ describe('computeLineCompletion (usedHint rating & mode semantics)', () => {
     expect(res.reviewedCardIds).toEqual([]);
     expect(res.reviewedCount).toBe(2);
     expect(res.firstTryCount).toBe(1);
+  });
+});
+
+describe('resolvePostLineTransition (drill replay vs auto-advance)', () => {
+  it('pauses on line_complete in drill mode regardless of queue position', () => {
+    expect(resolvePostLineTransition('drill', 0, 5)).toBe('line_complete');
+    expect(resolvePostLineTransition('drill', 4, 5)).toBe('line_complete');
+    expect(resolvePostLineTransition('drill', 0, 1)).toBe('line_complete');
+  });
+
+  it('auto-advances to next or done in learn and review modes', () => {
+    expect(resolvePostLineTransition('learn', 0, 3)).toBe('next');
+    expect(resolvePostLineTransition('learn', 2, 3)).toBe('done');
+    expect(resolvePostLineTransition('review', 0, 2)).toBe('next');
+    expect(resolvePostLineTransition('review', 1, 2)).toBe('done');
   });
 });

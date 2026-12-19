@@ -37,6 +37,14 @@ export interface TreePracticeState {
   visitedFenKeysOnPath: string[];
   visitedOpponentEdges: string[];
   branchesCompleted: number;
+  branchRepCount: number;
+  lastCompletedPathNodeIds: string[];
+  replayOpponentByNodeId: Record<string, string> | null;
+  savedPendingRewind: {
+    forkNodeId: string;
+    nextChildId: string;
+    note: string;
+  } | null;
   skippedUserChoices: SkippedUserChoice[];
   mistakesByNodeId: Record<string, number>;
   usedHintNodeIds: string[];
@@ -195,6 +203,10 @@ export function createTreePracticeState(
     visitedFenKeysOnPath,
     visitedOpponentEdges: [],
     branchesCompleted: 0,
+    branchRepCount: 0,
+    lastCompletedPathNodeIds: [],
+    replayOpponentByNodeId: null,
+    savedPendingRewind: null,
     skippedUserChoices: [],
     mistakesByNodeId: {},
     usedHintNodeIds: [],
@@ -212,19 +224,48 @@ export function handleLeafReached(
   tree: MergedCourseTree,
   state: TreePracticeState,
 ): TreePracticeState {
+  if (state.replayOpponentByNodeId !== null) {
+    const nextRepCount = state.branchRepCount + 1;
+    const restoredRewind = state.savedPendingRewind;
+    const nextPhase: TreePracticeState['phase'] = restoredRewind
+      ? 'rewinding'
+      : state.strategy === 'sparring'
+        ? 'branch_complete'
+        : 'done';
+    return {
+      ...state,
+      branchRepCount: nextRepCount,
+      lastCompletedPathNodeIds: state.pathNodeIds,
+      replayOpponentByNodeId: null,
+      savedPendingRewind: null,
+      pendingRewindTarget: restoredRewind,
+      phase: nextPhase,
+      hintSquare: null,
+      revealArrows: [],
+      lastFeedback: {
+        kind: 'info',
+        text: `Replay #${nextRepCount} complete! Replay again or continue.`,
+      },
+    };
+  }
+
   const branchesCompleted = state.branchesCompleted + 1;
 
   if (state.strategy === 'sparring') {
     return {
       ...state,
       branchesCompleted,
+      branchRepCount: 1,
+      lastCompletedPathNodeIds: state.pathNodeIds,
+      replayOpponentByNodeId: null,
+      savedPendingRewind: null,
       phase: 'branch_complete',
       hintSquare: null,
       revealArrows: [],
       pendingRewindTarget: null,
       lastFeedback: {
         kind: 'info',
-        text: 'Line complete! Ready for another sparring line.',
+        text: 'Line complete! Replay this line or start another sparring line.',
       },
     };
   }
@@ -254,11 +295,15 @@ export function handleLeafReached(
       ? formatMoveAtPly(nextChild.san, nextChild.ply, tree.root.fen)
       : 'next variation';
     const forkMoveNum = forkNode ? Math.floor(forkNode.ply / 2) + 1 : 1;
-    const note = `Branch complete! Back to move ${forkMoveNum} for ${moveLabel}`;
+    const note = `Branch complete! Replay this line or continue to move ${forkMoveNum} (${moveLabel}).`;
 
     return {
       ...state,
       branchesCompleted,
+      branchRepCount: 1,
+      lastCompletedPathNodeIds: state.pathNodeIds,
+      replayOpponentByNodeId: null,
+      savedPendingRewind: null,
       forkStack: nextForkStack,
       phase: 'rewinding',
       hintSquare: null,
@@ -278,6 +323,10 @@ export function handleLeafReached(
   return {
     ...state,
     branchesCompleted,
+    branchRepCount: 1,
+    lastCompletedPathNodeIds: state.pathNodeIds,
+    replayOpponentByNodeId: null,
+    savedPendingRewind: null,
     forkStack: [],
     phase: 'done',
     hintSquare: null,
@@ -286,6 +335,51 @@ export function handleLeafReached(
     lastFeedback: {
       kind: 'info',
       text: 'All branches covered!',
+    },
+  };
+}
+
+export function replayCompletedBranch(
+  tree: MergedCourseTree,
+  state: TreePracticeState,
+): TreePracticeState {
+  const sourcePath =
+    state.lastCompletedPathNodeIds.length > 0
+      ? state.lastCompletedPathNodeIds
+      : state.pathNodeIds;
+  const replayOpponentByNodeId: Record<string, string> = {};
+
+  for (let i = 0; i < sourcePath.length - 1; i++) {
+    const parentId = sourcePath[i]!;
+    const childId = sourcePath[i + 1]!;
+    const parentEntry = tree.nodeById.get(parentId);
+    if (parentEntry && !isUserTurn(parentEntry.node.turn, state.side)) {
+      replayOpponentByNodeId[parentId] = childId;
+    }
+  }
+
+  const startPath = getPathToNode(tree, state.startNodeId);
+  const visitedFenKeysOnPath = startPath.map((n) => normalizeFenKey(n.fen));
+  const rootContinuations = resolvePracticeContinuations(
+    tree,
+    state.startNodeId,
+    new Set(visitedFenKeysOnPath),
+  );
+
+  return {
+    ...state,
+    currentNodeId: state.startNodeId,
+    phase: rootContinuations.length === 0 ? 'done' : 'playing',
+    pathNodeIds: startPath.map((n) => n.id),
+    visitedFenKeysOnPath,
+    hintSquare: null,
+    revealArrows: [],
+    savedPendingRewind: state.pendingRewindTarget ?? state.savedPendingRewind,
+    pendingRewindTarget: null,
+    replayOpponentByNodeId,
+    lastFeedback: {
+      kind: 'info',
+      text: 'Replaying branch — play your moves from memory!',
     },
   };
 }
@@ -319,6 +413,9 @@ export function applyPendingRewind(
     ...state,
     currentNodeId: nextChild.id,
     phase: 'playing',
+    branchRepCount: 0,
+    replayOpponentByNodeId: null,
+    savedPendingRewind: null,
     pathNodeIds: newPathNodes.map((n) => n.id),
     visitedFenKeysOnPath: newPathNodes.map((n) => normalizeFenKey(n.fen)),
     visitedOpponentEdges: nextVisitedEdges,
@@ -382,8 +479,12 @@ export function stepOpponentOrComplete(
 
   let chosen: CourseNode;
   const nextForkStack = [...state.forkStack];
+  const replayTargetId = state.replayOpponentByNodeId?.[state.currentNodeId];
+  const replayMatch = replayTargetId ? oppChildren.find((c) => c.id === replayTargetId) : undefined;
 
-  if (state.strategy === 'coverage') {
+  if (replayMatch) {
+    chosen = replayMatch;
+  } else if (state.strategy === 'coverage') {
     chosen = oppChildren[0]!;
     if (oppChildren.length > 1) {
       nextForkStack.push({

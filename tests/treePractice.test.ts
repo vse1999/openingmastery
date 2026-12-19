@@ -5,6 +5,7 @@ import {
   applyPendingRewind,
   createTreePracticeState,
   estimateRemainingCoverageBranches,
+  replayCompletedBranch,
   requestTreePracticeHint,
   stepOpponentOrComplete,
   submitTreePracticeMove,
@@ -189,5 +190,56 @@ describe('treePractice branching state machine', () => {
     const end = stepOpponentOrComplete(tree, state, () => 0);
     expect(end.playedNode?.san).toBe('Bb4');
     expect(end.state.phase).toBe('branch_complete');
+  });
+
+  it('replays a completed coverage branch with exact opponent moves without popping forkStack', () => {
+    const pgn = `
+[Event "Line 1"]
+1. e4 e5 2. Nf3 Nc6 *
+
+[Event "Line 2"]
+1. e4 c5 2. c3 *
+`;
+    const parsed = parsePgnCourse(pgn, { courseId: 'rep1' });
+    const tree = buildMergedCourseTree('rep1', parsed.chapters);
+
+    let state = createTreePracticeState(tree, tree.root.id, 'white', 'coverage');
+    state = submitTreePracticeMove(tree, state, 'e2e4').state;
+    state = stepOpponentOrComplete(tree, state).state; // 1... e5 (forks with 1... c5)
+    state = submitTreePracticeMove(tree, state, 'g1f3').state;
+    state = stepOpponentOrComplete(tree, state).state; // 2... Nc6 (leaf -> rewinding)
+
+    expect(state.phase).toBe('rewinding');
+    expect(state.branchRepCount).toBe(1);
+    expect(state.pendingRewindTarget).not.toBeNull();
+
+    // Replay the exact same branch instead of advancing
+    state = replayCompletedBranch(tree, state);
+    expect(state.phase).toBe('playing');
+    expect(state.currentNodeId).toBe(tree.root.id);
+    expect(state.pendingRewindTarget).toBeNull();
+    expect(state.savedPendingRewind).not.toBeNull();
+
+    state = submitTreePracticeMove(tree, state, 'e2e4').state;
+    const oppReplay = stepOpponentOrComplete(tree, state);
+    expect(oppReplay.playedNode?.san).toBe('e5');
+    state = oppReplay.state;
+
+    state = submitTreePracticeMove(tree, state, 'g1f3').state;
+    const oppReplayEnd = stepOpponentOrComplete(tree, state);
+    expect(oppReplayEnd.playedNode?.san).toBe('Nc6');
+    state = oppReplayEnd.state;
+
+    // Should be back in rewinding with rep count 2 and preserved next variation
+    expect(state.phase).toBe('rewinding');
+    expect(state.branchRepCount).toBe(2);
+    expect(state.branchesCompleted).toBe(1);
+    expect(state.pendingRewindTarget).not.toBeNull();
+
+    // Now advance to next variation (1... c5)
+    const rew = applyPendingRewind(tree, state);
+    expect(rew.playedNode?.san).toBe('c5');
+    expect(rew.state.branchRepCount).toBe(0);
+    expect(rew.state.phase).toBe('playing');
   });
 });

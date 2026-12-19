@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Eye, Flag, Flame, Lightbulb, Loader2, Puzzle, Repeat } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  Eye,
+  Flag,
+  Flame,
+  Lightbulb,
+  Loader2,
+  Puzzle,
+  Repeat,
+  RotateCcw,
+} from 'lucide-react';
 import { normalizeCastlingUci } from '@shared/analysis';
 import { Rating } from '@shared/fsrs';
 import { formatNags } from '@shared/nags';
+import { cleanCommentText, fixMojibake } from '@shared/pgn';
 import {
   computeFindMoveWeight,
   pickNextWeightedExerciseIdx,
@@ -14,13 +28,17 @@ import {
 import {
   SYSTEM_MISTAKES_COURSE_ID,
   type BoardArrow,
+  type ChapterData,
   type CourseIndex,
   type CourseSummary,
   type PuzzleStats,
 } from '@shared/types';
 import { api, runPool } from '../api/client';
 import { trainingOutbox } from '../api/outbox';
-import { trainingWorkerClient } from '../workers/trainingWorkerClient';
+import {
+  trainingWorkerClient,
+  type PreparedPuzzlesCourse,
+} from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
@@ -44,16 +62,140 @@ import { isModalOpen } from '../hooks/useModalDialog';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
 
+type PuzzleOrderMode = 'sequential' | 'weighted';
+
+interface SeqResumeEntry {
+  idx: number;
+  itemId: string;
+  updatedAt: number;
+}
+
+const SEQ_PROGRESS_STORAGE_KEY = 'om:puzzle-seq-progress:v1';
+const ORDER_MODE_STORAGE_KEY = 'om:puzzle-order-mode:v1';
+const INCLUDE_ALL_STORAGE_KEY = 'om:puzzle-include-all:v1';
+const ACTIVE_TAB_STORAGE_KEY = 'om:puzzle-active-tab:v1';
+const MAX_SEQ_PROGRESS_ENTRIES = 50;
+
+function readInitialTab(params: URLSearchParams): 'exercises' | 'find' {
+  const urlTab = params.get('tab');
+  if (urlTab === 'find') return 'find';
+  if (urlTab === 'exercises') return 'exercises';
+  try {
+    return localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) === 'find' ? 'find' : 'exercises';
+  } catch {
+    return 'exercises';
+  }
+}
+
+function readSavedOrderModes(): { exercises: PuzzleOrderMode; find: PuzzleOrderMode } {
+  try {
+    const raw = localStorage.getItem(ORDER_MODE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<'exercises' | 'find', PuzzleOrderMode>>;
+      return {
+        exercises: parsed.exercises === 'weighted' ? 'weighted' : 'sequential',
+        find: parsed.find === 'sequential' ? 'sequential' : 'weighted',
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { exercises: 'sequential', find: 'weighted' };
+}
+
+function readSavedIncludeAll(): boolean {
+  try {
+    return localStorage.getItem(INCLUDE_ALL_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function buildSeqSelectionKey(
+  tab: 'exercises' | 'find',
+  courseIds: string[],
+  chapterIdx: string,
+  includeAllChapters: boolean,
+): string {
+  const courseKey = courseIds.length === 0 ? 'all' : [...courseIds].sort().join(',');
+  const chKey = courseIds.length === 1 ? chapterIdx : 'all';
+  const scopeKey = tab === 'exercises' ? (includeAllChapters ? 'allch' : 'ex') : 'ftm';
+  return `${tab}|${courseKey}|${chKey}|${scopeKey}`;
+}
+
+function readSeqResumeEntry(key: string): SeqResumeEntry | null {
+  try {
+    const raw = localStorage.getItem(SEQ_PROGRESS_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, SeqResumeEntry>;
+    const entry = map[key];
+    return entry && typeof entry.idx === 'number' ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSeqResumeEntry(key: string, idx: number, itemId: string): void {
+  try {
+    const raw = localStorage.getItem(SEQ_PROGRESS_STORAGE_KEY);
+    const map: Record<string, SeqResumeEntry> = raw ? (JSON.parse(raw) as Record<string, SeqResumeEntry>) : {};
+    map[key] = { idx, itemId, updatedAt: Date.now() };
+    const entries = Object.entries(map);
+    if (entries.length > MAX_SEQ_PROGRESS_ENTRIES) {
+      entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+      const trimmed = Object.fromEntries(entries.slice(0, MAX_SEQ_PROGRESS_ENTRIES));
+      localStorage.setItem(SEQ_PROGRESS_STORAGE_KEY, JSON.stringify(trimmed));
+    } else {
+      localStorage.setItem(SEQ_PROGRESS_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseCourseIdsFromSearchParams(params: URLSearchParams): string[] {
+  const multi = params.get('courseIds');
+  if (multi) {
+    return multi
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s !== 'all');
+  }
+  const single = params.get('courseId');
+  if (single && single !== 'all') {
+    return [single];
+  }
+  return [];
+}
+
+interface RawLoadedCourse {
+  courseId: string;
+  courseIndex: CourseIndex;
+  chapters: ChapterData[];
+  nodeEdits: Record<string, string>;
+}
+
 export function PuzzlesPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { settings } = useSettings();
   const { play } = useSound();
 
-  const paramCourseId = searchParams.get('courseId') ?? 'all';
+  const initialCourseIds = useMemo(
+    () => parseCourseIdsFromSearchParams(searchParams),
+    // Only parse initial URL on mount / external URL change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [searchParams.get('courseId'), searchParams.get('courseIds')],
+  );
 
-  const [tab, setTab] = useState<'exercises' | 'find'>('exercises');
+  const [tab, setTab] = useState<'exercises' | 'find'>(() => readInitialTab(searchParams));
+  const [orderModes, setOrderModes] = useState<{ exercises: PuzzleOrderMode; find: PuzzleOrderMode }>(
+    () => readSavedOrderModes(),
+  );
+  const [includeAllChapters, setIncludeAllChapters] = useState<boolean>(() => readSavedIncludeAll());
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId);
+  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>(initialCourseIds);
+  const [coursePickerOpen, setCoursePickerOpen] = useState(false);
+  const coursePickerRef = useRef<HTMLDivElement | null>(null);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>('all');
   const [selectedCourseIndex, setSelectedCourseIndex] = useState<CourseIndex | null>(null);
   const [allExercises, setAllExercises] = useState<ExercisePuzzle[]>([]);
@@ -63,6 +205,7 @@ export function PuzzlesPage() {
   const [exerciseIdx, setExerciseIdx] = useState(0);
   const [exStepIdx, setExStepIdx] = useState(0);
 
+  const [findSeqIdx, setFindSeqIdx] = useState(0);
   const [currentFind, setCurrentFind] = useState<FindTheMovePuzzle | null>(null);
   const [seenFindIds, setSeenFindIds] = useState<Set<string>>(new Set());
 
@@ -83,13 +226,48 @@ export function PuzzlesPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [flaggedMistakeIds, setFlaggedMistakeIds] = useState<Set<string>>(() => new Set());
   const [flaggingTag, setFlaggingTag] = useState(false);
+  const [togglingFirstAuto, setTogglingFirstAuto] = useState(false);
   const loadSeqRef = useRef(0);
   const lapsesRef = useRef<Record<string, number>>({});
+  const rawLoadedCoursesRef = useRef<Array<RawLoadedCourse | undefined>>([]);
+  const includeAllRef = useRef(includeAllChapters);
+  includeAllRef.current = includeAllChapters;
+  const orderMode = orderModes[tab];
+  const seqRestoredKeyRef = useRef<string>('');
+
+  const selectedCourseIdsKey = useMemo(
+    () => [...selectedCourseIds].sort().join(','),
+    [selectedCourseIds],
+  );
+  const initialCourseIdsKey = useMemo(
+    () => [...initialCourseIds].sort().join(','),
+    [initialCourseIds],
+  );
 
   useEffect(() => {
-    setSelectedCourseId(paramCourseId);
-    setSelectedChapterIdx('all');
-  }, [paramCourseId]);
+    if (initialCourseIdsKey !== selectedCourseIdsKey) {
+      setSelectedCourseIds(initialCourseIds);
+      setSelectedChapterIdx('all');
+    }
+  }, [initialCourseIds, initialCourseIdsKey, selectedCourseIdsKey]);
+
+  useEffect(() => {
+    if (!coursePickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (coursePickerRef.current && !coursePickerRef.current.contains(e.target as Node)) {
+        setCoursePickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCoursePickerOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [coursePickerOpen]);
 
   const loadData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
@@ -102,6 +280,7 @@ export function PuzzlesPage() {
     setAllFindPool([]);
     setExerciseIdx(0);
     setExStepIdx(0);
+    setFindSeqIdx(0);
     setCurrentFind(null);
     setSeenFindIds(new Set());
     setSolved(false);
@@ -109,15 +288,20 @@ export function PuzzlesPage() {
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
+    rawLoadedCoursesRef.current = [];
+    seqRestoredKeyRef.current = '';
 
     try {
+      const activeCourseIds = selectedCourseIdsKey ? selectedCourseIdsKey.split(',') : [];
+      const singleCourseId =
+        activeCourseIds.length === 1 ? activeCourseIds[0]! : undefined;
       const [courseRes, puzzleStats] = await Promise.all([
         (
           api.getCourses as (opts?: {
             includeSystem?: boolean;
           }) => Promise<{ courses: CourseSummary[] }>
         )({ includeSystem: true }),
-        api.getPuzzleStats(selectedCourseId === 'all' ? undefined : selectedCourseId),
+        api.getPuzzleStats(singleCourseId),
       ]);
       if (loadSeqRef.current !== seq) return;
 
@@ -125,22 +309,29 @@ export function PuzzlesPage() {
       setCourses(courseRes.courses);
       setStats(puzzleStats);
 
+      const selectedSet = new Set(activeCourseIds);
       const targetCourses =
-        selectedCourseId === 'all'
+        activeCourseIds.length === 0
           ? courseRes.courses
-          : courseRes.courses.filter((c) => c.id === selectedCourseId);
+          : courseRes.courses.filter((c) => selectedSet.has(c.id));
 
       if (targetCourses.length === 0) {
         setLoading(false);
         return;
       }
 
-      const isMultiCourse = selectedCourseId === 'all' && targetCourses.length > 1;
+      const isMultiCourse = targetCourses.length > 1;
+      const preparedBySlot: Array<PreparedPuzzlesCourse | undefined> = new Array(
+        targetCourses.length,
+      );
+      rawLoadedCoursesRef.current = new Array(targetCourses.length);
       let hasShownFirst = false;
-      let hasPickedFind = false;
+      let hasPickedWeightedFind = false;
       let completedCount = 0;
 
-      await runPool(targetCourses, 2, async (course) => {
+      const indexedTargets = targetCourses.map((course, slotIdx) => ({ course, slotIdx }));
+
+      await runPool(indexedTargets, 2, async ({ course, slotIdx }) => {
         const idx = await api.getCourseIndex(course.id);
         if (loadSeqRef.current !== seq) return;
         const [rawChapters, editsRes] = await Promise.all([
@@ -149,32 +340,47 @@ export function PuzzlesPage() {
         ]);
         if (loadSeqRef.current !== seq) return;
 
+        rawLoadedCoursesRef.current[slotIdx] = {
+          courseId: course.id,
+          courseIndex: idx,
+          chapters: rawChapters,
+          nodeEdits: editsRes.nodeEdits,
+        };
+
         const prepared = await trainingWorkerClient.preparePuzzlesCourse({
           courseId: course.id,
           courseIndex: idx,
           chapters: rawChapters,
           nodeEdits: editsRes.nodeEdits,
           lapsesByCardKey: puzzleStats.lapsesByCardKey,
+          includeAllChapters: includeAllRef.current,
         });
         if (loadSeqRef.current !== seq) return;
 
         completedCount++;
-        if (selectedCourseId !== 'all') {
+        preparedBySlot[slotIdx] = prepared;
+
+        if (activeCourseIds.length === 1) {
           setSelectedCourseIndex(idx);
         }
 
-        if (prepared.exercises.length > 0) {
-          setAllExercises((prev) => [...prev, ...prepared.exercises]);
+        const orderedExercises: ExercisePuzzle[] = [];
+        const orderedFindPool: FindTheMovePuzzle[] = [];
+        for (const item of preparedBySlot) {
+          if (!item) continue;
+          orderedExercises.push(...item.exercises);
+          orderedFindPool.push(...item.findPool);
         }
-        if (prepared.findPool.length > 0) {
-          setAllFindPool((prev) => [...prev, ...prepared.findPool]);
-          if (!hasPickedFind) {
-            const firstFind = sampleWeightedPuzzle(prepared.findPool);
-            if (firstFind) {
-              hasPickedFind = true;
-              setCurrentFind(firstFind);
-              setSeenFindIds(new Set([firstFind.id]));
-            }
+
+        setAllExercises(orderedExercises);
+        setAllFindPool(orderedFindPool);
+
+        if (!hasPickedWeightedFind && prepared.findPool.length > 0) {
+          const firstFind = sampleWeightedPuzzle(prepared.findPool);
+          if (firstFind) {
+            hasPickedWeightedFind = true;
+            setCurrentFind(firstFind);
+            setSeenFindIds(new Set([firstFind.id]));
           }
         }
 
@@ -196,30 +402,72 @@ export function PuzzlesPage() {
       setBackgroundLoading(false);
       setLoading(false);
     }
-  }, [selectedCourseId]);
+  }, [selectedCourseIdsKey]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
   const chapterOptions = useMemo(() => {
-    if (selectedCourseId === 'all' || !selectedCourseIndex) return [];
-    return selectedCourseIndex.chapters.map((m) => ({ idx: m.idx, title: m.title }));
-  }, [selectedCourseId, selectedCourseIndex]);
+    if (selectedCourseIds.length !== 1 || !selectedCourseIndex) return [];
+    return selectedCourseIndex.chapters.map((m) => ({
+      idx: m.idx,
+      title: fixMojibake(m.title),
+    }));
+  }, [selectedCourseIds.length, selectedCourseIndex]);
 
   const exercises = useMemo(() => {
-    if (selectedChapterIdx === 'all') return allExercises;
+    if (selectedCourseIds.length !== 1 || selectedChapterIdx === 'all') return allExercises;
     const chNum = Number(selectedChapterIdx);
     return allExercises.filter((ex) => ex.chapterIdx === chNum);
-  }, [allExercises, selectedChapterIdx]);
+  }, [allExercises, selectedCourseIds.length, selectedChapterIdx]);
 
   const findPool = useMemo(() => {
-    if (selectedChapterIdx === 'all') return allFindPool;
+    if (selectedCourseIds.length !== 1 || selectedChapterIdx === 'all') return allFindPool;
     const chNum = Number(selectedChapterIdx);
     return allFindPool.filter((p) => p.chapterIdx === chNum);
-  }, [allFindPool, selectedChapterIdx]);
+  }, [allFindPool, selectedCourseIds.length, selectedChapterIdx]);
+
+  // Restore sequential resume position once data is loaded for current selection
+  const currentSeqKey = useMemo(
+    () => buildSeqSelectionKey(tab, selectedCourseIds, selectedChapterIdx, includeAllChapters),
+    [tab, selectedCourseIds, selectedChapterIdx, includeAllChapters],
+  );
+
+  useEffect(() => {
+    if (loading || backgroundLoading) return;
+    if (seqRestoredKeyRef.current === currentSeqKey) return;
+    seqRestoredKeyRef.current = currentSeqKey;
+
+    const saved = readSeqResumeEntry(currentSeqKey);
+    if (!saved) return;
+
+    if (tab === 'exercises' && exercises.length > 0) {
+      const byId = exercises.findIndex((e) => e.id === saved.itemId);
+      const nextIdx = byId >= 0 ? byId : Math.min(Math.max(0, saved.idx), exercises.length - 1);
+      setExerciseIdx(nextIdx);
+      setExStepIdx(0);
+    } else if (tab === 'find' && findPool.length > 0) {
+      const byId = findPool.findIndex((p) => p.id === saved.itemId);
+      const nextIdx = byId >= 0 ? byId : Math.min(Math.max(0, saved.idx), findPool.length - 1);
+      setFindSeqIdx(nextIdx);
+    }
+  }, [
+    loading,
+    backgroundLoading,
+    currentSeqKey,
+    tab,
+    exercises,
+    findPool,
+  ]);
 
   const activeExercise = exercises[exerciseIdx] ?? null;
+  const activeFind =
+    tab === 'find'
+      ? orderModes.find === 'sequential'
+        ? (findPool[findSeqIdx] ?? null)
+        : currentFind
+      : null;
 
   const isUserTurnInExercise = useMemo(() => {
     if (!activeExercise || solved) return false;
@@ -281,7 +529,7 @@ export function PuzzlesPage() {
           courseId,
           cardId,
           rating: success ? Rating.Good : Rating.Again,
-          statsCourseId: selectedCourseId === 'all' ? undefined : selectedCourseId,
+          statsCourseId: selectedCourseIds.length === 1 ? selectedCourseIds[0] : undefined,
         },
         (res) => {
           if (loadSeqRef.current !== reqSeq || !res.stats) return;
@@ -303,12 +551,13 @@ export function PuzzlesPage() {
         },
       );
     },
-    [selectedCourseId],
+    [selectedCourseIds],
   );
 
   // Auto-play opponent reply in multi-move Course Exercises
   useEffect(() => {
     if (tab !== 'exercises' || !activeExercise || solved) return;
+    if (exStepIdx === 0 && activeExercise.solutionPath.length <= 1) return;
     const step = activeExercise.solutionPath[exStepIdx];
     if (!step) return;
 
@@ -354,14 +603,15 @@ export function PuzzlesPage() {
       play('move');
       setHintSquare(null);
       setSolutionArrow(null);
-      setFeedback(null);
+      const cleanedComment = cleanCommentText(expected.comments.join(' '));
       if (exStepIdx + 1 >= activeExercise.solutionPath.length) {
         setExStepIdx((s) => s + 1);
         setSolved(true);
         play('complete');
-        setFeedback({ kind: 'info', text: expected.comments.join(' ') || 'Solved!' });
+        setFeedback({ kind: 'info', text: cleanedComment || 'Solved!' });
         void recordResult(activeExercise.courseId, activeExercise.cardId, !failedAttempt);
       } else {
+        setFeedback(cleanedComment ? { kind: 'info', text: cleanedComment } : null);
         setExStepIdx((s) => s + 1);
       }
     } else if (activeExercise.alternativeUcisByStep[exStepIdx]?.includes(uciNorm)) {
@@ -424,24 +674,24 @@ export function PuzzlesPage() {
   }, [activeExercise, flaggingTag, flaggedMistakeIds]);
 
   const handleFindMove = useCallback((uci: string) => {
-    if (!currentFind || solved) return;
-    if (uci === currentFind.expectedUci) {
+    if (!activeFind || solved) return;
+    if (uci === activeFind.expectedUci) {
       play('complete');
       setSolved(true);
       setHintSquare(null);
       setSolutionArrow({
-        orig: currentFind.expectedUci.slice(0, 2),
-        dest: currentFind.expectedUci.slice(2, 4),
+        orig: activeFind.expectedUci.slice(0, 2),
+        dest: activeFind.expectedUci.slice(2, 4),
         brush: 'green',
       });
       setFeedback({
         kind: 'info',
-        text: `${currentFind.expectedSan}${formatNags(currentFind.nags)}${
-          currentFind.comment ? ` — ${currentFind.comment}` : ' — Correct!'
+        text: `${activeFind.expectedSan}${formatNags(activeFind.nags)}${
+          activeFind.comment ? ` — ${activeFind.comment}` : ' — Correct!'
         }`,
       });
-      void recordResult(currentFind.courseId, currentFind.cardId, !failedAttempt);
-    } else if (currentFind.alternativeUcis.includes(uci)) {
+      void recordResult(activeFind.courseId, activeFind.cardId, !failedAttempt);
+    } else if (activeFind.alternativeUcis.includes(uci)) {
       setSnapbackKey((k) => k + 1);
       setFeedback({
         kind: 'warn',
@@ -456,17 +706,17 @@ export function PuzzlesPage() {
         text: 'Incorrect move. Try again or click Show Solution.',
       });
     }
-  }, [currentFind, solved, play, recordResult, failedAttempt]);
+  }, [activeFind, solved, play, recordResult, failedAttempt]);
 
   const handleHint = useCallback(() => {
     if (solved) return;
     if (tab === 'exercises' && activeExercise) {
       const expected = activeExercise.solutionPath[exStepIdx];
       if (expected) setHintSquare(expected.uci.slice(0, 2));
-    } else if (tab === 'find' && currentFind) {
-      setHintSquare(currentFind.expectedUci.slice(0, 2));
+    } else if (tab === 'find' && activeFind) {
+      setHintSquare(activeFind.expectedUci.slice(0, 2));
     }
-  }, [solved, tab, activeExercise, exStepIdx, currentFind]);
+  }, [solved, tab, activeExercise, exStepIdx, activeFind]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -498,7 +748,7 @@ export function PuzzlesPage() {
         });
       }
       const lineSan = remaining.map((s) => s.san).join(' ');
-      const comment = expected?.comments.join(' ').trim();
+      const comment = expected ? cleanCommentText(expected.comments.join(' ')) : '';
       setSolved(true);
       setHintSquare(null);
       setFeedback({
@@ -506,41 +756,93 @@ export function PuzzlesPage() {
         text: `Solution: ${lineSan}${comment ? ` — ${comment}` : ''}`.trim(),
       });
       void recordResult(activeExercise.courseId, activeExercise.cardId, false);
-    } else if (tab === 'find' && currentFind) {
+    } else if (tab === 'find' && activeFind) {
       setSolutionArrow({
-        orig: currentFind.expectedUci.slice(0, 2),
-        dest: currentFind.expectedUci.slice(2, 4),
+        orig: activeFind.expectedUci.slice(0, 2),
+        dest: activeFind.expectedUci.slice(2, 4),
         brush: 'green',
       });
       setSolved(true);
       setFeedback({
         kind: 'info',
-        text: `Solution: ${currentFind.expectedSan}${
-          currentFind.comment ? ` — ${currentFind.comment}` : ''
+        text: `Solution: ${activeFind.expectedSan}${
+          activeFind.comment ? ` — ${activeFind.comment}` : ''
         }`,
       });
-      void recordResult(currentFind.courseId, currentFind.cardId, false);
+      void recordResult(activeFind.courseId, activeFind.cardId, false);
     }
   };
 
-  const handleNextPuzzle = () => {
+  const resetPuzzleInteractionState = () => {
     setSolved(false);
     setFailedAttempt(false);
     setBoardFlipped(false);
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
+  };
+
+  const handlePrevPuzzle = () => {
+    resetPuzzleInteractionState();
+    if (tab === 'exercises') {
+      if (exercises.length > 0) {
+        const nextIdx = Math.max(0, exerciseIdx - 1);
+        setExerciseIdx(nextIdx);
+        setExStepIdx(0);
+        if (orderModes.exercises === 'sequential' && exercises[nextIdx]) {
+          writeSeqResumeEntry(currentSeqKey, nextIdx, exercises[nextIdx]!.id);
+        }
+      }
+    } else if (orderModes.find === 'sequential' && findPool.length > 0) {
+      const nextIdx = Math.max(0, findSeqIdx - 1);
+      setFindSeqIdx(nextIdx);
+      if (findPool[nextIdx]) {
+        writeSeqResumeEntry(currentSeqKey, nextIdx, findPool[nextIdx]!.id);
+      }
+    }
+  };
+
+  const handleResetSequential = () => {
+    resetPuzzleInteractionState();
+    if (tab === 'exercises') {
+      setExerciseIdx(0);
+      setExStepIdx(0);
+      if (orderModes.exercises === 'sequential' && exercises[0]) {
+        writeSeqResumeEntry(currentSeqKey, 0, exercises[0].id);
+      }
+    } else {
+      setFindSeqIdx(0);
+      if (orderModes.find === 'sequential' && findPool[0]) {
+        writeSeqResumeEntry(currentSeqKey, 0, findPool[0].id);
+      }
+    }
+  };
+
+  const handleNextPuzzle = () => {
+    resetPuzzleInteractionState();
 
     if (tab === 'exercises') {
       if (exercises.length > 0) {
-        if (selectedCourseId === SYSTEM_MISTAKES_COURSE_ID) {
+        if (orderModes.exercises === 'weighted') {
           setExerciseIdx((i) =>
             pickNextWeightedExerciseIdx(exercises, i, stats?.lapsesByCardKey ?? {}),
           );
         } else {
-          setExerciseIdx((i) => (i + 1) % exercises.length);
+          const nextIdx = (exerciseIdx + 1) % exercises.length;
+          setExerciseIdx(nextIdx);
+          if (exercises[nextIdx]) {
+            writeSeqResumeEntry(currentSeqKey, nextIdx, exercises[nextIdx]!.id);
+          }
         }
         setExStepIdx(0);
+      }
+    } else if (orderModes.find === 'sequential') {
+      if (findPool.length > 0) {
+        const nextIdx = (findSeqIdx + 1) % findPool.length;
+        setFindSeqIdx(nextIdx);
+        if (findPool[nextIdx]) {
+          writeSeqResumeEntry(currentSeqKey, nextIdx, findPool[nextIdx]!.id);
+        }
       }
     } else {
       const poolExhausted = seenFindIds.size >= findPool.length;
@@ -560,6 +862,116 @@ export function PuzzlesPage() {
     }
   };
 
+  const handleOrderModeChange = (nextMode: PuzzleOrderMode) => {
+    const nextModes = { ...orderModes, [tab]: nextMode };
+    setOrderModes(nextModes);
+    try {
+      localStorage.setItem(ORDER_MODE_STORAGE_KEY, JSON.stringify(nextModes));
+    } catch {
+      // ignore storage errors
+    }
+    resetPuzzleInteractionState();
+    setExStepIdx(0);
+    seqRestoredKeyRef.current = '';
+  };
+
+  const handleIncludeAllToggle = async () => {
+    const nextVal = !includeAllChapters;
+    setIncludeAllChapters(nextVal);
+    try {
+      localStorage.setItem(INCLUDE_ALL_STORAGE_KEY, nextVal ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    resetPuzzleInteractionState();
+    setExerciseIdx(0);
+    setExStepIdx(0);
+    seqRestoredKeyRef.current = '';
+
+    const rawSlots = rawLoadedCoursesRef.current;
+    if (rawSlots.length === 0) return;
+
+    const seq = loadSeqRef.current;
+    const preparedSlots = await Promise.all(
+      rawSlots.map((raw) =>
+        raw
+          ? trainingWorkerClient.preparePuzzlesCourse({
+              courseId: raw.courseId,
+              courseIndex: raw.courseIndex,
+              chapters: raw.chapters,
+              nodeEdits: raw.nodeEdits,
+              lapsesByCardKey: lapsesRef.current,
+              includeAllChapters: nextVal,
+            })
+          : Promise.resolve(undefined),
+      ),
+    );
+    if (loadSeqRef.current !== seq) return;
+
+    const orderedExercises: ExercisePuzzle[] = [];
+    for (const item of preparedSlots) {
+      if (item) orderedExercises.push(...item.exercises);
+    }
+    setAllExercises(orderedExercises);
+  };
+
+  const handleToggleFirstMoveAuto = useCallback(async () => {
+    if (!activeExercise || activeExercise.solutionPath.length < 2 || togglingFirstAuto) return;
+    const nextFirstAuto = !activeExercise.firstMoveAuto;
+    setTogglingFirstAuto(true);
+    setActionError(null);
+    try {
+      await api.updateChapter(activeExercise.courseId, activeExercise.chapterIdx, {
+        firstMoveAutoOverride: nextFirstAuto,
+      });
+
+      const startTurn: 'white' | 'black' =
+        activeExercise.startFen.split(' ')[1] === 'b' ? 'black' : 'white';
+      const nextUserColor: 'white' | 'black' = nextFirstAuto
+        ? startTurn === 'white'
+          ? 'black'
+          : 'white'
+        : startTurn;
+      const nextSetupComment = nextFirstAuto
+        ? cleanCommentText(activeExercise.solutionPath[0]!.comments.join(' '))
+        : '';
+
+      setAllExercises((prev) =>
+        prev.map((ex) =>
+          ex.id === activeExercise.id
+            ? {
+                ...ex,
+                firstMoveAuto: nextFirstAuto,
+                firstMoveAutoSource: 'override',
+                userColor: nextUserColor,
+                setupComment: nextSetupComment,
+              }
+            : ex,
+        ),
+      );
+
+      for (const raw of rawLoadedCoursesRef.current) {
+        if (raw && raw.courseId === activeExercise.courseId) {
+          const meta = raw.courseIndex.chapters[activeExercise.chapterIdx];
+          if (meta) {
+            meta.firstMoveAutoOverride = nextFirstAuto;
+          }
+        }
+      }
+
+      setSolved(false);
+      setFailedAttempt(false);
+      setExStepIdx(0);
+      setHintSquare(null);
+      setSolutionArrow(null);
+      setFeedback(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update first-move setting');
+    } finally {
+      setTogglingFirstAuto(false);
+    }
+  }, [activeExercise, togglingFirstAuto]);
+
   const boardFen = useMemo(() => {
     if (tab === 'exercises' && activeExercise) {
       if (exStepIdx === 0) return activeExercise.startFen;
@@ -567,11 +979,11 @@ export function PuzzlesPage() {
         activeExercise.solutionPath[exStepIdx - 1]?.fen ?? activeExercise.startFen
       );
     }
-    if (tab === 'find' && currentFind) {
-      return currentFind.positionFen;
+    if (tab === 'find' && activeFind) {
+      return activeFind.positionFen;
     }
     return 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-  }, [tab, activeExercise, exStepIdx, currentFind]);
+  }, [tab, activeExercise, exStepIdx, activeFind]);
 
   const boardLastMove = useMemo((): [string, string] | null => {
     if (tab === 'exercises' && activeExercise && exStepIdx > 0) {
@@ -581,21 +993,42 @@ export function PuzzlesPage() {
       }
       return null;
     }
-    if (tab === 'find' && currentFind?.lastMoveUci && currentFind.lastMoveUci.length >= 4) {
-      return [currentFind.lastMoveUci.slice(0, 2), currentFind.lastMoveUci.slice(2, 4)];
+    if (tab === 'find' && activeFind?.lastMoveUci && activeFind.lastMoveUci.length >= 4) {
+      return [activeFind.lastMoveUci.slice(0, 2), activeFind.lastMoveUci.slice(2, 4)];
     }
     return null;
-  }, [tab, activeExercise, exStepIdx, currentFind]);
+  }, [tab, activeExercise, exStepIdx, activeFind]);
 
   const boardArrows = useMemo<BoardArrow[]>(
     () => (solutionArrow ? [solutionArrow] : []),
     [solutionArrow],
   );
 
-  const handleCourseChange = (courseId: string) => {
-    setSelectedCourseId(courseId);
+  const syncCourseSelectionUrl = (nextIds: string[]) => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('courseId');
+    nextParams.delete('courseIds');
+    if (nextIds.length === 1) {
+      nextParams.set('courseId', nextIds[0]!);
+    } else if (nextIds.length > 1) {
+      nextParams.set('courseIds', nextIds.join(','));
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const handleCoursesChange = (nextIds: string[]) => {
+    setSelectedCourseIds(nextIds);
     setSelectedChapterIdx('all');
     setBoardFlipped(false);
+    syncCourseSelectionUrl(nextIds);
+  };
+
+  const toggleCourseSelection = (courseId: string) => {
+    const exists = selectedCourseIds.includes(courseId);
+    const next = exists
+      ? selectedCourseIds.filter((id) => id !== courseId)
+      : [...selectedCourseIds, courseId];
+    handleCoursesChange(next);
   };
 
   const handleChapterChange = (chapterIdx: string) => {
@@ -603,11 +1036,13 @@ export function PuzzlesPage() {
     setBoardFlipped(false);
     setExerciseIdx(0);
     setExStepIdx(0);
+    setFindSeqIdx(0);
     setSolved(false);
     setFailedAttempt(false);
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
+    seqRestoredKeyRef.current = '';
     const nextPool =
       chapterIdx === 'all'
         ? allFindPool
@@ -619,6 +1054,18 @@ export function PuzzlesPage() {
 
   const handleTabChange = (nextTab: 'exercises' | 'find') => {
     setTab(nextTab);
+    try {
+      localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, nextTab);
+    } catch {
+      // ignore storage errors
+    }
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextTab === 'find') {
+      nextParams.set('tab', 'find');
+    } else {
+      nextParams.delete('tab');
+    }
+    setSearchParams(nextParams, { replace: true });
     setSolved(false);
     setFailedAttempt(false);
     setBoardFlipped(false);
@@ -650,37 +1097,63 @@ export function PuzzlesPage() {
     );
   }
 
-  const courseSelect = (compact?: boolean) => (
-    <Select
-      label="Course"
-      aria-label="Filter course for puzzles"
-      value={selectedCourseId}
-      onChange={(e) => handleCourseChange(e.target.value)}
-      wrapperClassName={compact ? 'min-w-[180px]' : undefined}
-      className={compact ? 'min-h-[34px] py-1 text-xs' : undefined}
-    >
-      <option value="all">All courses</option>
-      {courses.map((c) => (
-        <option key={c.id} value={c.id}>
-          {c.name}
-        </option>
-      ))}
-    </Select>
+  const coursePickerLabel =
+    selectedCourseIds.length === 0
+      ? 'All courses'
+      : selectedCourseIds.length === 1
+        ? (courses.find((c) => c.id === selectedCourseIds[0])?.name ?? '1 course')
+        : `${selectedCourseIds.length} courses`;
+
+  const multiCourseChecklist = (
+    <div className="space-y-1 max-h-64 overflow-y-auto">
+      <button
+        type="button"
+        onClick={() => handleCoursesChange([])}
+        className={`w-full flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors ${
+          selectedCourseIds.length === 0
+            ? 'bg-accent/15 text-accent-text font-semibold'
+            : 'text-fg hover:bg-surface-control'
+        }`}
+      >
+        <span>All courses</span>
+        {selectedCourseIds.length === 0 && <Check className="h-3.5 w-3.5 shrink-0" />}
+      </button>
+      {courses.map((c) => {
+        const checked = selectedCourseIds.includes(c.id);
+        return (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => toggleCourseSelection(c.id)}
+            className={`w-full flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors ${
+              checked
+                ? 'bg-accent/15 text-accent-text font-medium'
+                : 'text-fg hover:bg-surface-control'
+            }`}
+          >
+            <span className="truncate">{c.name}</span>
+            {checked && <Check className="h-3.5 w-3.5 shrink-0" />}
+          </button>
+        );
+      })}
+    </div>
   );
 
   const chapterSelect = (compact?: boolean) =>
     courses.length > 0 ? (
       <Select
-        label="Chapter"
+        label={compact ? undefined : 'Chapter'}
         aria-label="Filter chapter for puzzles"
-        disabled={selectedCourseId === 'all' || chapterOptions.length === 0}
-        value={selectedCourseId === 'all' ? 'all' : selectedChapterIdx}
+        disabled={selectedCourseIds.length !== 1 || chapterOptions.length === 0}
+        value={selectedCourseIds.length !== 1 ? 'all' : selectedChapterIdx}
         onChange={(e) => handleChapterChange(e.target.value)}
-        wrapperClassName={compact ? 'min-w-[180px] max-w-[240px]' : undefined}
-        className={compact ? 'min-h-[34px] py-1 text-xs' : undefined}
+        wrapperClassName={compact ? 'min-w-[160px] max-w-[210px]' : undefined}
+        className={compact ? 'h-[32px] min-h-[32px] py-1 text-xs' : undefined}
       >
-        {selectedCourseId === 'all' ? (
-          <option value="all">Pick a course first</option>
+        {selectedCourseIds.length !== 1 ? (
+          <option value="all">
+            {selectedCourseIds.length === 0 ? 'Pick 1 course for chapter' : '1 course only'}
+          </option>
         ) : (
           <>
             <option value="all">All chapters</option>
@@ -736,41 +1209,74 @@ export function PuzzlesPage() {
 
   const inlineDesktopFilters = (
     <div className="hidden md:flex items-center gap-2">
-      <select
-        aria-label="Filter course for puzzles"
-        value={selectedCourseId}
-        onChange={(e) => handleCourseChange(e.target.value)}
-        className="max-w-[180px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-      >
-        <option value="all">All courses</option>
-        {courses.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </select>
-      {courses.length > 0 && (
-        <select
-          aria-label="Filter chapter for puzzles"
-          disabled={selectedCourseId === 'all' || chapterOptions.length === 0}
-          value={selectedCourseId === 'all' ? 'all' : selectedChapterIdx}
-          onChange={(e) => handleChapterChange(e.target.value)}
-          className="max-w-[210px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg disabled:opacity-40 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+      <div className="relative" ref={coursePickerRef}>
+        <button
+          type="button"
+          aria-label="Filter courses for puzzles"
+          aria-expanded={coursePickerOpen}
+          aria-haspopup="listbox"
+          onClick={() => setCoursePickerOpen((v) => !v)}
+          className="inline-flex items-center justify-between gap-2 min-w-[170px] max-w-[240px] rounded-control border border-border-strong bg-surface-control px-2.5 py-1.5 text-xs font-medium text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
-          {selectedCourseId === 'all' ? (
-            <option value="all">Pick a course first</option>
-          ) : (
-            <>
-              <option value="all">All chapters</option>
-              {chapterOptions.map((ch) => (
-                <option key={ch.idx} value={String(ch.idx)}>
-                  {ch.idx + 1}. {ch.title}
-                </option>
-              ))}
-            </>
-          )}
-        </select>
-      )}
+          <span className="truncate">{coursePickerLabel}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+        </button>
+        {coursePickerOpen && (
+          <div className="absolute right-0 z-40 mt-1.5 w-72 rounded-panel border border-border-strong bg-surface p-2 shadow-3">
+            <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-medium text-fg-muted">
+              <span>Select courses</span>
+              {selectedCourseIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleCoursesChange([])}
+                  className="text-accent-text hover:underline"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {multiCourseChecklist}
+          </div>
+        )}
+      </div>
+      {chapterSelect(true)}
+    </div>
+  );
+
+  const orderAndScopeBar = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl role="group" aria-label="Puzzle order mode" className="inline-flex">
+          <button
+            type="button"
+            aria-pressed={orderMode === 'sequential'}
+            onClick={() => handleOrderModeChange('sequential')}
+            className={segmentedItemClasses(orderMode === 'sequential', 'px-2.5 py-1 text-xs')}
+          >
+            Start → End
+          </button>
+          <button
+            type="button"
+            aria-pressed={orderMode === 'weighted'}
+            onClick={() => handleOrderModeChange('weighted')}
+            className={segmentedItemClasses(orderMode === 'weighted', 'px-2.5 py-1 text-xs')}
+          >
+            Weighted
+          </button>
+        </SegmentedControl>
+
+        {tab === 'exercises' && (
+          <label className="inline-flex items-center gap-1.5 rounded-control border border-border bg-surface-subtle px-2.5 py-1 text-xs text-fg-secondary cursor-pointer select-none hover:border-border-strong">
+            <input
+              type="checkbox"
+              checked={includeAllChapters}
+              onChange={() => void handleIncludeAllToggle()}
+              className="h-3.5 w-3.5 accent-[var(--om-accent)]"
+            />
+            <span>Include all chapters</span>
+          </label>
+        )}
+      </div>
     </div>
   );
 
@@ -793,11 +1299,12 @@ export function PuzzlesPage() {
         {modeTabs}
         {inlineDesktopFilters}
       </div>
+      {orderAndScopeBar}
     </div>
   );
 
   const hasActivePuzzle =
-    (tab === 'exercises' && Boolean(activeExercise)) || (tab === 'find' && Boolean(currentFind));
+    (tab === 'exercises' && Boolean(activeExercise)) || (tab === 'find' && Boolean(activeFind));
 
   if (!hasActivePuzzle) {
     return (
@@ -808,8 +1315,6 @@ export function PuzzlesPage() {
           actions={
             <div className="flex flex-wrap items-end gap-2">
               {statsBadge}
-              {courseSelect(true)}
-              {chapterSelect(true)}
             </div>
           }
         />
@@ -836,7 +1341,7 @@ export function PuzzlesPage() {
           }
           description={
             tab === 'exercises'
-              ? 'Try the "Find the Move" tab or import a PGN with SetUp/FEN or Exercise headers.'
+              ? 'Enable "Include all chapters" for strategy courses, or try the "Find the Move" tab.'
               : 'Import a course with moves to practice Find the Move.'
           }
         />
@@ -845,23 +1350,35 @@ export function PuzzlesPage() {
   }
 
   const activeChapterTitle =
-    tab === 'exercises' ? activeExercise!.chapterTitle : currentFind!.chapterTitle;
+    tab === 'exercises' ? activeExercise!.chapterTitle : activeFind!.chapterTitle;
   const activeUserColor =
-    tab === 'exercises' ? activeExercise!.userColor : currentFind!.userColor;
+    tab === 'exercises' ? activeExercise!.userColor : activeFind!.userColor;
   const activeSideLabel = activeUserColor === 'white' ? 'White' : 'Black';
   const progressText =
     tab === 'exercises'
       ? `Exercise ${exerciseIdx + 1} / ${exercises.length}`
-      : `Position ${seenFindIds.size} / ${findPool.length}`;
+      : orderModes.find === 'sequential'
+        ? `Position ${findSeqIdx + 1} / ${findPool.length}`
+        : `Position ${seenFindIds.size} / ${findPool.length}`;
 
   const promptContent = (
     <>
-      {tab === 'find' && currentFind?.lastMoveSan
-        ? `Opponent played ${currentFind.lastMoveSan}. `
+      {tab === 'find' && activeFind?.lastMoveSan
+        ? `Opponent played ${activeFind.lastMoveSan}. `
+        : ''}
+      {tab === 'exercises' && activeExercise?.firstMoveAuto && exStepIdx === 0
+        ? 'Playing opponent setup move… '
         : ''}
       Find the best move for <strong className="font-semibold text-fg">{activeSideLabel}</strong>.
     </>
   );
+
+  const exerciseContextNote =
+    tab === 'exercises' && activeExercise
+      ? activeExercise.firstMoveAuto && exStepIdx >= 1 && activeExercise.setupComment
+        ? activeExercise.setupComment
+        : activeExercise.rootComment
+      : '';
 
   const feedbackStripContent =
     solved || feedback ? (
@@ -887,6 +1404,10 @@ export function PuzzlesPage() {
       : 'white'
     : activeUserColor;
 
+  const isSequentialMode = orderMode === 'sequential';
+  const currentSeqIdx = tab === 'exercises' ? exerciseIdx : findSeqIdx;
+  const canGoPrev = isSequentialMode && currentSeqIdx > 0;
+
   return (
     <TrainerLayout
       title="Puzzles"
@@ -896,9 +1417,13 @@ export function PuzzlesPage() {
       syncStatus={<SyncStatusPill />}
       filterTriggerLabel="Filter"
       focusMode={true}
+      hideFeedbackOnDesktop={!solved && !feedback}
       filterContent={
         <div className="space-y-3">
-          {courseSelect(false)}
+          <div>
+            <div className="mb-1 text-xs font-medium text-fg-muted">Courses</div>
+            {multiCourseChecklist}
+          </div>
           {chapterSelect(false)}
         </div>
       }
@@ -919,7 +1444,21 @@ export function PuzzlesPage() {
       }
       feedbackStrip={feedbackStripContent}
       actionBar={
-        <div className="flex items-center gap-1.5 sm:justify-center sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:justify-center sm:gap-2">
+          {isSequentialMode && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!canGoPrev}
+              onClick={handlePrevPuzzle}
+              aria-label="Previous Puzzle"
+              title="Previous Puzzle"
+              className="px-2 sm:px-2.5 shrink-0"
+            >
+              <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Prev</span>
+            </Button>
+          )}
           <Button
             variant="warn"
             size="sm"
@@ -957,6 +1496,18 @@ export function PuzzlesPage() {
             <span className="hidden sm:inline">Flip</span>
             <Kbd>F</Kbd>
           </Button>
+          {isSequentialMode && currentSeqIdx > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleResetSequential}
+              aria-label="Restart from beginning"
+              title="Restart from beginning"
+              className="px-2 shrink-0"
+            >
+              <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </Button>
+          )}
           <Button
             variant="primary"
             size="sm"
@@ -972,7 +1523,7 @@ export function PuzzlesPage() {
       }
       sidePanel={
         <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 p-3.5 style-editorial:px-0 style-console:p-2.5">
-          <div className="space-y-3">
+          <div className="space-y-3 overflow-y-auto">
             <div className="hidden md:flex items-center justify-between gap-2">
               <h2 className="om-display text-sm text-fg style-editorial:text-base">
                 {activeChapterTitle}
@@ -985,6 +1536,12 @@ export function PuzzlesPage() {
             <p className="hidden md:block text-xs text-fg-secondary leading-relaxed">
               {promptContent}
             </p>
+
+            {exerciseContextNote && (
+              <div className="rounded-control border border-border bg-surface-subtle px-2.5 py-2 text-xs text-fg-secondary leading-relaxed">
+                {exerciseContextNote}
+              </div>
+            )}
 
             {stats && (
               <StatBand columns={3} compact>
@@ -1003,12 +1560,30 @@ export function PuzzlesPage() {
               to={
                 tab === 'exercises'
                   ? `/viewer/${activeExercise!.courseId}?chapterIdx=${activeExercise!.chapterIdx}`
-                  : `/viewer/${currentFind!.courseId}?chapterIdx=${currentFind!.chapterIdx}&nodeId=${encodeURIComponent(currentFind!.nodeId)}`
+                  : `/viewer/${activeFind!.courseId}?chapterIdx=${activeFind!.chapterIdx}&nodeId=${encodeURIComponent(activeFind!.nodeId)}`
               }
               className="inline-flex items-center rounded-chip text-fg-muted hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               Open in Viewer →
             </Link>
+            {tab === 'exercises' &&
+              activeExercise &&
+              activeExercise.courseId !== SYSTEM_MISTAKES_COURSE_ID &&
+              activeExercise.solutionPath.length >= 2 && (
+                <Button
+                  variant={activeExercise.firstMoveAuto ? 'primary' : 'secondary'}
+                  size="xs"
+                  disabled={togglingFirstAuto}
+                  onClick={() => void handleToggleFirstMoveAuto()}
+                  title="Toggle whether ply 1 auto-plays as the opponent's setup move"
+                >
+                  <span>
+                    {togglingFirstAuto
+                      ? 'Saving…'
+                      : `1st move auto: ${activeExercise.firstMoveAuto ? 'On' : 'Off'}`}
+                  </span>
+                </Button>
+              )}
             {tab === 'exercises' && activeExercise?.mistakeEventId && (
               <Button
                 variant="secondary"

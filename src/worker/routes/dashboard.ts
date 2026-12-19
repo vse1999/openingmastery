@@ -21,6 +21,8 @@ interface CourseRow {
   color: string;
   chapterCount: number;
   lineCount: number;
+  puzzleFirstMoveAuto?: number | boolean | null;
+  treatAsExercises?: number | boolean | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -52,7 +54,7 @@ export function buildDashboardQueries(
 
   return [
     d1.prepare(
-      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, created_at AS createdAt, updated_at AS updatedAt
+      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises, created_at AS createdAt, updated_at AS updatedAt
        FROM courses
        WHERE kind = 'user'
        ORDER BY updated_at DESC`,
@@ -169,6 +171,8 @@ export function buildDashboardFromResults(
       learnedLines: learnedMap.get(row.id) ?? 0,
       dueToday: dueMap.get(row.id) ?? 0,
       accuracy: accMap.get(row.id) ?? null,
+      puzzleFirstMoveAuto: Boolean(row.puzzleFirstMoveAuto),
+      treatAsExercises: Boolean(row.treatAsExercises),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })),

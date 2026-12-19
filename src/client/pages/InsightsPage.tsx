@@ -115,7 +115,36 @@ function formatRate(rate: number | null): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
+const IDENTIFIER_LABELS: Record<string, string> = {
+  iqp: 'IQP',
+  kid_chain: 'KID Chain',
+  french_chain: 'French Chain',
+  carlsbad: 'Carlsbad',
+  hanging_pawns: 'Hanging Pawns',
+  slav: 'Slav',
+  maroczy: 'Maroczy Bind',
+  open_sicilian: 'Open Sicilian',
+  symmetrical: 'Symmetrical',
+  benoni: 'Benoni',
+  mate_in_le_3: 'Mate in ≤3',
+  uncastled_king_open_center_after_10: 'Uncastled King (Open Center)',
+  hanging_piece: 'Hanging Piece',
+  back_rank_mate: 'Back-Rank Mate',
+  discovered_attack: 'Discovered Attack',
+  trapped_piece: 'Trapped Piece',
+  isolated_pawn_created: 'Isolated Pawn Created',
+  doubled_pawns_created: 'Doubled Pawns Created',
+  passed_pawn_allowed: 'Passed Pawn Allowed',
+  king_shelter_degradation: 'King Shelter Degradation',
+  mobility_collapse: 'Mobility Collapse',
+  pawn_structure_damage: 'Pawn Structure Damage',
+  outpost_conceded: 'Outpost Conceded',
+  open_file_conceded: 'Open File Conceded',
+};
+
 function formatIdentifier(raw: string): string {
+  const mapped = IDENTIFIER_LABELS[raw];
+  if (mapped) return mapped;
   return raw
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
@@ -159,7 +188,9 @@ function StyleIntervalBar({
             </strong>
           </span>
           <span>({formatSignedElo(stat.eloEquivalent)})</span>
-          <span className="text-fg-muted">{stat.games} games</span>
+          <span className="text-fg-muted">
+            {stat.games} {stat.games === 1 ? 'game' : 'games'}
+          </span>
         </div>
       </div>
 
@@ -519,14 +550,16 @@ export function InsightsPage() {
                   <span className="text-fg-muted">Advantage Capitalization (Eval &ge; +5)</span>
                   <span className="font-semibold tabular-nums text-fg">
                     {profile.conversion.advantageCapitalization.wins} wins /{' '}
-                    {profile.conversion.advantageCapitalization.games} games
+                    {profile.conversion.advantageCapitalization.games}{' '}
+                    {profile.conversion.advantageCapitalization.games === 1 ? 'game' : 'games'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between py-2">
                   <span className="text-fg-muted">Resourcefulness (Eval &le; -5)</span>
                   <span className="font-semibold tabular-nums text-fg">
                     {profile.conversion.resourcefulness.saved} saved /{' '}
-                    {profile.conversion.resourcefulness.games} games
+                    {profile.conversion.resourcefulness.games}{' '}
+                    {profile.conversion.resourcefulness.games === 1 ? 'game' : 'games'}
                   </span>
                 </div>
               </div>

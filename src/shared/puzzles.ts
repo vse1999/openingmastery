@@ -5,6 +5,7 @@ import { makeUci, parseUci } from 'chessops/util';
 import { normalizeCastlingUci } from './analysis';
 import { MISTAKE_UNIQUENESS_GAP_WIN_PCT } from './eval';
 import { makeCardId, makeNodeId, normalizeFenKey, stableHash } from './hash';
+import { cleanCommentText, fixMojibake, isChapterEffectivelyExercise } from './pgn';
 import { buildPositionRepertoireMap } from './training';
 import {
   SYSTEM_MISTAKES_COURSE_ID,
@@ -22,12 +23,26 @@ export interface ExercisePuzzle {
   chapterTitle: string;
   startFen: string;
   userColor: 'white' | 'black';
+  firstMoveAuto: boolean;
+  firstMoveAutoSource: 'override' | 'course' | 'inferred' | 'none';
+  rootComment: string;
+  setupComment: string;
   solutionPath: CourseNode[]; // sequence of nodes starting from root's mainline
   cardId: string;
   alternativeUcisByStep: Record<number, string[]>;
   recurrenceWeight: number;
   tagId?: MistakeTagId;
   mistakeEventId?: string;
+}
+
+export interface ExtractExerciseOptions {
+  treatAsExercises?: boolean;
+  includeAllChapters?: boolean;
+  exerciseOverride?: boolean | null;
+  courseFirstMoveAuto?: boolean;
+  firstMoveAutoOverride?: boolean | null;
+  chapterColorOverride?: CourseColor | null;
+  isOpeningRepertoireCourse?: boolean;
 }
 
 export interface FindTheMovePuzzle {
@@ -50,12 +65,104 @@ export interface FindTheMovePuzzle {
   cardId: string;
 }
 
+const PLY1_PROMPT_RE =
+  /\b(what\s+(do|would|should)\s+you\s+(do|play)|your\s+move|find\s+the\s+(best|winning)|how\s+(do|would|should)\s+(white|black|you)|common\s+mistake|blunder|can\s+(?:his|her|white|black|you)\s+(?:find|avoid|spot|punish|refute))\b/i;
+const SIDE_TO_MOVE_RE = /\b(white|black)\s+to\s+(move|play|win|draw)\b/i;
+
+function getOrientationHeader(headers: Record<string, string>): 'white' | 'black' | null {
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === 'orientation') {
+      const lower = v.trim().toLowerCase();
+      if (lower === 'white' || lower === 'black') return lower;
+    }
+  }
+  return null;
+}
+
+function resolveInferredFirstMoveAuto(
+  chapter: ChapterData,
+  solutionPath: CourseNode[],
+  startTurn: 'white' | 'black',
+  isCustomFen: boolean,
+  effectiveColor: CourseColor,
+  chapterColorOverride?: CourseColor | null,
+  isOpeningRepertoireCourse?: boolean,
+): boolean {
+  const ply0 = solutionPath[0];
+  const ply1 = solutionPath[1];
+  if (!ply0 || !ply1) return false;
+
+  const rawPly0Text = [...ply0.preComments, ...ply0.comments].join(' ');
+  if (ply0.tquTags.length > 0) {
+    return true;
+  }
+
+  const cleanPly0Text = cleanCommentText(rawPly0Text);
+  if (cleanPly0Text) {
+    if (PLY1_PROMPT_RE.test(cleanPly0Text)) {
+      return true;
+    }
+    const sideMatch = SIDE_TO_MOVE_RE.exec(cleanPly0Text);
+    if (sideMatch) {
+      const promptedColor = sideMatch[1]!.toLowerCase();
+      const ply1TurnColor = ply0.turn === 'w' ? 'white' : 'black';
+      if (promptedColor === ply1TurnColor) {
+        return true;
+      }
+    }
+  }
+
+  const ply0HasBlunderNag = ply0.nags.includes(2) || ply0.nags.includes(4);
+  const ply1HasBlunderNag = ply1.nags.includes(2) || ply1.nags.includes(4);
+  if (ply0HasBlunderNag && !ply1HasBlunderNag) {
+    return true;
+  }
+
+  if (isCustomFen) {
+    const orientation = getOrientationHeader(chapter.headers);
+    if (orientation && orientation !== startTurn) {
+      return true;
+    }
+
+    const rootClean = cleanCommentText(
+      [...chapter.root.preComments, ...chapter.root.comments].join(' '),
+    );
+    const rootSideMatch = SIDE_TO_MOVE_RE.exec(rootClean);
+    if (rootSideMatch && rootSideMatch[1]!.toLowerCase() !== startTurn) {
+      return true;
+    }
+
+    if (
+      (chapterColorOverride === 'white' || chapterColorOverride === 'black') &&
+      chapterColorOverride !== startTurn
+    ) {
+      return true;
+    }
+
+    if (
+      isOpeningRepertoireCourse &&
+      (effectiveColor === 'white' || effectiveColor === 'black') &&
+      effectiveColor !== startTurn
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function extractExercisePuzzle(
   courseId: string,
   chapter: ChapterData,
   effectiveColor: CourseColor,
+  options?: ExtractExerciseOptions,
 ): ExercisePuzzle | null {
-  if (!chapter.isExercise || chapter.root.children.length === 0) return null;
+  const effectiveIsExercise = options?.includeAllChapters
+    ? true
+    : (options?.exerciseOverride ??
+      (Boolean(options?.treatAsExercises) || isChapterEffectivelyExercise(chapter)));
+
+  if (!effectiveIsExercise || chapter.root.children.length === 0) return null;
 
   const solutionPath: CourseNode[] = [];
   let curr: CourseNode | undefined = chapter.root.children[0];
@@ -69,11 +176,42 @@ export function extractExercisePuzzle(
   const isCustomFen =
     chapter.startFen.split(' ').slice(0, 4).join(' ') !==
     INITIAL_FEN.split(' ').slice(0, 4).join(' ');
-  const userColor: 'white' | 'black' = isCustomFen
-    ? startTurn
-    : effectiveColor === 'both'
+
+  let firstMoveAuto = false;
+  let firstMoveAutoSource: ExercisePuzzle['firstMoveAutoSource'] = 'none';
+
+  if (solutionPath.length >= 2) {
+    if (typeof options?.firstMoveAutoOverride === 'boolean') {
+      firstMoveAuto = options.firstMoveAutoOverride;
+      firstMoveAutoSource = 'override';
+    } else if (options?.courseFirstMoveAuto) {
+      firstMoveAuto = true;
+      firstMoveAutoSource = 'course';
+    } else if (
+      resolveInferredFirstMoveAuto(
+        chapter,
+        solutionPath,
+        startTurn,
+        isCustomFen,
+        effectiveColor,
+        options?.chapterColorOverride,
+        options?.isOpeningRepertoireCourse,
+      )
+    ) {
+      firstMoveAuto = true;
+      firstMoveAutoSource = 'inferred';
+    }
+  }
+
+  const userColor: 'white' | 'black' = firstMoveAuto
+    ? startTurn === 'white'
+      ? 'black'
+      : 'white'
+    : isCustomFen
       ? startTurn
-      : effectiveColor;
+      : effectiveColor === 'both'
+        ? startTurn
+        : effectiveColor;
 
   const alternativeUcisByStep: Record<number, string[]> = {};
   for (let i = 0; i < solutionPath.length; i++) {
@@ -93,10 +231,16 @@ export function extractExercisePuzzle(
     }
   }
 
-  const firstStep = solutionPath[0]!;
+  const firstUserStep = firstMoveAuto ? solutionPath[1]! : solutionPath[0]!;
+  const firstUserParentFen = firstMoveAuto ? solutionPath[0]!.fen : chapter.startFen;
   const cardId =
     chapter.headers.CardId ||
-    makeCardId(courseId, normalizeFenKey(chapter.startFen), firstStep.uci);
+    makeCardId(courseId, normalizeFenKey(firstUserParentFen), firstUserStep.uci);
+
+  const rootComment = cleanCommentText(chapter.root.comments.join(' '));
+  const setupComment = firstMoveAuto
+    ? cleanCommentText(solutionPath[0]!.comments.join(' '))
+    : '';
 
   const rawRecurrence = chapter.headers.Recurrence
     ? Number(chapter.headers.Recurrence)
@@ -113,9 +257,13 @@ export function extractExercisePuzzle(
     id: `${courseId}:ex:${chapter.idx}`,
     courseId,
     chapterIdx: chapter.idx,
-    chapterTitle: chapter.title,
+    chapterTitle: fixMojibake(chapter.title),
     startFen: chapter.startFen,
     userColor,
+    firstMoveAuto,
+    firstMoveAutoSource,
+    rootComment,
+    setupComment,
     solutionPath,
     cardId,
     alternativeUcisByStep,
@@ -341,6 +489,7 @@ export function buildFindTheMovePool(
   chapters: ChapterData[],
   chapterColors: Record<number, CourseColor>,
   lapsesByCardId: Record<string, number>,
+  skipRootFirstMoveChapterIdxs?: ReadonlySet<number>,
 ): FindTheMovePuzzle[] {
   const seenCardIds = new Set<string>();
   const pool: FindTheMovePuzzle[] = [];
@@ -348,12 +497,15 @@ export function buildFindTheMovePool(
 
   for (const ch of chapters) {
     const color = chapterColors[ch.idx] ?? ch.detectedColor;
+    const skipFirstMove = skipRootFirstMoveChapterIdxs?.has(ch.idx) ?? false;
 
     const walk = (parent: CourseNode) => {
       for (const child of parent.children) {
         if (!child.isNullMove) {
+          const isSkippedSetupMove =
+            skipFirstMove && parent === ch.root && child === ch.root.children[0];
           const moveTurn: 'white' | 'black' = parent.turn === 'w' ? 'white' : 'black';
-          const isUserMove = color === 'both' || color === moveTurn;
+          const isUserMove = !isSkippedSetupMove && (color === 'both' || color === moveTurn);
 
           if (isUserMove) {
             const fenKey = normalizeFenKey(parent.fen);
@@ -368,7 +520,7 @@ export function buildFindTheMovePool(
                 id: `${courseId}:ftm:${child.id}`,
                 courseId,
                 chapterIdx: ch.idx,
-                chapterTitle: ch.title,
+                chapterTitle: fixMojibake(ch.title),
                 nodeId: child.id,
                 positionFen: parent.fen,
                 expectedUci: child.uci,
@@ -377,7 +529,7 @@ export function buildFindTheMovePool(
                 lastMoveSan: parent.san && !parent.isNullMove ? parent.san : null,
                 alternativeUcis,
                 userColor: moveTurn,
-                comment: child.comments.join(' '),
+                comment: cleanCommentText(child.comments.join(' ')),
                 nags: child.nags,
                 lapses,
                 weight: computeFindMoveWeight(child.nags, lapses),

@@ -1,3 +1,4 @@
+import { INITIAL_FEN } from 'chessops/fen';
 import { resolveChapterColor } from '@shared/colorDetect';
 import {
   buildFindTheMovePool,
@@ -99,6 +100,7 @@ export interface PreparePuzzlesCourseInput {
   chapters: ChapterData[];
   nodeEdits: Record<string, string>;
   lapsesByCardKey: Record<string, number>;
+  includeAllChapters?: boolean;
 }
 
 export interface PreparePuzzlesCourseWireResult {
@@ -227,6 +229,19 @@ export function runPreparePuzzlesCourse(
   const editedChapters = applyNodeEditsToChapters(input.chapters, input.nodeEdits);
   const colors: Record<number, CourseColor> = {};
   const exercises: ExercisePuzzle[] = [];
+  const autoFirstMoveChapters = new Set<number>();
+
+  const initialFenKey = INITIAL_FEN.split(' ').slice(0, 4).join(' ');
+  let standardFenCount = 0;
+  for (const meta of input.courseIndex.chapters) {
+    if (meta.startFen.split(' ').slice(0, 4).join(' ') === initialFenKey) {
+      standardFenCount++;
+    }
+  }
+  const isOpeningRepertoireCourse =
+    input.courseIndex.color !== 'both' &&
+    input.courseIndex.chapters.length > 0 &&
+    standardFenCount / input.courseIndex.chapters.length >= 0.7;
 
   for (const ch of editedChapters) {
     const meta = input.courseIndex.chapters[ch.idx];
@@ -236,8 +251,21 @@ export function runPreparePuzzlesCourse(
       meta?.detectedColor,
     );
     colors[ch.idx] = effColor;
-    const ex = extractExercisePuzzle(input.courseId, ch, effColor);
-    if (ex) exercises.push(ex);
+    const ex = extractExercisePuzzle(input.courseId, ch, effColor, {
+      treatAsExercises: input.courseIndex.treatAsExercises,
+      includeAllChapters: input.includeAllChapters,
+      exerciseOverride: meta?.exerciseOverride,
+      courseFirstMoveAuto: input.courseIndex.puzzleFirstMoveAuto,
+      firstMoveAutoOverride: meta?.firstMoveAutoOverride,
+      chapterColorOverride: meta?.colorOverride,
+      isOpeningRepertoireCourse,
+    });
+    if (ex) {
+      exercises.push(ex);
+      if (ex.firstMoveAuto) {
+        autoFirstMoveChapters.add(ch.idx);
+      }
+    }
   }
 
   const findPool = buildFindTheMovePool(
@@ -245,6 +273,7 @@ export function runPreparePuzzlesCourse(
     editedChapters,
     colors,
     input.lapsesByCardKey,
+    autoFirstMoveChapters,
   );
 
   return {

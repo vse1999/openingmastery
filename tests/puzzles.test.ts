@@ -236,4 +236,114 @@ describe('Puzzles: exercise detection and weighted Find-the-Move', () => {
     // Single-item pool always returns 0
     expect(pickNextWeightedExerciseIdx([ex0], 0, lapses, () => 0.5)).toBe(0);
   });
+
+  it('infers firstMoveAuto from [%mdl]/What do you do? and blunder NAGs, respects Hellsten Black-to-move, and supports overrides', () => {
+    const pgn = `
+[Event "Rakhmanov Puzzle #1"]
+[SetUp "1"]
+[FEN "r4bk1/1p3p1p/p1r1p1p1/q2p4/3P4/2NQP1P1/PPR2P1P/2R3K1 w - - 0 1"]
+1. a3 { [%mdl 32768] What do you do? } 1... Rac8 *
+
+[Event "Blunder NAG ply 1"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 0 1"]
+1... Kf8?? 2. Rd8# 1-0
+
+[Event "Hellsten Black-to-move exercise in white course"]
+[SetUp "1"]
+[FEN "r2q1rk1/pp2bppp/2n1bn2/3p4/3P4/2N1PN2/PP2BPPP/R1BQ1RK1 b - - 0 10"]
+10... Ne4 11. Nxe4 dxe4 *
+
+[Event "1-ply exercise"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"]
+1. Re8# 1-0
+
+[Event "Strategy standard-FEN chapter"]
+1. d4 d5 2. c4 e6 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c-auto' });
+    const [chRakh, chNag, chHellsten, chOnePly, chStrat] = res.chapters;
+
+    // 1. Rakhmanov: ply 1 is White's setup move, user plays Black from ply 2
+    const exRakh = extractExercisePuzzle('c-auto', chRakh!, 'both');
+    expect(exRakh).not.toBeNull();
+    expect(exRakh!.firstMoveAuto).toBe(true);
+    expect(exRakh!.firstMoveAutoSource).toBe('inferred');
+    expect(exRakh!.userColor).toBe('black');
+    expect(exRakh!.setupComment).toBe('What do you do?');
+    expect(exRakh!.cardId).toBe(
+      makeCardId('c-auto', normalizeFenKey(chRakh!.root.children[0]!.fen), 'a8c8'),
+    );
+
+    // 2. Blunder NAG on ply 1 -> auto-play Kf8, user plays White Rd8#
+    const exNag = extractExercisePuzzle('c-auto', chNag!, 'white');
+    expect(exNag!.firstMoveAuto).toBe(true);
+    expect(exNag!.userColor).toBe('white');
+
+    // 3. Hellsten regression: Black-to-move custom FEN in 'white' course without override stays Black
+    const exHellsten = extractExercisePuzzle('c-auto', chHellsten!, 'white');
+    expect(exHellsten!.firstMoveAuto).toBe(false);
+    expect(exHellsten!.userColor).toBe('black');
+
+    // 4. 1-ply exercise guard: never auto-completes even if courseFirstMoveAuto is true
+    const exOnePly = extractExercisePuzzle('c-auto', chOnePly!, 'white', {
+      courseFirstMoveAuto: true,
+    });
+    expect(exOnePly!.firstMoveAuto).toBe(false);
+    expect(exOnePly!.userColor).toBe('white');
+
+    // 5. Strategy chapter: excluded by default, included when treatAsExercises or includeAllChapters
+    expect(extractExercisePuzzle('c-auto', chStrat!, 'white')).toBeNull();
+    const exStratCourse = extractExercisePuzzle('c-auto', chStrat!, 'white', {
+      treatAsExercises: true,
+    });
+    expect(exStratCourse).not.toBeNull();
+    expect(exStratCourse!.userColor).toBe('white');
+
+    // 6. Explicit chapter override can disable inferred firstMoveAuto
+    const exRakhOverrideOff = extractExercisePuzzle('c-auto', chRakh!, 'both', {
+      firstMoveAutoOverride: false,
+    });
+    expect(exRakhOverrideOff!.firstMoveAuto).toBe(false);
+    expect(exRakhOverrideOff!.userColor).toBe('white');
+  });
+
+  it('does not trigger firstMoveAuto on bare [%mdl 32768] without prompt (Techniques), infers it on opening repertoire side mismatch (Banzea), and skips setup ply 0 in Find the Move', () => {
+    const pgn = `
+[Event "Techniques: Botvinnik-Boleslavsky"]
+[SetUp "1"]
+[FEN "r2q1rk1/pp2bppp/2n1bn2/3p4/3P4/2N1PN2/PP2BPPP/R1BQ1RK1 w - - 0 10"]
+10. g3 { [%mdl 32768] The last move was 24... Qd6-c6. } 10... Rd6 *
+
+[Event "Banzea: What is an open file?"]
+[SetUp "1"]
+[FEN "r5k1/pp3ppp/3qpn2/3p4/8/3PP3/PPRN1PPP/3Q2K1 b - - 0 2"]
+2... Qd7 { This is a position coming from the Copycat chapter. } 3. Qc1 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c-real' });
+    const [chTech, chBanzea] = res.chapters;
+
+    // Techniques: bare [%mdl 32768] without question prompt must NOT invert userColor
+    const exTech = extractExercisePuzzle('c-real', chTech!, 'both');
+    expect(exTech!.firstMoveAuto).toBe(false);
+    expect(exTech!.userColor).toBe('white');
+
+    // Banzea: White opening repertoire course + Black-start custom FEN -> auto-play ply 1, user plays White
+    const exBanzea = extractExercisePuzzle('c-real', chBanzea!, 'white', {
+      isOpeningRepertoireCourse: true,
+    });
+    expect(exBanzea!.firstMoveAuto).toBe(true);
+    expect(exBanzea!.userColor).toBe('white');
+
+    // Find the Move skips ply-0 setup move when chapter is in skipRootFirstMoveChapterIdxs
+    const findPool = buildFindTheMovePool(
+      'c-real',
+      [chBanzea!],
+      { 1: 'both' },
+      {},
+      new Set([chBanzea!.idx]),
+    );
+    expect(findPool.map((p) => p.expectedSan)).toEqual(['Qc1']);
+  });
 });

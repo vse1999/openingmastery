@@ -155,6 +155,17 @@ body {
   color: var(--om-fg);
 }
 
+select[data-slot="select"] {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+}
+
+select[data-slot="select"]::picker-icon {
+  display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html,
   body,

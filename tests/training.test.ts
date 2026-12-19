@@ -443,4 +443,19 @@ describe('Training & FSRS logic', () => {
     const legalEpFen = 'rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 2';
     expect(canonicalizeFenKey(legalEpFen)).toBe(normalizeFenKey(legalEpFen));
   });
+
+  it('skips null-move-only (1. --) chapters in enumerateChapterLines and cleans [%mdl] / @@...@@ in getNodeComment', () => {
+    const pgn = `
+[Event "Null Move Intro"]
+1. -- *
+
+[Event "Real Line"]
+1. e4 { @@StartBlockQuote@@[%mdl 32768] Play central control.@@EndBlockQuote@@ } e5 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c-null' });
+    expect(enumerateChapterLines(res.chapters[0]!)).toEqual([]);
+    const realLines = enumerateChapterLines(res.chapters[1]!);
+    expect(realLines.length).toBe(1);
+    expect(getNodeComment(realLines[0]!.nodes[0]!)).toBe('Play central control.');
+  });
 });

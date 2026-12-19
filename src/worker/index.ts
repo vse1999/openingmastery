@@ -28,8 +28,29 @@ app.notFound(async (c) => {
   if (c.req.path.startsWith('/api/')) {
     return c.json({ error: 'Not found' }, 404);
   }
+  if (
+    c.req.path.startsWith('/assets/') ||
+    c.req.path.startsWith('/stockfish/') ||
+    /\.[a-zA-Z0-9]{1,8}$/.test(c.req.path)
+  ) {
+    return new Response('Not found', {
+      status: 404,
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
   if (c.env.ASSETS) {
-    return c.env.ASSETS.fetch(c.req.raw);
+    const indexReq = new Request(new URL('/index.html', c.req.url), {
+      method: 'GET',
+      headers: c.req.raw.headers,
+    });
+    const res = await c.env.ASSETS.fetch(indexReq);
+    const headers = new Headers(res.headers);
+    headers.set('Cache-Control', 'no-cache');
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
   }
   return c.text('Not found', 404);
 });

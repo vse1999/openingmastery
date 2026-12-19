@@ -128,6 +128,8 @@ interface CourseListRow {
   chapterCount: number;
   lineCount: number;
   contentVersion?: number | null;
+  puzzleFirstMoveAuto?: number | boolean | null;
+  treatAsExercises?: number | boolean | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -150,7 +152,7 @@ coursesRoutes.get('/', async (c) => {
 
   const [coursesRes, learnedRes, dueRes, accRes] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT id, name, color, kind, chapter_count AS chapterCount, line_count AS lineCount, content_version AS contentVersion, created_at AS createdAt, updated_at AS updatedAt
+      `SELECT id, name, color, kind, chapter_count AS chapterCount, line_count AS lineCount, content_version AS contentVersion, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises, created_at AS createdAt, updated_at AS updatedAt
        FROM courses
        ${whereClause}
        ORDER BY updated_at DESC`,
@@ -193,6 +195,8 @@ coursesRoutes.get('/', async (c) => {
       dueToday: dueMap.get(row.id) ?? 0,
       accuracy: accMap.get(row.id) ?? null,
       contentVersion: Number(row.contentVersion ?? 1),
+      puzzleFirstMoveAuto: Boolean(row.puzzleFirstMoveAuto),
+      treatAsExercises: Boolean(row.treatAsExercises),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })),
@@ -523,6 +527,10 @@ coursesRoutes.patch('/:id', async (c) => {
     .set({
       name: parsed.data.name ?? existing.name,
       color: parsed.data.color ?? existing.color,
+      puzzleFirstMoveAuto:
+        parsed.data.puzzleFirstMoveAuto ?? existing.puzzleFirstMoveAuto,
+      treatAsExercises:
+        parsed.data.treatAsExercises ?? existing.treatAsExercises,
       updatedAt: Date.now(),
     })
     .where(eq(courses.id, courseId));
@@ -558,12 +566,16 @@ interface CourseIndexRow {
   name: string;
   color: string;
   contentVersion?: number | null;
+  puzzleFirstMoveAuto?: number | boolean | null;
+  treatAsExercises?: number | boolean | null;
 }
 
 interface ChapterMetaRow {
   idx: number;
   title: string;
   colorOverride: string | null;
+  exerciseOverride?: number | boolean | null;
+  firstMoveAutoOverride?: number | boolean | null;
 }
 
 interface NodeEditRow {
@@ -586,9 +598,11 @@ coursesRoutes.get('/:id/index', async (c) => {
   const chunkIdx = hasChapterIdx ? Math.floor(requestedChapterIdx / CHAPTER_CHUNK_SIZE) : 0;
 
   const stmts: D1PreparedStatement[] = [
-    c.env.DB.prepare(`SELECT id, name, color, content_version AS contentVersion FROM courses WHERE id = ?`).bind(courseId),
     c.env.DB.prepare(
-      `SELECT idx, title, color_override AS colorOverride FROM chapters WHERE course_id = ?`,
+      `SELECT id, name, color, content_version AS contentVersion, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises FROM courses WHERE id = ?`,
+    ).bind(courseId),
+    c.env.DB.prepare(
+      `SELECT idx, title, color_override AS colorOverride, exercise_override AS exerciseOverride, first_move_auto_override AS firstMoveAutoOverride FROM chapters WHERE course_id = ?`,
     ).bind(courseId),
   ];
   if (hasChapterIdx) {
@@ -621,13 +635,25 @@ coursesRoutes.get('/:id/index', async (c) => {
   indexData.name = courseRow.name;
   indexData.color = courseRow.color as CourseColor;
   indexData.contentVersion = Number(courseRow.contentVersion ?? indexData.contentVersion ?? 1);
+  indexData.puzzleFirstMoveAuto = Boolean(courseRow.puzzleFirstMoveAuto);
+  indexData.treatAsExercises = Boolean(courseRow.treatAsExercises);
   indexData.chapters = indexData.chapters.map((ch) => {
     const row = rowMap.get(ch.idx);
     if (!row) return ch;
+    const exerciseOverride =
+      row.exerciseOverride === null || row.exerciseOverride === undefined
+        ? null
+        : Boolean(row.exerciseOverride);
+    const firstMoveAutoOverride =
+      row.firstMoveAutoOverride === null || row.firstMoveAutoOverride === undefined
+        ? null
+        : Boolean(row.firstMoveAutoOverride);
     return {
       ...ch,
       title: row.title,
       colorOverride: (row.colorOverride as CourseColor | null) ?? null,
+      exerciseOverride,
+      firstMoveAutoOverride,
     };
   });
 
@@ -724,6 +750,14 @@ coursesRoutes.patch('/:id/chapters/:idx', async (c) => {
         parsed.data.colorOverride !== undefined
           ? parsed.data.colorOverride
           : existing.colorOverride,
+      exerciseOverride:
+        parsed.data.exerciseOverride !== undefined
+          ? parsed.data.exerciseOverride
+          : existing.exerciseOverride,
+      firstMoveAutoOverride:
+        parsed.data.firstMoveAutoOverride !== undefined
+          ? parsed.data.firstMoveAutoOverride
+          : existing.firstMoveAutoOverride,
     })
     .where(eq(chapters.id, existing.id));
 

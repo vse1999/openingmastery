@@ -49,6 +49,8 @@ export interface ChapterMeta {
   colorOverride: CourseColor | null;
   lineCount: number;
   isExercise: boolean;
+  exerciseOverride?: boolean | null;
+  firstMoveAutoOverride?: boolean | null;
   startFen: string;
   moveCount: number;
   avgDepth?: number;
@@ -62,6 +64,8 @@ export interface ChapterData {
   detectedColor: CourseColor;
   lineCount: number;
   isExercise: boolean;
+  exerciseOverride?: boolean | null;
+  firstMoveAutoOverride?: boolean | null;
   startFen: string;
   root: CourseNode;
 }
@@ -75,6 +79,8 @@ export interface CourseIndex {
   updatedAt: number;
   chunkSize?: number;
   contentVersion?: number;
+  puzzleFirstMoveAuto?: boolean;
+  treatAsExercises?: boolean;
   chapters: ChapterMeta[];
 }
 
@@ -89,6 +95,8 @@ export interface CourseSummary {
   dueToday: number;
   accuracy: number | null;
   contentVersion?: number;
+  puzzleFirstMoveAuto?: boolean;
+  treatAsExercises?: boolean;
   createdAt: number;
   updatedAt: number;
 }

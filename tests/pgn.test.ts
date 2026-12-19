@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
+  cleanCommentText,
   decodePgnBytes,
   exportChapterToPgn,
+  fixMojibake,
+  isChapterEffectivelyExercise,
   parsePgnCourse,
+  sanitizeFen,
+  stripPgnCommandTags,
   MAX_PGN_BYTES,
 } from '../src/shared/pgn';
 import {
@@ -186,5 +191,71 @@ describe('PGN decoding & parsing', () => {
     const h1 = stepNodeIdHash(hRoot, 'e2e4', true);
     const h2 = stepNodeIdHash(h1, 'e7e5', false);
     expect(finalizeStableHash(h2)).toBe(makeNodeId(ch.id, ['e2e4', 'e7e5']));
+  });
+
+  it('sanitizes quirky FENs, handles case-insensitive headers, zero-based castling, kingless diagrams, and [%mdl] tags', () => {
+    expect(sanitizeFen('  6k1/5ppp/8/8/8/8/5PPP/4R1K1 W 0 ? - - bm Re8#;  ')).toBe(
+      '6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1',
+    );
+    expect(stripPgnCommandTags('{ [%mdl 32768] What do you do? }')).toBe('{ What do you do? }');
+
+    const pgn = `
+[Event "Trailing space and missing clocks"]
+[Setup "1"]
+[Fen "  6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - -  "]
+1. Re8# 1-0
+
+[Event "Zero castling and [%mdl] tag"]
+[SetUp "1"]
+[FEN "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"]
+1. 0-0 { [%mdl 32768] Castle! } *
+
+[Event "Kingless pawn structure diagram"]
+[SetUp "1"]
+[FEN "8/pp3ppp/4p3/8/2PP4/8/P4PPP/8 w - - 0 1"]
+*
+
+[Event "Normal Opening Chapter"]
+{ This is a test of your opening knowledge, not a tactic. }
+1. d4 d5 2. c4 *
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c-quirky' });
+    expect(res.skippedGames).toBe(0);
+    expect(res.chapters.length).toBe(4);
+    expect(res.chapters[0]!.root.children[0]!.san).toBe('Re8#');
+    expect(res.chapters[1]!.root.children[0]!.san).toBe('O-O');
+    expect(res.chapters[1]!.root.children[0]!.comments).toEqual(['Castle!']);
+    expect(res.chapters[2]!.isExercise).toBe(true);
+    expect(res.chapters[3]!.isExercise).toBe(false);
+  });
+
+  it('repairs mojibake, decodes mixed-encoding PGNs line-by-line, strips Forward Chess markup, and re-evaluates legacy exercise flags', () => {
+    expect(fixMojibake('Quickstarter Guide vs GrÃ¼nfeld 4.Nf3')).toBe(
+      'Quickstarter Guide vs Grünfeld 4.Nf3',
+    );
+    expect(fixMojibake('âˆ’ 13.Bg5 #10')).toBe('− 13.Bg5 #10');
+
+    expect(
+      cleanCommentText(
+        '@@StartBlockQuote@@[%mdl 32768] Think about squares.@@EndBlockQuote@@ @@StartFEN@@8/8/8/8/8/8/8/8 w - - 0 1@@EndFEN@@',
+      ),
+    ).toBe('Think about squares.');
+
+    // Mixed encoding: line 1 has Windows-1252 0xE9 (é), line 2 has valid UTF-8 ü
+    const line1 = new Uint8Array([0x5b, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x20, 0x22, 0x43, 0x61, 0x66, 0xe9, 0x22, 0x5d, 0x0a]);
+    const line2 = new TextEncoder().encode('[White "Grünfeld"]\n1. d4 Nf6 *\n');
+    const mixed = new Uint8Array(line1.length + line2.length);
+    mixed.set(line1, 0);
+    mixed.set(line2, line1.length);
+    const decoded = decodePgnBytes(mixed);
+    expect(decoded.text).toContain('[Event "Café"]');
+    expect(decoded.text).toContain('[White "Grünfeld"]');
+
+    // Legacy standard-FEN chapter with stale isExercise: true is re-evaluated as false
+    const parsed = parsePgnCourse('[Event "Jobava Line"]\n[Black "1.d4 Nf6 #2"]\n1. d4 Nf6 2. Nc3 *\n', {
+      courseId: 'c-legacy',
+    });
+    const staleChapter = { ...parsed.chapters[0]!, isExercise: true };
+    expect(isChapterEffectivelyExercise(staleChapter)).toBe(false);
   });
 });

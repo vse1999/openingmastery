@@ -18,6 +18,9 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       output: {
+        entryFileNames: 'assets/v3/[name]-[hash].js',
+        chunkFileNames: 'assets/v3/[name]-[hash].js',
+        assetFileNames: 'assets/v3/[name]-[hash][extname]',
         manualChunks(id) {
           const normalized = id.replace(/\\/g, '/');
           if (!normalized.includes('/node_modules/')) return undefined;

@@ -15,6 +15,8 @@ export const chapterMetaSchema = z.object({
   colorOverride: courseColorSchema.nullable(),
   lineCount: z.number().int().min(0),
   isExercise: z.boolean(),
+  exerciseOverride: z.boolean().nullable().optional(),
+  firstMoveAutoOverride: z.boolean().nullable().optional(),
   startFen: z.string().min(1),
   moveCount: z.number().int().min(0),
   avgDepth: z.number().min(0).optional(),
@@ -28,6 +30,8 @@ export const courseIndexSchema = z.object({
   updatedAt: z.number().int(),
   chunkSize: z.number().int().min(1).max(200).optional(),
   contentVersion: z.number().int().min(1).optional(),
+  puzzleFirstMoveAuto: z.boolean().optional(),
+  treatAsExercises: z.boolean().optional(),
   chapters: z.array(chapterMetaSchema).min(1),
 });
 
@@ -45,11 +49,15 @@ export const reimportCourseSchema = z.object({
 export const updateCourseSchema = z.object({
   name: z.string().min(1).max(200).optional(),
   color: courseColorSchema.optional(),
+  puzzleFirstMoveAuto: z.boolean().optional(),
+  treatAsExercises: z.boolean().optional(),
 });
 
 export const updateChapterSchema = z.object({
   title: z.string().min(1).max(300).optional(),
   colorOverride: courseColorSchema.nullable().optional(),
+  exerciseOverride: z.boolean().nullable().optional(),
+  firstMoveAutoOverride: z.boolean().nullable().optional(),
 });
 
 export const nodeEditSchema = z.object({

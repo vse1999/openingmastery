@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, FolderOpen, GitBranch, Pencil, X } from 'lucide-react';
+import { fixMojibake } from '@shared/pgn';
 import {
   computeVariationLabels,
   getChapterDisplayTitle,
@@ -241,7 +242,9 @@ export const ChapterNavigator = memo(function ChapterNavigator({
     const lines = prog?.lines ?? [];
     const linesExpanded = allowExpandVariations && expandedChapters.has(ch.idx) && lines.length > 0;
     const pct = totalLines > 0 ? Math.min(100, Math.round((learnedCount / totalLines) * 100)) : 0;
-    const displayTitle = insideSection ? getChapterDisplayTitle(ch, sectionTitle) : ch.title;
+    const displayTitle = fixMojibake(
+      insideSection ? getChapterDisplayTitle(ch, sectionTitle) : ch.title,
+    );
 
     return (
       <div

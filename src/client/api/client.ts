@@ -526,7 +526,15 @@ export const api = {
     });
   },
 
-  updateCourse(courseId: string, patch: { name?: string; color?: CourseColor }) {
+  updateCourse(
+    courseId: string,
+    patch: {
+      name?: string;
+      color?: CourseColor;
+      puzzleFirstMoveAuto?: boolean;
+      treatAsExercises?: boolean;
+    },
+  ) {
     indexCache.delete(courseId);
     return apiFetch<{ ok: boolean }>(`/api/courses/${courseId}`, {
       method: 'PATCH',
@@ -575,7 +583,12 @@ export const api = {
   updateChapter(
     courseId: string,
     idx: number,
-    patch: { title?: string; colorOverride?: CourseColor | null },
+    patch: {
+      title?: string;
+      colorOverride?: CourseColor | null;
+      exerciseOverride?: boolean | null;
+      firstMoveAutoOverride?: boolean | null;
+    },
   ) {
     indexCache.delete(courseId);
     return apiFetch<{ ok: boolean }>(`/api/courses/${courseId}/chapters/${idx}`, {

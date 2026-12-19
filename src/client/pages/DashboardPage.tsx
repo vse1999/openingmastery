@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
+import { fixMojibake } from '@shared/pgn';
 import { groupChaptersIntoSections } from '@shared/sections';
 import {
   CHAPTER_CHUNK_SIZE,
@@ -73,6 +74,8 @@ export function DashboardPage() {
   const [expandedCourses, setExpandedCourses] = useState<Record<string, boolean>>({});
   const [courseIndices, setCourseIndices] = useState<Record<string, CourseIndex>>({});
   const [loadingIndexId, setLoadingIndexId] = useState<string | null>(null);
+  const [chapterSearchByCourse, setChapterSearchByCourse] = useState<Record<string, string>>({});
+  const [chapterLimitByCourse, setChapterLimitByCourse] = useState<Record<string, number>>({});
   const [loadingStarter, setLoadingStarter] = useState(false);
   const [manageTarget, setManageTarget] = useState<CourseSummary | null>(null);
 
@@ -681,6 +684,17 @@ export function DashboardPage() {
                             <Button
                               variant="ghost"
                               size="xs"
+                              onClick={() => setManageTarget(course)}
+                              title="Course & Puzzle Settings"
+                              aria-label={`Settings for ${course.name}`}
+                              aria-haspopup="dialog"
+                              className="min-h-[30px] px-2 text-fg-muted"
+                            >
+                              <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="xs"
                               onClick={() => setReimportTarget(course)}
                               title="Re-import PGN (keep progress)"
                               aria-label={`Re-import ${course.name}`}
@@ -715,82 +729,154 @@ export function DashboardPage() {
 
                       {/* Expanded Chapters List (flat inset + hairlines, zero nested boxes) */}
                       {expandedCourses[course.id] && (
-                        <div className="border-t border-border bg-surface-subtle/70 rounded-inset px-3 py-2 max-h-64 overflow-y-auto divide-y divide-border/70">
+                        <div className="border-t border-border bg-surface-subtle/70 rounded-inset px-3 py-2 max-h-72 overflow-y-auto space-y-2">
                           {loadingIndexId === course.id && !courseIndices[course.id] ? (
                             <div className="flex items-center justify-center gap-2 py-4 text-xs text-fg-muted">
                               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                               <span>Loading chapters…</span>
                             </div>
                           ) : courseIndices[course.id] ? (
-                            groupChaptersIntoSections(courseIndices[course.id]!.chapters).map(
-                              (group) => (
-                                <div key={group.id} className="py-1.5 first:pt-0 last:pb-0">
-                                  {group.isCollapsible && (
-                                    <div className="flex items-center justify-between gap-2 pb-1 text-[11px] font-semibold text-accent-text">
-                                      <span className="flex items-center gap-1 min-w-0">
-                                        <FolderOpen
-                                          className="h-3 w-3 shrink-0"
-                                          aria-hidden="true"
-                                        />
-                                        <span className="truncate">{group.title}</span>
-                                      </span>
-                                      <span className="shrink-0 font-normal text-fg-muted tabular-nums style-console:om-mono">
-                                        {group.totalLines} vars
-                                        {typeof group.avgDepth === 'number' && group.avgDepth > 0
-                                          ? ` · ${group.avgDepth.toFixed(1)} depth`
-                                          : ''}
-                                      </span>
+                            (() => {
+                              const allChs = courseIndices[course.id]!.chapters;
+                              const q = (chapterSearchByCourse[course.id] ?? '').trim().toLowerCase();
+                              const filtered = q
+                                ? allChs.filter((ch) =>
+                                    fixMojibake(ch.title).toLowerCase().includes(q),
+                                  )
+                                : allChs;
+                              const limit = chapterLimitByCourse[course.id] ?? 50;
+                              const visibleChs = filtered.slice(0, limit);
+                              const groups = groupChaptersIntoSections(visibleChs);
+
+                              return (
+                                <>
+                                  {allChs.length > 25 && (
+                                    <div className="flex items-center gap-2 pb-1">
+                                      <input
+                                        type="search"
+                                        value={chapterSearchByCourse[course.id] ?? ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setChapterSearchByCourse((prev) => ({
+                                            ...prev,
+                                            [course.id]: val,
+                                          }));
+                                        }}
+                                        placeholder={`Filter ${allChs.length} chapters…`}
+                                        aria-label={`Filter chapters in ${course.name}`}
+                                        className="w-full rounded-control border border-border-strong bg-surface-control px-2.5 py-1 text-xs text-fg placeholder:text-fg-muted focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                                      />
                                     </div>
                                   )}
-                                  <div className="divide-y divide-border/50">
-                                    {group.chapters.map((ch) => (
-                                      <div
-                                        key={ch.id}
-                                        className={`flex items-center justify-between gap-2 py-1.5 text-xs ${
-                                          group.isCollapsible ? 'pl-3' : ''
-                                        }`}
-                                      >
-                                        <div className="min-w-0 flex-1">
-                                          <div className="font-medium text-fg truncate">
-                                            {ch.title}
-                                          </div>
-                                          <div className="text-[11px] text-fg-muted tabular-nums style-console:om-mono">
-                                            {ch.lineCount === 1
-                                              ? '1 variation'
-                                              : `${ch.lineCount} variations`}
-                                            {typeof ch.avgDepth === 'number' && ch.avgDepth > 0
-                                              ? `, ${ch.avgDepth.toFixed(1)} avg. depth`
-                                              : ''}
+                                  {visibleChs.length === 0 ? (
+                                    <div className="py-3 text-center text-xs text-fg-muted">
+                                      No chapters match &ldquo;{chapterSearchByCourse[course.id]}&rdquo;.
+                                    </div>
+                                  ) : (
+                                    <div className="divide-y divide-border/70">
+                                      {groups.map((group) => (
+                                        <div key={group.id} className="py-1.5 first:pt-0 last:pb-0">
+                                          {group.isCollapsible && (
+                                            <div className="flex items-center justify-between gap-2 pb-1 text-[11px] font-semibold text-accent-text">
+                                              <span className="flex items-center gap-1 min-w-0">
+                                                <FolderOpen
+                                                  className="h-3 w-3 shrink-0"
+                                                  aria-hidden="true"
+                                                />
+                                                <span className="truncate">
+                                                  {fixMojibake(group.title)}
+                                                </span>
+                                              </span>
+                                              <span className="shrink-0 font-normal text-fg-muted tabular-nums style-console:om-mono">
+                                                {group.totalLines} vars
+                                                {typeof group.avgDepth === 'number' &&
+                                                group.avgDepth > 0
+                                                  ? ` · ${group.avgDepth.toFixed(1)} depth`
+                                                  : ''}
+                                              </span>
+                                            </div>
+                                          )}
+                                          <div className="divide-y divide-border/50">
+                                            {group.chapters.map((ch) => (
+                                              <div
+                                                key={ch.id}
+                                                className={`flex items-center justify-between gap-2 py-1.5 text-xs ${
+                                                  group.isCollapsible ? 'pl-3' : ''
+                                                }`}
+                                              >
+                                                <div className="min-w-0 flex-1">
+                                                  <div className="font-medium text-fg truncate">
+                                                    {fixMojibake(ch.title)}
+                                                  </div>
+                                                  <div className="text-[11px] text-fg-muted tabular-nums style-console:om-mono">
+                                                    {ch.lineCount === 1
+                                                      ? '1 variation'
+                                                      : `${ch.lineCount} variations`}
+                                                    {typeof ch.avgDepth === 'number' &&
+                                                    ch.avgDepth > 0
+                                                      ? `, ${ch.avgDepth.toFixed(1)} avg. depth`
+                                                      : ''}
+                                                  </div>
+                                                </div>
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                  <Link
+                                                    to={`/viewer/${course.id}?chapterIdx=${ch.idx}`}
+                                                    className={buttonClasses({
+                                                      variant: 'secondary',
+                                                      size: 'xs',
+                                                    })}
+                                                  >
+                                                    Study
+                                                  </Link>
+                                                  <Link
+                                                    to={`/learn?courseId=${course.id}&chapterIdx=${ch.idx}`}
+                                                    className={buttonClasses({
+                                                      variant: 'ghost',
+                                                      size: 'xs',
+                                                      className:
+                                                        'bg-accent/12 text-accent-text hover:bg-accent/22',
+                                                    })}
+                                                  >
+                                                    Learn
+                                                  </Link>
+                                                </div>
+                                              </div>
+                                            ))}
                                           </div>
                                         </div>
-                                        <div className="flex items-center gap-1 shrink-0">
-                                          <Link
-                                            to={`/viewer/${course.id}?chapterIdx=${ch.idx}`}
-                                            className={buttonClasses({
-                                              variant: 'secondary',
-                                              size: 'xs',
-                                            })}
-                                          >
-                                            Study
-                                          </Link>
-                                          <Link
-                                            to={`/learn?courseId=${course.id}&chapterIdx=${ch.idx}`}
-                                            className={buttonClasses({
-                                              variant: 'ghost',
-                                              size: 'xs',
-                                              className:
-                                                'bg-accent/12 text-accent-text hover:bg-accent/22',
-                                            })}
-                                          >
-                                            Learn
-                                          </Link>
-                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {filtered.length > visibleChs.length && (
+                                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60 text-xs">
+                                      <span className="text-fg-muted tabular-nums">
+                                        Showing {visibleChs.length} of {filtered.length}
+                                      </span>
+                                      <div className="flex items-center gap-2">
+                                        <Button
+                                          variant="secondary"
+                                          size="xs"
+                                          onClick={() =>
+                                            setChapterLimitByCourse((prev) => ({
+                                              ...prev,
+                                              [course.id]: (prev[course.id] ?? 50) + 100,
+                                            }))
+                                          }
+                                        >
+                                          Show more
+                                        </Button>
+                                        <Link
+                                          to={`/viewer/${course.id}`}
+                                          className="text-accent-text hover:underline font-medium"
+                                        >
+                                          Open in Viewer
+                                        </Link>
                                       </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              ),
-                            )
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })()
                           ) : null}
                         </div>
                       )}
@@ -830,6 +916,67 @@ export function DashboardPage() {
       >
         {manageTarget && (
           <div className="space-y-2">
+            {manageTarget.kind !== 'system' && (
+              <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3 mb-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                  Puzzle Defaults
+                </div>
+                <label className="flex items-center justify-between gap-3 text-xs text-fg cursor-pointer">
+                  <span>Treat all chapters as exercises</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(manageTarget.treatAsExercises)}
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      const targetId = manageTarget.id;
+                      setManageTarget((prev) =>
+                        prev ? { ...prev, treatAsExercises: next } : prev,
+                      );
+                      setStats((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              courses: prev.courses.map((c) =>
+                                c.id === targetId ? { ...c, treatAsExercises: next } : c,
+                              ),
+                            }
+                          : prev,
+                      );
+                      await api.updateCourse(targetId, { treatAsExercises: next }).catch(() => {});
+                    }}
+                    className="h-4 w-4 accent-[var(--om-accent)]"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 text-xs text-fg cursor-pointer">
+                  <span>First move is auto-played in puzzles</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(manageTarget.puzzleFirstMoveAuto)}
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      const targetId = manageTarget.id;
+                      setManageTarget((prev) =>
+                        prev ? { ...prev, puzzleFirstMoveAuto: next } : prev,
+                      );
+                      setStats((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              courses: prev.courses.map((c) =>
+                                c.id === targetId ? { ...c, puzzleFirstMoveAuto: next } : c,
+                              ),
+                            }
+                          : prev,
+                      );
+                      await api
+                        .updateCourse(targetId, { puzzleFirstMoveAuto: next })
+                        .catch(() => {});
+                    }}
+                    className="h-4 w-4 accent-[var(--om-accent)]"
+                  />
+                </label>
+              </div>
+            )}
             <Button
               variant="secondary"
               size="md"

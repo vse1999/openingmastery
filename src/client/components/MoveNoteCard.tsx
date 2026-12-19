@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
 import { describeNag, formatNags } from '@shared/nags';
+import { cleanCommentText } from '@shared/pgn';
 import { formatMoveAtPly } from '@shared/sections';
 import type { CourseNode } from '@shared/types';
 import { Badge, Button } from './ui';
@@ -42,9 +43,9 @@ export function MoveNoteCard({
   const effectiveComment =
     editedComment !== undefined
       ? editedComment.trim()
-      : (node?.comments.join(' ').trim() ?? '');
+      : cleanCommentText(node?.comments.join(' ') ?? '');
   const preCommentsText =
-    editedComment === undefined ? (node?.preComments.join(' ').trim() ?? '') : '';
+    editedComment === undefined ? cleanCommentText(node?.preComments.join(' ') ?? '') : '';
 
   useEffect(() => {
     setEditing(false);

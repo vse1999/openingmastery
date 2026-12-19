@@ -138,4 +138,19 @@ describe('buildMergedCourseTree & transpositions', () => {
     expect(reparsed.chapters[0]!.lineCount).toBe(2);
     expect(getPathToNode(merged, merged.root.children[0]!.id).length).toBe(2);
   });
+
+  it('includes legacy standard-FEN opening chapters with stale isExercise=true and strips [%mdl] tags in merged comments', () => {
+    const pgn = `
+[Event "Jobava Opening Line"]
+[Black "1.d4 Nf6 #2"]
+1. d4 { [%mdl 32768] Develop! } Nf6 2. Nc3 *
+`;
+    const parsed = parsePgnCourse(pgn, { courseId: 'c6' });
+    const staleChapter = { ...parsed.chapters[0]!, isExercise: true };
+    const merged = buildMergedCourseTree('c6', [staleChapter]);
+    expect(merged.includedChapterCount).toBe(1);
+    expect(merged.skippedExerciseCount).toBe(0);
+    const d4 = merged.root.children[0]!;
+    expect(d4.comments).toEqual(['Develop!']);
+  });
 });

@@ -1291,4 +1291,173 @@ describe('Security & Scaling Hardening', () => {
     );
     expect(csrfRes.status).toBe(403);
   });
+
+  it('persists and overlays course and chapter puzzle overrides', async () => {
+    let savedCourseSet: Record<string, unknown> = {};
+    let savedChapterSet: Record<string, unknown> = {};
+
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind(...args: unknown[]) {
+            return {
+              async raw() {
+                if (sql.includes('from "courses"') || sql.includes('FROM "courses"') || sql.includes('FROM courses')) {
+                  return [['c1', 'Rakhmanov', 'both', 1, 1, 1, 1, 1, 'user', 0, 0]];
+                }
+                if (sql.includes('from "chapters"') || sql.includes('FROM "chapters"') || sql.includes('FROM chapters')) {
+                  return [['c1-ch0', 'c1', 0, 'Puzzle 1', 'white', null, 1, 0, null, null]];
+                }
+                return [];
+              },
+              async first() {
+                return null;
+              },
+              async all() {
+                return { results: [] };
+              },
+              async run() {
+                if (sql.toLowerCase().startsWith('update') && sql.includes('courses')) {
+                  savedCourseSet = { sql, args };
+                }
+                if (sql.toLowerCase().startsWith('update') && sql.includes('chapters')) {
+                  savedChapterSet = { sql, args };
+                }
+                return { success: true, meta: {} };
+              },
+            };
+          },
+          async all() {
+            return { results: [] };
+          },
+        };
+      },
+      async batch(_stmts: Array<{ sql?: string }>) {
+        return [
+          {
+            results: [
+              {
+                id: 'c1',
+                name: 'Rakhmanov',
+                color: 'both',
+                contentVersion: 1,
+                puzzleFirstMoveAuto: 1,
+                treatAsExercises: 1,
+              },
+            ],
+          },
+          {
+            results: [
+              {
+                idx: 0,
+                title: 'Puzzle 1',
+                colorOverride: null,
+                exerciseOverride: 1,
+                firstMoveAutoOverride: 0,
+              },
+            ],
+          },
+        ];
+      },
+    } as unknown as D1Database;
+
+    const indexJson = {
+      id: 'c1',
+      name: 'Rakhmanov',
+      color: 'both',
+      createdAt: 1,
+      updatedAt: 1,
+      chapters: [
+        {
+          idx: 0,
+          id: 'c1-ch0',
+          title: 'Puzzle 1',
+          headers: {},
+          detectedColor: 'white',
+          colorOverride: null,
+          lineCount: 1,
+          isExercise: false,
+          startFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+          moveCount: 2,
+        },
+      ],
+    };
+
+    const bucket = {
+      async get(key: string) {
+        if (key === 'courses/c1/index.json') {
+          return {
+            async json() {
+              return JSON.parse(JSON.stringify(indexJson));
+            },
+          };
+        }
+        return null;
+      },
+    } as unknown as R2Bucket;
+
+    const env = createMockEnv({ DB: mockDb, BUCKET: bucket });
+
+    const patchCourseRes = await app.request(
+      '/api/courses/c1',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ puzzleFirstMoveAuto: true, treatAsExercises: true }),
+      },
+      env,
+    );
+    expect(patchCourseRes.status).toBe(200);
+    expect(Array.isArray(savedCourseSet.args)).toBe(true);
+
+    const patchChapterRes = await app.request(
+      '/api/courses/c1/chapters/0',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ exerciseOverride: true, firstMoveAutoOverride: false }),
+      },
+      env,
+    );
+    expect(patchChapterRes.status).toBe(200);
+    expect(Array.isArray(savedChapterSet.args)).toBe(true);
+
+    const idxRes = await app.request('/api/courses/c1/index', {}, env);
+    expect(idxRes.status).toBe(200);
+    const idxBody = (await idxRes.json()) as {
+      puzzleFirstMoveAuto: boolean;
+      treatAsExercises: boolean;
+      chapters: Array<{ exerciseOverride: boolean | null; firstMoveAutoOverride: boolean | null }>;
+    };
+    expect(idxBody.puzzleFirstMoveAuto).toBe(true);
+    expect(idxBody.treatAsExercises).toBe(true);
+    expect(idxBody.chapters[0]!.exerciseOverride).toBe(true);
+    expect(idxBody.chapters[0]!.firstMoveAutoOverride).toBe(false);
+  });
+
+  it('never serves SPA HTML fallback for missing /assets/* files and sets no-cache on SPA routes', async () => {
+    const mockAssets = {
+      async fetch(req: Request) {
+        const url = new URL(req.url);
+        if (url.pathname === '/index.html') {
+          return new Response('<html><body>SPA</body></html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' },
+          });
+        }
+        return new Response('Not found', { status: 404 });
+      },
+    } as unknown as Fetcher;
+
+    const env = createMockEnv({ ASSETS: mockAssets });
+
+    const missingAssetRes = await app.request('/assets/missing-chunk.js', {}, env);
+    expect(missingAssetRes.status).toBe(404);
+    expect(missingAssetRes.headers.get('Cache-Control')).toBe('no-store');
+
+    const spaRouteRes = await app.request('/puzzles', {}, env);
+    expect(spaRouteRes.status).toBe(200);
+    expect(spaRouteRes.headers.get('Cache-Control')).toBe('no-cache');
+    expect(await spaRouteRes.text()).toContain('SPA');
+  });
 });

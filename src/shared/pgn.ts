@@ -1,8 +1,9 @@
-import { Chess } from 'chessops/chess';
+import { Chess, type Position } from 'chessops/chess';
 import { INITIAL_FEN, makeFen, parseFen } from 'chessops/fen';
-import { parsePgn, startingPosition, type ChildNode, type PgnNodeData } from 'chessops/pgn';
+import { parsePgn, parseVariant, startingPosition, type ChildNode, type PgnNodeData } from 'chessops/pgn';
 import { parseSan } from 'chessops/san';
 import { makeUci } from 'chessops/util';
+import { setupPosition } from 'chessops/variant';
 import { detectChapterColor, detectCourseColor } from './colorDetect';
 import {
   finalizeStableHash,
@@ -26,6 +27,64 @@ export { MAX_PGN_BYTES };
 
 export type PgnEncoding = 'utf-8' | 'utf-8-bom' | 'windows-1252';
 
+const CP1252_REVERSE: Record<number, number> = {
+  0x20ac: 0x80,
+  0x201a: 0x82,
+  0x0192: 0x83,
+  0x201e: 0x84,
+  0x2026: 0x85,
+  0x2020: 0x86,
+  0x2021: 0x87,
+  0x02c6: 0x88,
+  0x2030: 0x89,
+  0x0160: 0x8a,
+  0x2039: 0x8b,
+  0x0152: 0x8c,
+  0x017d: 0x8e,
+  0x2018: 0x91,
+  0x2019: 0x92,
+  0x201c: 0x93,
+  0x201d: 0x94,
+  0x2022: 0x95,
+  0x2013: 0x96,
+  0x2014: 0x97,
+  0x02dc: 0x98,
+  0x2122: 0x99,
+  0x0161: 0x9a,
+  0x203a: 0x9b,
+  0x0153: 0x9c,
+  0x017e: 0x9e,
+  0x0178: 0x9f,
+};
+
+/**
+ * Repairs common UTF-8-decoded-as-Windows-1252 mojibake (e.g. `GrÃ¼nfeld` -> `Grünfeld`, `âˆ’` -> `−`).
+ */
+export function fixMojibake(text: string): string {
+  if (!text || !/[ÃâÂ]/.test(text)) return text;
+
+  const preFixed = text.replace(/âˆ’/g, '−');
+  if (!/[ÃâÂ]/.test(preFixed)) return preFixed;
+
+  const bytes = new Uint8Array(preFixed.length);
+  for (let i = 0; i < preFixed.length; i++) {
+    const code = preFixed.charCodeAt(i);
+    if (code <= 0xff) {
+      bytes[i] = code;
+    } else if (CP1252_REVERSE[code] !== undefined) {
+      bytes[i] = CP1252_REVERSE[code]!;
+    } else {
+      return preFixed;
+    }
+  }
+
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return preFixed;
+  }
+}
+
 export function decodePgnBytes(bytes: Uint8Array): { text: string; encoding: PgnEncoding } {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     const text = new TextDecoder('utf-8').decode(bytes.subarray(3));
@@ -36,8 +95,23 @@ export function decodePgnBytes(bytes: Uint8Array): { text: string; encoding: Pgn
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     return { text, encoding: 'utf-8' };
   } catch {
-    const text = new TextDecoder('windows-1252').decode(bytes);
-    return { text, encoding: 'windows-1252' };
+    // Decode line-by-line so a single legacy Windows-1252 byte doesn't corrupt valid UTF-8 lines
+    const utf8Fatal = new TextDecoder('utf-8', { fatal: true });
+    const win1252 = new TextDecoder('windows-1252');
+    const lines: string[] = [];
+    let start = 0;
+    for (let i = 0; i <= bytes.length; i++) {
+      if (i === bytes.length || bytes[i] === 0x0a) {
+        const slice = bytes.subarray(start, i);
+        try {
+          lines.push(utf8Fatal.decode(slice));
+        } catch {
+          lines.push(win1252.decode(slice));
+        }
+        start = i + 1;
+      }
+    }
+    return { text: lines.join('\n'), encoding: 'windows-1252' };
   }
 }
 
@@ -63,13 +137,42 @@ export interface ExtractedComment {
 }
 
 const INITIAL_FEN_KEY = INITIAL_FEN.split(' ').slice(0, 4).join(' ');
-const EXERCISE_KEYWORD_RE = /\b(exercise|puzzle|test|quiz|tactic)\b/i;
+const EXERCISE_KEYWORD_RE =
+  /\b(exercises?|puzzles?|tests?|quiz(?:zes)?|tactics?|drills?|problems?|challenges?)\b/i;
+const ROOT_PROMPT_RE =
+  /\b(white|black)\s+to\s+(move|play|win|draw)\b|\bwhat\s+(do|would|should)\s+you\s+(do|play)\b/i;
 const MAX_TRANSITION_CACHE = 20_000;
 
+const FORWARD_CHESS_FEN_BLOCK_RE = /@@StartFEN@@[\s\S]*?@@EndFEN@@/gi;
+const FORWARD_CHESS_MARKER_RE =
+  /@@(?:Start|End)?(?:BlockQuote|Header|Bracket|Bold|Italic|Diagram|FEN|NewLine|Move|Variation)[a-zA-Z]*@@/gi;
+
+/**
+ * Strips PGN command tags (`[%mdl 32768]`, `[%eval ...]`, etc.), Forward Chess / Chessable
+ * `@@...@@` markup, and repairs mojibake in comments.
+ */
+export function cleanCommentText(raw: string): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(FORWARD_CHESS_FEN_BLOCK_RE, ' ')
+    .replace(FORWARD_CHESS_MARKER_RE, ' ')
+    .replace(/\[%[a-zA-Z0-9_]+(?:\s+[^\]]*)?\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return fixMojibake(cleaned);
+}
+
+/**
+ * Strips PGN command tags like `[%mdl 32768]`, `[%eval ...]`, `[%clk ...]`, etc.
+ */
+export function stripPgnCommandTags(raw: string): string {
+  return cleanCommentText(raw);
+}
+
 export function extractCommentAnnotations(rawComment: string): ExtractedComment {
-  if (!rawComment.includes('[%')) {
+  if (!rawComment.includes('[%') && !rawComment.includes('@@')) {
     return {
-      cleanText: rawComment.replace(/\s+/g, ' ').trim(),
+      cleanText: fixMojibake(rawComment.replace(/\s+/g, ' ').trim()),
       arrows: [],
       highlights: [],
       tquTags: [],
@@ -115,7 +218,7 @@ export function extractCommentAnnotations(rawComment: string): ExtractedComment 
   });
 
   return {
-    cleanText: clean.replace(/\s+/g, ' ').trim(),
+    cleanText: stripPgnCommandTags(clean),
     arrows,
     highlights,
     tquTags,
@@ -155,6 +258,63 @@ export function pickChapterTitle(headers: Record<string, string>, idx: number): 
   return `Chapter ${idx + 1}`.slice(0, 280);
 }
 
+function getHeaderCI(headers: Record<string, string>, key: string): string | undefined {
+  if (headers[key] !== undefined) return headers[key];
+  const lower = key.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
+}
+
+/**
+ * Sanitizes common real-world FEN quirks (extra whitespace, uppercase W/B turn,
+ * missing/dash halfmove & fullmove clocks, invalid castling/ep tokens, trailing EPD opcodes).
+ */
+export function sanitizeFen(rawFen: string): string {
+  const trimmed = rawFen.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  const parts = trimmed.split(' ');
+  const board = (parts[0] ?? '').replace(/^\/+|\/+$/g, '');
+  const rawTurn = (parts[1] ?? 'w').toLowerCase();
+  const turn = rawTurn === 'w' || rawTurn === 'b' ? rawTurn : parts[1]!;
+
+  const rawCastling = parts[2] ?? '-';
+  let castling = '-';
+  if (!/^(0|none|-)$/i.test(rawCastling)) {
+    const seen = new Set<string>();
+    let filtered = '';
+    for (const ch of rawCastling) {
+      if (/[KQkqA-Ha-h]/.test(ch) && !seen.has(ch)) {
+        seen.add(ch);
+        filtered += ch;
+      }
+    }
+    castling = filtered || '-';
+  }
+
+  const rawEp = parts[3] ?? '-';
+  const ep = /^[a-h][36]$/i.test(rawEp) ? rawEp.toLowerCase() : '-';
+
+  const rawHalf = parts[4] ?? '0';
+  const halfmove = /^\d{1,4}$/.test(rawHalf) ? rawHalf : '0';
+
+  const rawFull = parts[5] ?? '1';
+  const fullmove = /^\d{1,4}$/.test(rawFull)
+    ? String(Math.max(1, parseInt(rawFull, 10)))
+    : '1';
+
+  return [board, turn, castling, ep, halfmove, fullmove].join(' ');
+}
+
+function hasNonNullMoves(node: { children: ChildNode<PgnNodeData>[] }): boolean {
+  for (const child of node.children) {
+    if (child.data.san !== '--' && child.data.san !== 'Z0') return true;
+    if (hasNonNullMoves(child)) return true;
+  }
+  return false;
+}
+
 function checkIsExercise(
   headers: Record<string, string>,
   title: string,
@@ -162,20 +322,29 @@ function checkIsExercise(
   root: CourseNode,
   hasTqu?: boolean,
 ): boolean {
-  if (headers.SetUp === '1' || startFen.split(' ').slice(0, 4).join(' ') !== INITIAL_FEN_KEY) {
+  if (
+    getHeaderCI(headers, 'SetUp') === '1' ||
+    startFen.split(' ').slice(0, 4).join(' ') !== INITIAL_FEN_KEY
+  ) {
     return true;
   }
 
-  const textToCheck = [
+  const headerTextToCheck = [
     title,
+    headers.ChapterName,
     headers.Event,
+    headers.White,
+    headers.Black,
     headers.Annotator,
-    ...root.comments,
-    ...root.preComments,
   ]
     .filter(Boolean)
     .join(' ');
-  if (EXERCISE_KEYWORD_RE.test(textToCheck)) {
+  if (EXERCISE_KEYWORD_RE.test(headerTextToCheck)) {
+    return true;
+  }
+
+  const rootPromptText = [...root.comments, ...root.preComments].filter(Boolean).join(' ');
+  if (ROOT_PROMPT_RE.test(rootPromptText)) {
     return true;
   }
 
@@ -192,6 +361,14 @@ function checkIsExercise(
     }
   }
   return false;
+}
+
+/**
+ * Re-evaluates whether a chapter is genuinely an exercise at runtime (fixing legacy
+ * false positives on already-imported standard-FEN opening chapters).
+ */
+export function isChapterEffectivelyExercise(chapter: ChapterData): boolean {
+  return checkIsExercise(chapter.headers, chapter.title, chapter.startFen, chapter.root);
 }
 
 function countLinesAndMoves(node: CourseNode): {
@@ -339,19 +516,95 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
       headers[k] = v;
     }
 
-    let startPos: Chess | null = null;
-    let startFen: string;
-    let startTurn: 'w' | 'b';
-    if (!headers.FEN && !headers.Variant && headers.SetUp !== '1') {
+    let startPos: Position | null = null;
+    let startFen: string = INITIAL_FEN;
+    let startTurn: 'w' | 'b' = 'w';
+    const fenHeader = getHeaderCI(headers, 'FEN');
+    const variantHeader = getHeaderCI(headers, 'Variant');
+    const setupHeader = getHeaderCI(headers, 'SetUp');
+
+    if (!fenHeader && !variantHeader && setupHeader !== '1') {
       startFen = INITIAL_FEN;
       startTurn = 'w';
+    } else if (fenHeader) {
+      let rules = parseVariant(variantHeader);
+      if (variantHeader && !rules) {
+        warnings.push(
+          `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}"): unknown variant "${variantHeader}", falling back to standard chess.`,
+        );
+        rules = 'chess';
+      }
+      const effectiveRules = rules ?? 'chess';
+      const sanitized = sanitizeFen(fenHeader);
+      const fenRes = parseFen(sanitized);
+      if (fenRes.isErr) {
+        skippedGames++;
+        warnings.push(
+          `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}") skipped: invalid FEN (${fenRes.error.message}).`,
+        );
+        continue;
+      }
+      const setup = fenRes.value;
+      const posRes =
+        effectiveRules === 'chess' ? Chess.fromSetup(setup) : setupPosition(effectiveRules, setup);
+      if (posRes.isOk) {
+        startPos = posRes.value;
+        startFen = makeFen(startPos.toSetup());
+        startTurn = startPos.turn === 'white' ? 'w' : 'b';
+      } else {
+        const errMsg = posRes.error.message;
+        let recovered = false;
+        if (errMsg === 'ERR_OPPOSITE_CHECK' && game.moves.children.length > 0) {
+          const flippedSetup = {
+            ...setup,
+            turn: (setup.turn === 'white' ? 'black' : 'white') as 'white' | 'black',
+          };
+          const flippedRes =
+            effectiveRules === 'chess'
+              ? Chess.fromSetup(flippedSetup)
+              : setupPosition(effectiveRules, flippedSetup);
+          const firstSan = game.moves.children[0]?.data.san;
+          if (flippedRes.isOk && firstSan && firstSan !== '--' && firstSan !== 'Z0') {
+            const firstMove =
+              parseSan(flippedRes.value, firstSan) ??
+              (/^0-0(-0)?([+#!?]*)$/.test(firstSan)
+                ? parseSan(flippedRes.value, firstSan.replace(/0/g, 'O'))
+                : undefined);
+            if (firstMove) {
+              startPos = flippedRes.value;
+              startFen = makeFen(startPos.toSetup());
+              startTurn = startPos.turn === 'white' ? 'w' : 'b';
+              recovered = true;
+              warnings.push(
+                `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}"): flipped side-to-move to resolve ERR_OPPOSITE_CHECK.`,
+              );
+            }
+          }
+        }
+        if (!recovered) {
+          if (!hasNonNullMoves(game.moves)) {
+            startPos = null;
+            startFen = makeFen(setup);
+            startTurn = setup.turn === 'white' ? 'w' : 'b';
+            warnings.push(
+              `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}"): illegal setup (${errMsg}) kept as static diagram.`,
+            );
+          } else {
+            skippedGames++;
+            warnings.push(
+              `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}") skipped: invalid starting FEN/SetUp (${errMsg}).`,
+            );
+            continue;
+          }
+        }
+      }
     } else {
-      // Validate starting position
+      // Validate starting position from Variant / SetUp headers without FEN
       const setupRes = startingPosition(game.headers);
       if (setupRes.isErr) {
         skippedGames++;
         warnings.push(
-          `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}") skipped: invalid starting FEN/SetUp.`,
+          `Game ${gameIdx + 1} ("${pickChapterTitle(headers, gameIdx)}") skipped: invalid starting FEN/SetUp (${setupRes.error.message}).`,
         );
         continue;
       }
@@ -402,7 +655,7 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
     const walkChildren = (
       pgnNode: { children: ChildNode<PgnNodeData>[] },
       parentCourseNode: CourseNode,
-      posOrNull: Chess | null,
+      posOrNull: Position | null,
       parentHashState: StableHashState,
       ply: number,
     ) => {
@@ -418,7 +671,7 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
         const cacheKey = `${parentCourseNode.fen}|${isNull ? '--' : data.san}`;
         const cached = transitionCache.get(cacheKey);
 
-        let nextPos: Chess | null = null;
+        let nextPos: Position | null = null;
         let uci: string;
         let san: string;
         let nextFen: string;
@@ -449,11 +702,16 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
           }
 
           if (isNull) {
-            nextPos = applyNullMove(reusablePos);
+            nextPos = reusablePos instanceof Chess ? applyNullMove(reusablePos) : null;
             uci = '--';
             san = '--';
           } else {
-            const move = parseSan(reusablePos, data.san);
+            let normalizedSan = data.san;
+            let move = parseSan(reusablePos, data.san);
+            if (!move && /^0-0(-0)?([+#!?]*)$/.test(data.san)) {
+              normalizedSan = data.san.replace(/0/g, 'O');
+              move = parseSan(reusablePos, normalizedSan);
+            }
             if (!move) {
               const msg = `Game ${gameIdx + 1} ("${title}"): illegal move "${data.san}" at ply ${ply + 1}`;
               warnings.push(msg);
@@ -471,7 +729,7 @@ export function parsePgnCourse(rawText: string, options: ParsePgnOptions = {}): 
               nextPos.play(move);
             }
             uci = makeUci(move);
-            san = data.san;
+            san = normalizedSan;
           }
 
           if (!nextPos) {

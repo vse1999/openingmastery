@@ -1,5 +1,6 @@
 import { normalizeCastlingUci } from './analysis';
 import { makeCardId, makeLineId, normalizeFenKey } from './hash';
+import { cleanCommentText, fixMojibake } from './pgn';
 import type { CardRecord, ChapterData, CourseColor, CourseNode } from './types';
 
 export function getNodeComment(
@@ -8,7 +9,7 @@ export function getNodeComment(
 ): string {
   const edited = nodeEdits?.[node.id];
   if (edited !== undefined) return edited.trim();
-  return node.comments.join(' ').trim();
+  return cleanCommentText(node.comments.join(' '));
 }
 
 function cloneNodeWithEdits(
@@ -68,14 +69,14 @@ export function enumerateChapterLines(chapter: ChapterData): EnumeratedLine[] {
 
   const dfs = (node: CourseNode, path: CourseNode[]) => {
     if (node.children.length === 0) {
-      if (path.length > 0) {
+      if (path.length > 0 && path.some((n) => !n.isNullMove)) {
         lines.push({
           lineId: makeLineId(
             chapter.idx,
             path.map((n) => n.id),
           ),
           chapterIdx: chapter.idx,
-          chapterTitle: chapter.title,
+          chapterTitle: fixMojibake(chapter.title),
           startFen: chapter.startFen,
           nodes: [...path],
           rootNode: chapter.root,

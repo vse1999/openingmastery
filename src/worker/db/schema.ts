@@ -10,6 +10,8 @@ export const courses = sqliteTable('courses', {
   updatedAt: integer('updated_at').notNull(),
   contentVersion: integer('content_version').notNull().default(1),
   kind: text('kind').notNull().default('user'),
+  puzzleFirstMoveAuto: integer('puzzle_first_move_auto', { mode: 'boolean' }).notNull().default(false),
+  treatAsExercises: integer('treat_as_exercises', { mode: 'boolean' }).notNull().default(false),
 });
 
 export const chapters = sqliteTable(
@@ -25,6 +27,8 @@ export const chapters = sqliteTable(
     colorOverride: text('color_override'), // null | 'white' | 'black' | 'both'
     lineCount: integer('line_count').notNull().default(0),
     isExercise: integer('is_exercise', { mode: 'boolean' }).notNull().default(false),
+    exerciseOverride: integer('exercise_override', { mode: 'boolean' }),
+    firstMoveAutoOverride: integer('first_move_auto_override', { mode: 'boolean' }),
   },
   (table) => [
     uniqueIndex('chapters_course_idx_unique').on(table.courseId, table.idx),

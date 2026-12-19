@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Env } from '../env';
-import type { CourseColor, DashboardStats, HeatmapDay } from '@shared/types';
+import type { CourseColor, DashboardStats, ForecastDay, HeatmapDay } from '@shared/types';
 
 export const dashboardRoutes = new Hono<{ Bindings: Env }>();
 
@@ -23,8 +23,30 @@ interface CourseRow {
   lineCount: number;
   puzzleFirstMoveAuto?: number | boolean | null;
   treatAsExercises?: number | boolean | null;
+  tagsJson?: string | null;
+  lichessStudyId?: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+interface ForecastRow {
+  day: string;
+  count: number;
+}
+
+interface SingleCountRow {
+  count: number;
+}
+
+function parseTagsJson(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
+  } catch {
+    return [];
+  }
 }
 
 interface CountRow {
@@ -51,15 +73,23 @@ export function buildDashboardQueries(
 ): D1PreparedStatement[] {
   const offsetMs = tzOffsetMinutes * 60_000;
   const streakWindowAgo = now - 400 * 24 * 60 * 60 * 1000;
+  const todayStr = formatDateWithOffset(now, tzOffsetMinutes);
+  const todayStartMs = Date.parse(`${todayStr}T00:00:00.000Z`) + offsetMs;
+  const forecastEndMs = todayStartMs + 7 * 24 * 60 * 60 * 1000;
 
   return [
     d1.prepare(
-      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises, created_at AS createdAt, updated_at AS updatedAt
+      `SELECT id, name, color, chapter_count AS chapterCount, line_count AS lineCount, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises, tags_json AS tagsJson, lichess_study_id AS lichessStudyId, created_at AS createdAt, updated_at AS updatedAt
        FROM courses
        WHERE kind = 'user'
        ORDER BY updated_at DESC`,
     ),
-    d1.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress GROUP BY course_id`),
+    d1.prepare(
+      `SELECT course_id AS courseId, count(*) AS count
+       FROM line_progress
+       WHERE learned_at > 0 AND suspended = 0
+       GROUP BY course_id`,
+    ),
     d1
       .prepare(
         `SELECT course_id AS courseId, count(*) AS count FROM cards WHERE due <= ? AND course_id IN (SELECT id FROM courses WHERE kind = 'user') GROUP BY course_id`,
@@ -79,6 +109,22 @@ export function buildDashboardQueries(
          GROUP BY day`,
       )
       .bind(offsetMs, streakWindowAgo),
+    d1
+      .prepare(
+        `SELECT strftime('%Y-%m-%d', (due - ?) / 1000, 'unixepoch') AS day,
+                count(*) AS count
+         FROM cards
+         WHERE due >= ? AND due < ?
+           AND course_id IN (SELECT id FROM courses WHERE kind = 'user')
+         GROUP BY day`,
+      )
+      .bind(offsetMs, todayStartMs, forecastEndMs),
+    d1.prepare(
+      `SELECT count(*) AS count
+       FROM cards
+       WHERE lapses >= 4
+         AND course_id IN (SELECT id FROM courses WHERE kind = 'user')`,
+    ),
   ];
 }
 
@@ -92,6 +138,8 @@ export function buildDashboardFromResults(
   const dueCounts = (results[2]?.results ?? []) as CountRow[];
   const accRows = (results[3]?.results ?? []) as AccuracyRow[];
   const dailyAggRows = (results[4]?.results ?? []) as DailyAggRow[];
+  const forecastRows = (results[5]?.results ?? []) as ForecastRow[];
+  const leechRows = (results[6]?.results ?? []) as SingleCountRow[];
 
   const todayStr = formatDateWithOffset(now, tzOffsetMinutes);
 
@@ -156,12 +204,26 @@ export function buildDashboardFromResults(
     totalDue += count;
   }
 
+  const forecastMap = new Map(forecastRows.map((r) => [r.day, Number(r.count)]));
+  const forecast: ForecastDay[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = formatDateWithOffset(now + i * 24 * 60 * 60 * 1000, tzOffsetMinutes);
+    forecast.push({
+      date: d,
+      dueCount: forecastMap.get(d) ?? 0,
+    });
+  }
+
+  const leechCount = Number(leechRows[0]?.count ?? 0);
+
   return {
     dueToday: totalDue,
     reviewsToday,
     currentStreak,
     overallAccuracy: globalTotal > 0 ? Math.round((globalCorrect / globalTotal) * 100) : null,
     heatmap,
+    forecast,
+    leechCount,
     courses: courseRows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -173,6 +235,8 @@ export function buildDashboardFromResults(
       accuracy: accMap.get(row.id) ?? null,
       puzzleFirstMoveAuto: Boolean(row.puzzleFirstMoveAuto),
       treatAsExercises: Boolean(row.treatAsExercises),
+      tags: parseTagsJson(row.tagsJson),
+      lichessStudyId: row.lichessStudyId ?? null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })),

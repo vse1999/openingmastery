@@ -2,6 +2,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  ArrowUp,
+  BookmarkPlus,
+  Check,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -15,6 +18,7 @@ import {
   Repeat,
   RotateCcw,
   Swords,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -25,12 +29,19 @@ import {
 } from '@shared/analysis';
 import { resolveChapterColor } from '@shared/colorDetect';
 import { normalizeFenKey } from '@shared/hash';
+import { fixMojibake } from '@shared/pgn';
 import {
   exportMergedCourseToPgn,
   getNextMovesForNode,
   type PositionMoveOption,
 } from '@shared/mergedTree';
-import { fixMojibake } from '@shared/pgn';
+import {
+  deleteSubtree,
+  promoteScratchToRepertoire,
+  promoteVariation,
+  recomputeChapterMetrics,
+  updateNodeAnnotations,
+} from '@shared/repertoireEdit';
 import { computeChapterAvgDepth, getChapterDisplayTitle, groupChaptersIntoSections } from '@shared/sections';
 import { enumerateChapterLines, isUserTurn } from '@shared/training';
 import type {
@@ -192,6 +203,12 @@ export function ViewerPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [exportingCourse, setExportingCourse] = useState(false);
+  const [savingTree, setSavingTree] = useState(false);
+  const [deleteConfirmNodeId, setDeleteConfirmNodeId] = useState<string | null>(null);
+  const [drawnShapes, setDrawnShapes] = useState<{
+    arrows: BoardArrow[];
+    highlights: BoardHighlight[];
+  } | null>(null);
   const loadedCourseIdRef = useRef<string | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
 
@@ -561,6 +578,121 @@ export function ViewerPage() {
       setActiveNodeId(targetId);
     }
   }, [chapter, effectiveRoot, currentTreeActiveId, isMergedMode, merged.mergedTree]);
+
+  useEffect(() => {
+    setDrawnShapes(null);
+    setDeleteConfirmNodeId(null);
+  }, [currentTreeActiveId, isMergedMode]);
+
+  const chapterFenNodesMap = useMemo(() => {
+    const map = new Map<string, CourseNode[]>();
+    if (isMergedMode || !chapter) return map;
+    const walk = (n: CourseNode) => {
+      const fk = normalizeFenKey(n.fen);
+      const list = map.get(fk);
+      if (list) list.push(n);
+      else map.set(fk, [n]);
+      for (const c of n.children) walk(c);
+    };
+    walk(chapter.root);
+    return map;
+  }, [isMergedMode, chapter]);
+
+  const transpositionMatches = useMemo(() => {
+    if (isMergedMode || !activeNode) return [];
+    return chapterFenNodesMap.get(normalizeFenKey(activeNode.fen)) ?? [];
+  }, [isMergedMode, activeNode, chapterFenNodesMap]);
+
+  const commitChapterTree = useCallback(
+    async (nextRoot: CourseNode, nextActiveId: string) => {
+      if (!courseId || !chapter || savingTree) return;
+      setSavingTree(true);
+      setActionError(null);
+      try {
+        const metrics = recomputeChapterMetrics(nextRoot);
+        const updatedChapter: ChapterData = {
+          ...chapter,
+          lineCount: metrics.lineCount,
+          root: nextRoot,
+        };
+        const res = await api.saveChapterTree(courseId, chapter.idx, updatedChapter);
+        setChapter(updatedChapter);
+        setWorkingRoot(nextRoot);
+        setHasScratchMoves(false);
+        setActiveNodeId(nextActiveId);
+        setDrawnShapes(null);
+        setDeleteConfirmNodeId(null);
+        setCourseIndex((prev) =>
+          prev
+            ? {
+                ...prev,
+                contentVersion: res.contentVersion,
+                chapters: prev.chapters.map((ch) =>
+                  ch.idx === chapter.idx
+                    ? {
+                        ...ch,
+                        lineCount: metrics.lineCount,
+                        moveCount: metrics.moveCount,
+                        avgDepth: metrics.avgDepth,
+                      }
+                    : ch,
+                ),
+              }
+            : prev,
+        );
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to save repertoire changes');
+      } finally {
+        setSavingTree(false);
+      }
+    },
+    [courseId, chapter, savingTree],
+  );
+
+  const handleSaveScratchToRepertoire = useCallback(async () => {
+    if (isMergedMode || !workingRoot || !activeNode || !isScratchNodeId(activeNode.id)) return;
+    const promoted = promoteScratchToRepertoire(workingRoot, activeNode.id);
+    if (!promoted) return;
+    await commitChapterTree(promoted.root, promoted.newNodeId);
+  }, [isMergedMode, workingRoot, activeNode, commitChapterTree]);
+
+  const handlePromoteVariation = useCallback(async () => {
+    if (isMergedMode || !chapter || !activeNode || isScratchNodeId(activeNode.id)) return;
+    const nextRoot = promoteVariation(chapter.root, activeNode.id);
+    if (!nextRoot) return;
+    await commitChapterTree(nextRoot, activeNode.id);
+  }, [isMergedMode, chapter, activeNode, commitChapterTree]);
+
+  const handleDeleteSubtree = useCallback(async () => {
+    if (isMergedMode || !chapter || !activeNode || isScratchNodeId(activeNode.id)) return;
+    const deleted = deleteSubtree(chapter.root, activeNode.id);
+    if (!deleted) return;
+    await commitChapterTree(deleted.root, deleted.fallbackNodeId);
+  }, [isMergedMode, chapter, activeNode, commitChapterTree]);
+
+  const handleToggleNag = useCallback(
+    async (nag: number) => {
+      if (isMergedMode || !chapter || !activeNode || isScratchNodeId(activeNode.id)) return;
+      const exists = activeNode.nags.includes(nag);
+      const nextNags = exists
+        ? activeNode.nags.filter((n) => n !== nag)
+        : [nag];
+      const nextRoot = updateNodeAnnotations(chapter.root, activeNode.id, { nags: nextNags });
+      if (!nextRoot) return;
+      await commitChapterTree(nextRoot, activeNode.id);
+    },
+    [isMergedMode, chapter, activeNode, commitChapterTree],
+  );
+
+  const handleSaveDrawnShapes = useCallback(async () => {
+    if (isMergedMode || !chapter || !activeNode || !drawnShapes || isScratchNodeId(activeNode.id)) return;
+    const nextRoot = updateNodeAnnotations(chapter.root, activeNode.id, {
+      arrows: drawnShapes.arrows,
+      highlights: drawnShapes.highlights,
+    });
+    if (!nextRoot) return;
+    await commitChapterTree(nextRoot, activeNode.id);
+  }, [isMergedMode, chapter, activeNode, drawnShapes, commitChapterTree]);
 
   const handleSaveNote = useCallback(
     async (nextComment: string) => {
@@ -1329,6 +1461,12 @@ export function ViewerPage() {
                 snapbackKey={isMergedMode && practice.active ? practice.snapbackKey : 0}
                 maxSizeClassName="max-w-none"
                 onMove={handleBoardMove}
+                onUserShapesChange={
+                  !isMergedMode && !practice.active
+                    ? (nextArrows, nextHighlights) =>
+                        setDrawnShapes({ arrows: nextArrows, highlights: nextHighlights })
+                    : undefined
+                }
               />
             </BoardFrame>
           </div>
@@ -1432,6 +1570,8 @@ export function ViewerPage() {
                 canChangeSide={practice.canChangeSide}
                 updateFsrs={practice.updateFsrs}
                 fsrsLoading={practice.fsrsLoading}
+                humanEloBucket={practice.humanEloBucket}
+                onHumanEloChange={practice.setHumanEloBucket}
                 onHint={practice.handleHint}
                 onNextBranch={practice.nextBranch}
                 onReplayBranch={practice.replayBranch}
@@ -1571,7 +1711,19 @@ export function ViewerPage() {
                         compact
                         hideIcon
                         action={
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!isMergedMode && isScratchNodeId(currentTreeActiveId) && (
+                              <Button
+                                variant="primary"
+                                size="xs"
+                                disabled={savingTree}
+                                onClick={() => void handleSaveScratchToRepertoire()}
+                                className="min-h-0 px-2 py-1"
+                              >
+                                <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+                                <span>{savingTree ? 'Saving…' : 'Save to Repertoire'}</span>
+                              </Button>
+                            )}
                             {isScratchNodeId(currentTreeActiveId) && (
                               <Button
                                 variant="secondary"
@@ -1596,6 +1748,111 @@ export function ViewerPage() {
                       >
                         <span className="font-medium">Analysis mode</span>
                       </FeedbackBanner>
+                    )}
+
+                    {!isMergedMode && activeNode && !isScratchNodeId(activeNode.id) && (
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-border bg-surface-subtle/60 px-2 py-1.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {activeNode.ply > 0 && activeEntry?.parent && activeEntry.parent.children[0]?.id !== activeNode.id && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              disabled={savingTree}
+                              onClick={() => void handlePromoteVariation()}
+                              title="Promote this variation to mainline"
+                              className="min-h-0 px-1.5 py-0.5 text-[11px]"
+                            >
+                              <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                              <span>Promote</span>
+                            </Button>
+                          )}
+                          {activeNode.ply > 0 &&
+                            (deleteConfirmNodeId === activeNode.id ? (
+                              <Button
+                                variant="danger"
+                                size="xs"
+                                disabled={savingTree}
+                                onClick={() => void handleDeleteSubtree()}
+                                className="min-h-0 px-1.5 py-0.5 text-[11px]"
+                              >
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                                <span>Confirm Delete</span>
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                disabled={savingTree}
+                                onClick={() => setDeleteConfirmNodeId(activeNode.id)}
+                                title="Delete move and its continuations"
+                                className="min-h-0 px-1.5 py-0.5 text-[11px] text-danger-text"
+                              >
+                                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                <span>Delete</span>
+                              </Button>
+                            ))}
+                          {drawnShapes && (
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              disabled={savingTree}
+                              onClick={() => void handleSaveDrawnShapes()}
+                              className="min-h-0 px-1.5 py-0.5 text-[11px]"
+                            >
+                              <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+                              <span>Save Shapes</span>
+                            </Button>
+                          )}
+                          {transpositionMatches.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const curIdx = transpositionMatches.findIndex(
+                                  (m) => m.id === activeNode.id,
+                                );
+                                const next =
+                                  transpositionMatches[(curIdx + 1) % transpositionMatches.length]!;
+                                selectNode(next.id, false);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-chip border border-info-text/40 bg-info-text/10 px-1.5 py-0.5 text-[11px] font-medium text-info-text hover:bg-info-text/20 cursor-pointer"
+                              title="Jump to next transposed occurrence in this chapter"
+                            >
+                              <GitBranch className="h-3 w-3" aria-hidden="true" />
+                              <span>Transposition ({transpositionMatches.length})</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {activeNode.ply > 0 && (
+                          <div className="flex items-center gap-0.5">
+                            {[
+                              { nag: 1, label: '!' },
+                              { nag: 2, label: '?' },
+                              { nag: 3, label: '!!' },
+                              { nag: 5, label: '!?' },
+                              { nag: 6, label: '?!' },
+                              { nag: 4, label: '??' },
+                            ].map((item) => {
+                              const active = activeNode.nags.includes(item.nag);
+                              return (
+                                <button
+                                  key={item.nag}
+                                  type="button"
+                                  disabled={savingTree}
+                                  onClick={() => void handleToggleNag(item.nag)}
+                                  className={`rounded px-1.5 py-0.5 text-[11px] om-mono font-semibold transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-accent text-accent-fg'
+                                      : 'text-fg-muted hover:bg-surface-control hover:text-fg'
+                                  }`}
+                                >
+                                  {item.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     {isMergedMode && merged.loading ? (

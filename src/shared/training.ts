@@ -487,3 +487,37 @@ export function selectDueLines(
 
   return selected;
 }
+
+/**
+ * Truncates enumerated lines to at most `maxFullMoves` full moves (`maxFullMoves * 2` plies)
+ * and deduplicates lines that collapse to the same truncated move sequence.
+ */
+export function truncateLinesToDepth(
+  lines: EnumeratedLine[],
+  maxFullMoves: number,
+): EnumeratedLine[] {
+  if (!Number.isFinite(maxFullMoves) || maxFullMoves <= 0) {
+    return lines;
+  }
+
+  const maxPlies = Math.max(1, Math.floor(maxFullMoves * 2));
+  const seen = new Set<string>();
+  const result: EnumeratedLine[] = [];
+
+  for (const line of lines) {
+    const truncatedNodes = line.nodes.length > maxPlies ? line.nodes.slice(0, maxPlies) : line.nodes;
+    const dedupeKey = `${line.chapterIdx}:${truncatedNodes.map((n) => n.id).join('>')}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    result.push(
+      truncatedNodes === line.nodes
+        ? line
+        : {
+            ...line,
+            nodes: truncatedNodes,
+          },
+    );
+  }
+
+  return result;
+}

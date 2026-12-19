@@ -3,7 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  Ban,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronRight,
   Eye,
@@ -13,13 +15,20 @@ import {
   Repeat,
   RotateCcw,
 } from 'lucide-react';
+import { Rating } from 'ts-fsrs';
 import { resolveChapterColor } from '@shared/colorDetect';
+import { scheduleCardReview } from '@shared/fsrs';
 import {
   computeChapterAvgDepth,
   getChapterDisplayTitle,
   groupChaptersIntoSections,
 } from '@shared/sections';
-import { isUserTurn, type EnumeratedLine } from '@shared/training';
+import {
+  extractUserMovesForLine,
+  isUserTurn,
+  truncateLinesToDepth,
+  type EnumeratedLine,
+} from '@shared/training';
 import type { CardRecord, CourseIndex, CourseSummary } from '@shared/types';
 import { api } from '../api/client';
 import { trainingOutbox } from '../api/outbox';
@@ -82,6 +91,10 @@ export function LearnPage() {
   const [chapterLinesMap, setChapterLinesMap] = useState<Map<number, EnumeratedLine[]>>(new Map());
   const [repertoireMap, setRepertoireMap] = useState<Map<string, Set<string>>>(new Map());
   const [learnedLineIds, setLearnedLineIds] = useState<Set<string>>(new Set());
+  const [suspendedLineIds, setSuspendedLineIds] = useState<Set<string>>(new Set());
+  const [learnMaxDepth, setLearnMaxDepth] = useState<number>(settings.learnMaxDepth ?? 0);
+  const [learnOrder, setLearnOrder] = useState<'chapter' | 'shortest'>('chapter');
+  const [lineActionPending, setLineActionPending] = useState(false);
   const [cardsMap, setCardsMap] = useState<Map<string, CardRecord>>(new Map());
   const [queue, setQueue] = useState<TrainingQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -149,9 +162,11 @@ export function LearnPage() {
       if (loadSeqRef.current !== seq) return;
 
       const learned = new Set(learnState.learnedLineIds);
+      const suspended = new Set(learnState.suspendedLineIds ?? []);
       setCourseIndex(idx);
       setNodeEdits(editsRes.nodeEdits);
       setLearnedLineIds(learned);
+      setSuspendedLineIds(suspended);
       setCardsMap(new Map(learnState.cards.map((c) => [c.id, c])));
       setChapterLinesMap(prepared.chapterLines);
       setRepertoireMap(prepared.repertoireMap);
@@ -198,6 +213,10 @@ export function LearnPage() {
     return map;
   }, [courseIndex]);
 
+  useEffect(() => {
+    setLearnMaxDepth(settings.learnMaxDepth ?? 0);
+  }, [settings.learnMaxDepth]);
+
   // Build Learn queue whenever course bundle or filter selection changes
   useEffect(() => {
     if (!courseIndex || !selectedCourseId || courseBundleVersion === 0) return;
@@ -210,20 +229,26 @@ export function LearnPage() {
         meta.colorOverride,
         meta.detectedColor,
       );
-      const lines = chapterProgressMap.get(meta.idx)?.lines ?? [];
+      const rawLines = chapterProgressMap.get(meta.idx)?.lines ?? [];
 
       if (selectedChapterIdx !== 'all' && selectedLineId !== 'auto') {
-        const picked = lines.find((l) => l.lineId === selectedLineId);
+        const picked = rawLines.find((l) => l.lineId === selectedLineId);
         if (picked) {
-          candidates.push({
-            courseId: selectedCourseId,
-            line: picked,
-            effectiveColor: effColor,
-            startIndex: 0,
-          });
+          const [capped] = truncateLinesToDepth([picked], learnMaxDepth);
+          if (capped) {
+            candidates.push({
+              courseId: selectedCourseId,
+              line: capped,
+              effectiveColor: effColor,
+              startIndex: 0,
+            });
+          }
         }
         continue;
       }
+
+      const activeLines = rawLines.filter((l) => !suspendedLineIds.has(l.lineId));
+      const lines = truncateLinesToDepth(activeLines, learnMaxDepth);
 
       for (const line of lines) {
         const item: TrainingQueueItem = {
@@ -237,6 +262,18 @@ export function LearnPage() {
         } else if (practiceLearned || !learnedLineIds.has(line.lineId)) {
           candidates.push(item);
         }
+      }
+    }
+
+    if (learnOrder === 'shortest' && candidates.length > 1) {
+      const pinned =
+        paramNodeId && candidates[0]?.line.nodes.some((n) => n.id === paramNodeId)
+          ? candidates[0]
+          : null;
+      const rest = pinned ? candidates.slice(1) : candidates;
+      rest.sort((a, b) => a.line.nodes.length - b.line.nodes.length);
+      if (pinned) {
+        candidates.splice(0, candidates.length, pinned, ...rest);
       }
     }
 
@@ -256,6 +293,8 @@ export function LearnPage() {
     selectedChapterIdx,
     selectedLineId,
     practiceLearned,
+    learnMaxDepth,
+    learnOrder,
     settings.newLinesPerDay,
     paramNodeId,
   ]);
@@ -356,6 +395,93 @@ export function LearnPage() {
     optimisticCommit: true,
     paused: isLoadingPage || Boolean(error),
   });
+
+  const handleMarkKnown = useCallback(async () => {
+    if (!selectedCourseId || !session.currentLine || !session.currentItem || lineActionPending) return;
+    const line = session.currentLine;
+    const effectiveColor = session.currentItem.effectiveColor;
+    const userMoves = extractUserMovesForLine(selectedCourseId, line, effectiveColor);
+    const now = new Date();
+    const updatedCards = userMoves.map((m) => {
+      const existing = cardsMap.get(m.cardId);
+      const { updatedCard, rating } = scheduleCardReview(
+        existing,
+        {
+          id: m.cardId,
+          courseId: selectedCourseId,
+          fen: m.fenKey,
+          uci: m.uci,
+          san: m.san,
+        },
+        Rating.Easy,
+        now,
+        settings.desiredRetention,
+      );
+      return { ...updatedCard, rating };
+    });
+
+    setLineActionPending(true);
+    try {
+      await api.markLineKnown({
+        courseId: selectedCourseId,
+        chapterIdx: line.chapterIdx,
+        lineId: line.lineId,
+        cards: updatedCards,
+      });
+      setLearnedLineIds((prev) => new Set(prev).add(line.lineId));
+      setSuspendedLineIds((prev) => {
+        if (!prev.has(line.lineId)) return prev;
+        const next = new Set(prev);
+        next.delete(line.lineId);
+        return next;
+      });
+      setCardsMap((prev) => {
+        const next = new Map(prev);
+        for (const c of updatedCards) next.set(c.id, c);
+        return next;
+      });
+      setCourseBundleVersion((v) => v + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to mark line as known');
+    } finally {
+      setLineActionPending(false);
+    }
+  }, [
+    selectedCourseId,
+    session.currentLine,
+    session.currentItem,
+    lineActionPending,
+    cardsMap,
+    settings.desiredRetention,
+  ]);
+
+  const handleToggleSuspend = useCallback(
+    async (suspend: boolean) => {
+      if (!selectedCourseId || !session.currentLine || lineActionPending) return;
+      const line = session.currentLine;
+      setLineActionPending(true);
+      try {
+        await api.suspendLine({
+          courseId: selectedCourseId,
+          chapterIdx: line.chapterIdx,
+          lineId: line.lineId,
+          suspended: suspend,
+        });
+        setSuspendedLineIds((prev) => {
+          const next = new Set(prev);
+          if (suspend) next.add(line.lineId);
+          else next.delete(line.lineId);
+          return next;
+        });
+        setCourseBundleVersion((v) => v + 1);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to update line suspension');
+      } finally {
+        setLineActionPending(false);
+      }
+    },
+    [selectedCourseId, session.currentLine, lineActionPending],
+  );
 
   const showSwipeHandlers = useBoardSwipe(session.handleShowNext, session.handleShowPrev);
 
@@ -910,16 +1036,76 @@ export function LearnPage() {
           </div>
         </div>
 
-        <div className="pt-2.5 border-t border-border flex flex-wrap justify-between items-center gap-2 text-xs shrink-0">
-          <Link
-            to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
-            className="text-fg-muted hover:text-accent-text transition-colors"
-          >
-            Open in Viewer →
-          </Link>
-          {session.saving && (
-            <span className="text-accent-text font-medium">Saving progress...</span>
-          )}
+        <div className="pt-2.5 border-t border-border space-y-2 text-xs shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+              <span>Depth</span>
+              <select
+                aria-label="Max learn depth"
+                value={learnMaxDepth}
+                onChange={(e) => setLearnMaxDepth(Number(e.target.value))}
+                className="rounded-control border border-border-strong bg-surface-control px-1.5 py-0.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              >
+                <option value={0}>Full</option>
+                <option value={5}>5 moves</option>
+                <option value={8}>8 moves</option>
+                <option value={10}>10 moves</option>
+                <option value={12}>12 moves</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+              <span>Order</span>
+              <select
+                aria-label="Learn order"
+                value={learnOrder}
+                onChange={(e) => setLearnOrder(e.target.value as 'chapter' | 'shortest')}
+                className="rounded-control border border-border-strong bg-surface-control px-1.5 py-0.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              >
+                <option value="chapter">Chapter</option>
+                <option value="shortest">Shortest first</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap justify-between items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={lineActionPending}
+                onClick={() => void handleMarkKnown()}
+                title="Mark this line as already known (schedules Easy)"
+              >
+                <Check className="h-3 w-3" aria-hidden="true" />
+                <span>Already Known</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={lineActionPending}
+                onClick={() => void handleToggleSuspend(!suspendedLineIds.has(currentLine.lineId))}
+                title={
+                  suspendedLineIds.has(currentLine.lineId)
+                    ? 'Unsuspend this line'
+                    : 'Suspend this line from Learn & Review'
+                }
+              >
+                <Ban className="h-3 w-3" aria-hidden="true" />
+                <span>{suspendedLineIds.has(currentLine.lineId) ? 'Unsuspend' : 'Suspend'}</span>
+              </Button>
+            </div>
+
+            <Link
+              to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
+              className="text-fg-muted hover:text-accent-text transition-colors"
+            >
+              Open in Viewer →
+            </Link>
+            {session.saving && (
+              <span className="text-accent-text font-medium">Saving progress...</span>
+            )}
+          </div>
         </div>
       </div>
     </div>

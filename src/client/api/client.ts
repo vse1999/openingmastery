@@ -533,6 +533,8 @@ export const api = {
       color?: CourseColor;
       puzzleFirstMoveAuto?: boolean;
       treatAsExercises?: boolean;
+      tags?: string[];
+      lichessStudyId?: string | null;
     },
   ) {
     indexCache.delete(courseId);
@@ -541,6 +543,27 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
+  },
+
+  async saveChapterTree(courseId: string, chapterIdx: number, chapter: ChapterData) {
+    const res = await apiFetch<{
+      ok: boolean;
+      contentVersion: number;
+      lineCount: number;
+      chapterLineCount: number;
+    }>(`/api/courses/${courseId}/chapters/${chapterIdx}/tree`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chapter }),
+    });
+    this.invalidateCourseCache(courseId);
+    return res;
+  },
+
+  fetchLichessStudy(urlOrId: string): Promise<{ studyId: string; pgn: string; suggestedName: string }> {
+    return apiFetch<{ studyId: string; pgn: string; suggestedName: string }>(
+      `/api/courses/import-lichess-study?url=${encodeURIComponent(urlOrId)}`,
+    );
   },
 
   deleteCourse(courseId: string) {
@@ -612,10 +635,38 @@ export const api = {
     return res;
   },
 
-  getLearnState(courseId: string): Promise<{ learnedLineIds: string[]; cards: CardRecord[] }> {
-    return apiFetch<{ learnedLineIds: string[]; cards: CardRecord[] }>(
+  getLearnState(
+    courseId: string,
+  ): Promise<{ learnedLineIds: string[]; suspendedLineIds?: string[]; cards: CardRecord[] }> {
+    return apiFetch<{ learnedLineIds: string[]; suspendedLineIds?: string[]; cards: CardRecord[] }>(
       `/api/training/learn?courseId=${encodeURIComponent(courseId)}`,
     );
+  },
+
+  suspendLine(payload: {
+    courseId: string;
+    chapterIdx: number;
+    lineId: string;
+    suspended: boolean;
+  }) {
+    return apiFetch<{ ok: boolean }>('/api/training/suspend-line', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  markLineKnown(payload: {
+    courseId: string;
+    chapterIdx: number;
+    lineId: string;
+    cards: Array<CardRecord & { rating: number; logId?: string }>;
+  }) {
+    return apiFetch<{ ok: boolean; savedCards: number }>('/api/training/mark-known', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
   },
 
   getReviewCards(courseId?: string): Promise<{ cards: CardRecord[] }> {
@@ -697,11 +748,20 @@ export const api = {
     db: 'masters' | 'lichess',
     fen: string,
     signal?: AbortSignal,
+    options?: { ratings?: string; speeds?: string; topGames?: number },
   ): Promise<ExplorerResponse> {
+    const params = new URLSearchParams({ db, fen });
+    if (options?.ratings) params.set('ratings', options.ratings);
+    if (options?.speeds) params.set('speeds', options.speeds);
+    if (options?.topGames !== undefined) params.set('topGames', String(options.topGames));
     return apiFetch<ExplorerResponse>(
-      `/api/explorer?db=${encodeURIComponent(db)}&fen=${encodeURIComponent(fen)}`,
+      `/api/explorer?${params.toString()}`,
       signal ? { signal } : undefined,
     );
+  },
+
+  exportFullBackup(): Promise<Record<string, unknown>> {
+    return apiFetch<Record<string, unknown>>('/api/settings/export-backup');
   },
 
   applyGameEvidence(payload: GameEvidencePayload): Promise<{ ok: boolean }> {

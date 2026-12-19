@@ -1,12 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Brain, CheckCircle2, Lightbulb, Loader2, Repeat, RotateCcw } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Brain,
+  CheckCircle2,
+  Clock,
+  Lightbulb,
+  Loader2,
+  Repeat,
+  RotateCcw,
+} from 'lucide-react';
+import { Rating, type Grade } from 'ts-fsrs';
+import { scheduleCardReview } from '@shared/fsrs';
 import { fixMojibake } from '@shared/pgn';
 import { formatMoveAtPly, groupChaptersIntoSections } from '@shared/sections';
 import { isUserTurn } from '@shared/training';
 import type { CardRecord, CourseIndex, CourseSummary } from '@shared/types';
 import { api, runPool } from '../api/client';
 import { trainingOutbox } from '../api/outbox';
+
+type CardRatingPayload = CardRecord & { rating: number; logId?: string };
 import {
   trainingWorkerClient,
   type QueuedReviewItem,
@@ -54,6 +68,7 @@ export function ReviewPage() {
   const paramChapterIdx = searchParams.get('chapterIdx');
   const paramNodeId = searchParams.get('nodeId');
   const isDrillMode = searchParams.get('drill') === '1';
+  const isLeechesMode = searchParams.get('leeches') === '1';
 
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId || 'all');
@@ -68,6 +83,13 @@ export function ReviewPage() {
   const [loading, setLoading] = useState(true);
   const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [blitzSeconds, setBlitzSeconds] = useState<0 | 5 | 10 | 15>(0);
+  const [timeLeftSec, setTimeLeftSec] = useState<number>(0);
+  const [lastCommitted, setLastCommitted] = useState<{
+    courseId: string;
+    cards: CardRatingPayload[];
+    overridden?: number;
+  } | null>(null);
 
   const loadSeqRef = useRef(0);
 
@@ -210,6 +232,7 @@ export function ReviewPage() {
           dailyReviewLimit: settings.dailyReviewLimit,
           nowMs,
           reviewStartMode: settings.reviewStartMode,
+          leechesOnly: isLeechesMode,
         });
         if (loadSeqRef.current !== seq) return;
 
@@ -258,6 +281,7 @@ export function ReviewPage() {
   }, [
     selectedCourseId,
     isDrillMode,
+    isLeechesMode,
     paramCourseId,
     paramChapterIdx,
     paramNodeId,
@@ -282,12 +306,42 @@ export function ReviewPage() {
         for (const u of updatedCards) next.set(u.id, u);
         return next;
       });
+      setLastCommitted({ courseId: item.courseId, cards: updatedCards });
       void trainingOutbox.enqueueCompleteReview({
         courseId: item.courseId,
         cards: updatedCards,
       });
     },
     [isDrillMode],
+  );
+
+  const handleOverrideLastRating = useCallback(
+    (grade: Grade) => {
+      if (!lastCommitted || lastCommitted.cards.length === 0) return;
+      const now = new Date();
+      const reRated: CardRatingPayload[] = lastCommitted.cards.map((c) => {
+        const existing = cardsMap.get(c.id) ?? c;
+        const { updatedCard, rating } = scheduleCardReview(
+          existing,
+          { id: c.id, courseId: c.courseId, fen: c.fen, uci: c.uci, san: c.san },
+          grade,
+          now,
+          settings.desiredRetention,
+        );
+        return { ...updatedCard, rating };
+      });
+      setCardsMap((prev) => {
+        const next = new Map(prev);
+        for (const u of reRated) next.set(u.id, u);
+        return next;
+      });
+      setLastCommitted({ courseId: lastCommitted.courseId, cards: reRated, overridden: grade });
+      void trainingOutbox.enqueueCompleteReview({
+        courseId: lastCommitted.courseId,
+        cards: reRated,
+      });
+    },
+    [lastCommitted, cardsMap, settings.desiredRetention],
   );
 
   const filteredQueue = useMemo(() => {
@@ -309,6 +363,37 @@ export function ReviewPage() {
     optimisticCommit: true,
     paused: loading || Boolean(error),
   });
+
+  // Blitz timer countdown
+  const { handleHint } = session;
+  useEffect(() => {
+    if (blitzSeconds <= 0 || session.phase !== 'recall' || !session.isUserNext || session.saving) {
+      setTimeLeftSec(blitzSeconds);
+      return;
+    }
+    setTimeLeftSec(blitzSeconds);
+    const id = window.setInterval(() => {
+      setTimeLeftSec((prev) => {
+        if (prev <= 1) {
+          handleHint();
+          return blitzSeconds;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [blitzSeconds, session.phase, session.isUserNext, session.stepIdx, session.queueIdx, session.saving, handleHint]);
+
+  const handleDrillMissedMoves = useCallback(() => {
+    if (session.missedMoves.length === 0) return;
+    const missedNodeIds = new Set(session.missedMoves.map((m) => m.nodeId));
+    const missedLines = queue
+      .filter((item) => item.line.nodes.some((n) => missedNodeIds.has(n.id)))
+      .map((item) => ({ ...item, startIndex: 0 }));
+    if (missedLines.length === 0) return;
+    setQueue(missedLines);
+    setQueueVersion((v) => v + 1);
+  }, [session.missedMoves, queue]);
 
   const handleCourseChange = (nextId: string) => {
     setSelectedCourseId(nextId);
@@ -394,7 +479,7 @@ export function ReviewPage() {
     return (
       <div className="om-enter mx-auto max-w-4xl space-y-6 style-console:space-y-3">
         <PageHeader
-          title={isDrillMode ? 'Drill Line' : 'Review'}
+          title={isDrillMode ? 'Drill Line' : isLeechesMode ? 'Leech Drill' : 'Review'}
           description={
             isDrillMode
               ? 'Practice drill — FSRS schedules are not modified'
@@ -447,7 +532,7 @@ export function ReviewPage() {
     return (
       <div className="om-enter mx-auto max-w-4xl space-y-6 style-console:space-y-3">
         <PageHeader
-          title={isDrillMode ? 'Drill Complete' : 'Review Complete'}
+          title={isDrillMode ? 'Drill Complete' : isLeechesMode ? 'Leech Drill Complete' : 'Review Complete'}
           actions={
             <div className="flex flex-wrap items-end gap-2">
               <Link to="/" className={buttonClasses({ variant: 'secondary', size: 'xs' })}>
@@ -488,6 +573,12 @@ export function ReviewPage() {
           </StatBand>
 
           <div className="flex flex-wrap justify-end gap-2 pt-1">
+            {session.missedMoves.length > 0 && (
+              <Button variant="warn" onClick={handleDrillMissedMoves}>
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <span>Drill Missed Moves Only</span>
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => void loadReviewQueue()}>
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
               <span>{isDrillMode ? 'Drill Again' : 'Check Again'}</span>
@@ -552,9 +643,17 @@ export function ReviewPage() {
         </span>
       </Badge>
     ) : (
-      <Badge tone={session.isUserNext ? 'accent' : 'neutral'} size="sm">
-        {session.isUserNext ? `Your turn (${turnColor})` : 'Opponent...'}
-      </Badge>
+      <div className="flex items-center gap-1.5">
+        <Badge tone={session.isUserNext ? 'accent' : 'neutral'} size="sm">
+          {session.isUserNext ? `Your turn (${turnColor})` : 'Opponent...'}
+        </Badge>
+        {blitzSeconds > 0 && session.isUserNext && (
+          <Badge tone={timeLeftSec <= 3 ? 'danger' : 'warn'} size="sm">
+            <Clock className="h-3 w-3" aria-hidden="true" />
+            <span className="tabular-nums">{timeLeftSec}s</span>
+          </Badge>
+        )}
+      </div>
     );
 
   const headerFilters = (
@@ -743,6 +842,56 @@ export function ReviewPage() {
             <span className="px-1.5 text-xs text-fg-muted">••• {remainingCount} left</span>
           )}
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+          <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+            <Clock className="h-3 w-3" aria-hidden="true" />
+            <span>Blitz Timer</span>
+            <select
+              aria-label="Blitz timer"
+              value={blitzSeconds}
+              onChange={(e) => setBlitzSeconds(Number(e.target.value) as 0 | 5 | 10 | 15)}
+              className="rounded-control border border-border-strong bg-surface-control px-1.5 py-0.5 text-[11px] text-fg"
+            >
+              <option value={0}>Off</option>
+              <option value={5}>5s</option>
+              <option value={10}>10s</option>
+              <option value={15}>15s</option>
+            </select>
+          </label>
+        </div>
+
+        {!isDrillMode && lastCommitted && (
+          <div className="rounded-inset border border-border bg-surface-subtle/70 p-2 space-y-1.5">
+            <div className="text-[11px] font-medium text-fg-muted">
+              Override Last Rating
+              {lastCommitted.overridden ? ' (Updated)' : ''}
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  [Rating.Again, 'Again'],
+                  [Rating.Hard, 'Hard'],
+                  [Rating.Good, 'Good'],
+                  [Rating.Easy, 'Easy'],
+                ] as const
+              ).map(([grade, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => handleOverrideLastRating(grade)}
+                  className={`rounded-chip px-1.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    lastCommitted.overridden === grade
+                      ? 'bg-accent text-accent-fg'
+                      : 'bg-surface-control text-fg hover:bg-surface-raised'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="pt-2.5 border-t border-border flex justify-between items-center text-xs shrink-0">
@@ -767,7 +916,7 @@ export function ReviewPage() {
 
   return (
     <TrainerLayout
-      title={isDrillMode ? 'Drill Line' : 'Review'}
+      title={isDrillMode ? 'Drill Line' : isLeechesMode ? 'Leech Drill' : 'Review'}
       subtitle={fixMojibake(currentLine.chapterTitle)}
       progressText={`Line ${session.queueIdx + 1}/${filteredQueue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
       desktopFilters={headerFilters}

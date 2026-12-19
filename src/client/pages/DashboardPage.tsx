@@ -17,6 +17,8 @@ import {
   Plus,
   Puzzle,
   RefreshCw,
+  Search,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import { fixMojibake } from '@shared/pgn';
@@ -31,6 +33,7 @@ import {
 import { api } from '../api/client';
 import { trainingOutbox, useOutboxStatus } from '../api/outbox';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
+import { ForecastChart } from '../components/ForecastChart';
 import { useAuth } from '../components/AuthGate';
 import {
   Badge,
@@ -78,6 +81,12 @@ export function DashboardPage() {
   const [chapterLimitByCourse, setChapterLimitByCourse] = useState<Record<string, number>>({});
   const [loadingStarter, setLoadingStarter] = useState(false);
   const [manageTarget, setManageTarget] = useState<CourseSummary | null>(null);
+  const [librarySearch, setLibrarySearch] = useState('');
+  const [librarySort, setLibrarySort] = useState<'recent' | 'due' | 'alpha' | 'progress'>('recent');
+  const [selectedTag, setSelectedTag] = useState<string>('all');
+  const [tagsDraft, setTagsDraft] = useState('');
+  const [savingTags, setSavingTags] = useState(false);
+  const [reimportStudyId, setReimportStudyId] = useState<string | null>(null);
 
   const deleteDialogRef = useRef<HTMLDivElement | null>(null);
   const consumedBootstrapRef = useRef(false);
@@ -380,13 +389,22 @@ export function DashboardPage() {
             </StatBand>
           </Panel>
 
-          <Panel
-            emphasis="flat"
-            padding="md"
-            className="style-studio:border style-studio:border-border/70 style-studio:bg-surface/65 style-console:border style-console:border-border style-console:bg-surface"
-          >
-            <ActivityHeatmap days={stats.heatmap} />
-          </Panel>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 style-console:gap-2.5">
+            <Panel
+              emphasis="flat"
+              padding="md"
+              className="lg:col-span-7 style-studio:border style-studio:border-border/70 style-studio:bg-surface/65 style-console:border style-console:border-border style-console:bg-surface"
+            >
+              <ActivityHeatmap days={stats.heatmap} />
+            </Panel>
+            <Panel
+              emphasis="flat"
+              padding="md"
+              className="lg:col-span-5 style-studio:border style-studio:border-border/70 style-studio:bg-surface/65 style-console:border style-console:border-border style-console:bg-surface"
+            >
+              <ForecastChart forecast={stats.forecast} leechCount={stats.leechCount} />
+            </Panel>
+          </div>
         </div>
       )}
 
@@ -420,16 +438,109 @@ export function DashboardPage() {
         />
       ) : (
         <Section index="01">
-          <BentoGrid tiled gap="md">
-            {stats?.courses.map((course, idx) => {
+          {(() => {
+            const allCourses = stats?.courses ?? [];
+            const allTags = Array.from(
+              new Set(allCourses.flatMap((c) => c.tags ?? [])),
+            ).sort((a, b) => a.localeCompare(b));
+            const q = librarySearch.trim().toLowerCase();
+            const filteredCourses = allCourses
+              .filter((c) => {
+                if (selectedTag !== 'all' && !(c.tags ?? []).includes(selectedTag)) return false;
+                if (!q) return true;
+                return (
+                  c.name.toLowerCase().includes(q) ||
+                  (c.tags ?? []).some((t) => t.toLowerCase().includes(q))
+                );
+              })
+              .sort((a, b) => {
+                if (librarySort === 'due') return b.dueToday - a.dueToday || b.updatedAt - a.updatedAt;
+                if (librarySort === 'alpha') return a.name.localeCompare(b.name);
+                if (librarySort === 'progress') {
+                  const pctA = a.lineCount > 0 ? a.learnedLines / a.lineCount : 0;
+                  const pctB = b.lineCount > 0 ? b.learnedLines / b.lineCount : 0;
+                  return pctB - pctA;
+                }
+                return b.updatedAt - a.updatedAt;
+              });
+
+            return (
+              <>
+                {allCourses.length > 1 && (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+                      <div className="relative flex-1 max-w-xs">
+                        <Search
+                          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-fg-muted"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="search"
+                          value={librarySearch}
+                          onChange={(e) => setLibrarySearch(e.target.value)}
+                          placeholder="Search courses or tags..."
+                          aria-label="Search courses"
+                          className="w-full rounded-control border border-border-strong bg-surface-control pl-8 pr-2.5 py-1.5 text-xs text-fg placeholder:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                        />
+                      </div>
+
+                      {allTags.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTag('all')}
+                            className={`rounded-chip px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                              selectedTag === 'all'
+                                ? 'bg-accent text-accent-fg'
+                                : 'bg-surface-control text-fg-muted hover:text-fg'
+                            }`}
+                          >
+                            All
+                          </button>
+                          {allTags.map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => setSelectedTag((prev) => (prev === tag ? 'all' : tag))}
+                              className={`rounded-chip px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                                selectedTag === tag
+                                  ? 'bg-accent text-accent-fg'
+                                  : 'bg-surface-control text-fg-muted hover:text-fg'
+                              }`}
+                            >
+                              #{tag}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <Select
+                      aria-label="Sort courses"
+                      value={librarySort}
+                      onChange={(e) =>
+                        setLibrarySort(e.target.value as 'recent' | 'due' | 'alpha' | 'progress')
+                      }
+                      className="min-h-[32px] py-1 pl-2.5 pr-8 text-xs"
+                    >
+                      <option value="recent">Sort: Recent</option>
+                      <option value="due">Sort: Due first</option>
+                      <option value="alpha">Sort: A–Z</option>
+                      <option value="progress">Sort: Progress</option>
+                    </Select>
+                  </div>
+                )}
+
+                <BentoGrid tiled gap="md">
+                  {filteredCourses.map((course, idx) => {
               const pct =
                 course.lineCount > 0
                   ? Math.min(100, Math.round((course.learnedLines / course.lineCount) * 100))
                   : 0;
               const isEditing = editingId === course.id;
-              const isFeatured = idx === 0 && stats.courses.length > 1;
+              const isFeatured = idx === 0 && filteredCourses.length > 1;
               const studioSpan =
-                stats.courses.length === 1
+                filteredCourses.length === 1
                   ? { base: 12 }
                   : isFeatured
                     ? { base: 12, lg: 7 }
@@ -535,6 +646,15 @@ export function DashboardPage() {
                               </>
                             )}
                           </div>
+                          {(course.tags?.length ?? 0) > 0 && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {course.tags!.map((tag) => (
+                                <Badge key={tag} tone="neutral" size="sm">
+                                  #{tag}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         {!isEditing && (
@@ -673,7 +793,10 @@ export function DashboardPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setManageTarget(course)}
+                            onClick={() => {
+                              setTagsDraft((course.tags ?? []).join(', '));
+                              setManageTarget(course);
+                            }}
                             aria-label={`Manage ${course.name}`}
                             aria-haspopup="dialog"
                             className="sm:hidden text-fg-muted"
@@ -684,7 +807,10 @@ export function DashboardPage() {
                             <Button
                               variant="ghost"
                               size="xs"
-                              onClick={() => setManageTarget(course)}
+                              onClick={() => {
+                              setTagsDraft((course.tags ?? []).join(', '));
+                              setManageTarget(course);
+                            }}
                               title="Course & Puzzle Settings"
                               aria-label={`Settings for ${course.name}`}
                               aria-haspopup="dialog"
@@ -885,7 +1011,10 @@ export function DashboardPage() {
                 </BentoItem>
               );
             })}
-          </BentoGrid>
+                </BentoGrid>
+              </>
+            );
+          })()}
         </Section>
       )}
 
@@ -903,7 +1032,11 @@ export function DashboardPage() {
           <ImportModal
             reimportCourseId={reimportTarget.id}
             reimportCourseName={reimportTarget.name}
-            onClose={() => setReimportTarget(null)}
+            initialLichessStudyId={reimportStudyId ?? undefined}
+            onClose={() => {
+              setReimportTarget(null);
+              setReimportStudyId(null);
+            }}
             onSuccess={() => void loadDashboard()}
           />
         </Suspense>
@@ -977,6 +1110,76 @@ export function DashboardPage() {
                 </label>
               </div>
             )}
+            {manageTarget.kind !== 'system' && (
+              <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3 mb-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                  <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tags</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={tagsDraft}
+                    onChange={(e) => setTagsDraft(e.target.value)}
+                    placeholder={(manageTarget.tags ?? []).join(', ') || 'e.g. e4, white, sicilian'}
+                    aria-label="Course tags"
+                    className="flex-1 rounded-control border border-border-strong bg-surface-control px-2.5 py-1 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={savingTags}
+                    onClick={async () => {
+                      const targetId = manageTarget.id;
+                      const parsedTags = Array.from(
+                        new Set(
+                          tagsDraft
+                            .split(',')
+                            .map((t) => t.trim())
+                            .filter(Boolean),
+                        ),
+                      ).slice(0, 10);
+                      setSavingTags(true);
+                      try {
+                        await api.updateCourse(targetId, { tags: parsedTags });
+                        setManageTarget((prev) => (prev ? { ...prev, tags: parsedTags } : prev));
+                        setStats((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                courses: prev.courses.map((c) =>
+                                  c.id === targetId ? { ...c, tags: parsedTags } : c,
+                                ),
+                              }
+                            : prev,
+                        );
+                      } finally {
+                        setSavingTags(false);
+                      }
+                    }}
+                  >
+                    {savingTags ? 'Saving...' : 'Save'}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {manageTarget.lichessStudyId && (
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                className="justify-start"
+                onClick={() => {
+                  const target = manageTarget;
+                  setManageTarget(null);
+                  setReimportStudyId(target.lichessStudyId ?? null);
+                  setReimportTarget(target);
+                }}
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Sync Lichess Study</span>
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="md"
@@ -992,6 +1195,76 @@ export function DashboardPage() {
               <Pencil className="h-4 w-4" aria-hidden="true" />
               <span>Rename Course</span>
             </Button>
+            {manageTarget.kind !== 'system' && (
+              <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3 mb-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                  <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tags</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={tagsDraft}
+                    onChange={(e) => setTagsDraft(e.target.value)}
+                    placeholder={(manageTarget.tags ?? []).join(', ') || 'e.g. e4, white, sicilian'}
+                    aria-label="Course tags"
+                    className="flex-1 rounded-control border border-border-strong bg-surface-control px-2.5 py-1 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={savingTags}
+                    onClick={async () => {
+                      const targetId = manageTarget.id;
+                      const parsedTags = Array.from(
+                        new Set(
+                          tagsDraft
+                            .split(',')
+                            .map((t) => t.trim())
+                            .filter(Boolean),
+                        ),
+                      ).slice(0, 10);
+                      setSavingTags(true);
+                      try {
+                        await api.updateCourse(targetId, { tags: parsedTags });
+                        setManageTarget((prev) => (prev ? { ...prev, tags: parsedTags } : prev));
+                        setStats((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                courses: prev.courses.map((c) =>
+                                  c.id === targetId ? { ...c, tags: parsedTags } : c,
+                                ),
+                              }
+                            : prev,
+                        );
+                      } finally {
+                        setSavingTags(false);
+                      }
+                    }}
+                  >
+                    {savingTags ? 'Saving...' : 'Save'}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {manageTarget.lichessStudyId && (
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                className="justify-start"
+                onClick={() => {
+                  const target = manageTarget;
+                  setManageTarget(null);
+                  setReimportStudyId(target.lichessStudyId ?? null);
+                  setReimportTarget(target);
+                }}
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Sync Lichess Study</span>
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="md"
@@ -1006,6 +1279,76 @@ export function DashboardPage() {
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
               <span>Re-import PGN (Keep Progress)</span>
             </Button>
+            {manageTarget.kind !== 'system' && (
+              <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3 mb-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                  <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tags</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={tagsDraft}
+                    onChange={(e) => setTagsDraft(e.target.value)}
+                    placeholder={(manageTarget.tags ?? []).join(', ') || 'e.g. e4, white, sicilian'}
+                    aria-label="Course tags"
+                    className="flex-1 rounded-control border border-border-strong bg-surface-control px-2.5 py-1 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={savingTags}
+                    onClick={async () => {
+                      const targetId = manageTarget.id;
+                      const parsedTags = Array.from(
+                        new Set(
+                          tagsDraft
+                            .split(',')
+                            .map((t) => t.trim())
+                            .filter(Boolean),
+                        ),
+                      ).slice(0, 10);
+                      setSavingTags(true);
+                      try {
+                        await api.updateCourse(targetId, { tags: parsedTags });
+                        setManageTarget((prev) => (prev ? { ...prev, tags: parsedTags } : prev));
+                        setStats((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                courses: prev.courses.map((c) =>
+                                  c.id === targetId ? { ...c, tags: parsedTags } : c,
+                                ),
+                              }
+                            : prev,
+                        );
+                      } finally {
+                        setSavingTags(false);
+                      }
+                    }}
+                  >
+                    {savingTags ? 'Saving...' : 'Save'}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {manageTarget.lichessStudyId && (
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                className="justify-start"
+                onClick={() => {
+                  const target = manageTarget;
+                  setManageTarget(null);
+                  setReimportStudyId(target.lichessStudyId ?? null);
+                  setReimportTarget(target);
+                }}
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Sync Lichess Study</span>
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="md"

@@ -16,11 +16,25 @@ import {
   createCourseSchema,
   nodeEditSchema,
   reimportCourseSchema,
+  saveChapterTreeSchema,
   updateChapterSchema,
   updateCourseSchema,
 } from '@shared/validation';
+import { recomputeChapterMetrics } from '@shared/repertoireEdit';
 
 export const coursesRoutes = new Hono<{ Bindings: Env }>();
+
+function parseTagsJson(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 const MAX_UPLOAD_JSON_BYTES = MAX_PGN_BYTES * 4;
 
@@ -130,6 +144,8 @@ interface CourseListRow {
   contentVersion?: number | null;
   puzzleFirstMoveAuto?: number | boolean | null;
   treatAsExercises?: number | boolean | null;
+  tagsJson?: string | null;
+  lichessStudyId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -145,6 +161,48 @@ interface CourseAccuracyRow {
   correct: number | null;
 }
 
+coursesRoutes.get('/import-lichess-study', async (c) => {
+  const raw = (c.req.query('url') ?? '').trim();
+  const match = /lichess\.org\/study\/([a-zA-Z0-9]{8})/.exec(raw) ?? /^([a-zA-Z0-9]{8})$/.exec(raw);
+  if (!match?.[1]) {
+    return c.json({ error: 'Invalid Lichess Study URL or 8-character ID' }, 400);
+  }
+  const studyId = match[1];
+  const headers: Record<string, string> = {
+    Accept: 'application/x-chess-pgn, text/plain',
+    'User-Agent': 'OpeningMastery/1.0',
+  };
+  if (c.env.LICHESS_TOKEN) {
+    headers.Authorization = `Bearer ${c.env.LICHESS_TOKEN}`;
+  }
+
+  try {
+    const res = await fetch(
+      `https://lichess.org/api/study/${studyId}.pgn?comments=true&variations=true&clocks=false&orientation=true`,
+      { headers, signal: AbortSignal.timeout(15000) },
+    );
+    if (!res.ok) {
+      return c.json(
+        { error: `Lichess Study fetch failed (${res.status}). Ensure the study is public or unlisted.` },
+        res.status === 404 ? 404 : 502,
+      );
+    }
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > MAX_PGN_BYTES) {
+      return c.json({ error: 'Lichess Study exceeds 8 MB limit' }, 413);
+    }
+    const pgn = new TextDecoder('utf-8').decode(buf);
+    const eventMatch = /^\[Event\s+"([^"]+)"\]/m.exec(pgn);
+    const suggestedName = eventMatch?.[1]?.split(':')[0]?.trim() || `Lichess Study ${studyId}`;
+    return c.json({ studyId, pgn, suggestedName });
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : 'Failed to fetch Lichess Study' },
+      502,
+    );
+  }
+});
+
 coursesRoutes.get('/', async (c) => {
   const now = Date.now();
   const includeSystem = c.req.query('includeSystem') === '1';
@@ -152,12 +210,12 @@ coursesRoutes.get('/', async (c) => {
 
   const [coursesRes, learnedRes, dueRes, accRes] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT id, name, color, kind, chapter_count AS chapterCount, line_count AS lineCount, content_version AS contentVersion, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises, created_at AS createdAt, updated_at AS updatedAt
+      `SELECT id, name, color, kind, chapter_count AS chapterCount, line_count AS lineCount, content_version AS contentVersion, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises, tags_json AS tagsJson, lichess_study_id AS lichessStudyId, created_at AS createdAt, updated_at AS updatedAt
        FROM courses
        ${whereClause}
        ORDER BY updated_at DESC`,
     ),
-    c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress GROUP BY course_id`),
+    c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM line_progress WHERE learned_at > 0 AND suspended = 0 GROUP BY course_id`),
     c.env.DB.prepare(`SELECT course_id AS courseId, count(*) AS count FROM cards WHERE due <= ? GROUP BY course_id`).bind(now),
     c.env.DB.prepare(
       `SELECT course_id AS courseId, total_reviews AS total, correct_reviews AS correct
@@ -197,6 +255,8 @@ coursesRoutes.get('/', async (c) => {
       contentVersion: Number(row.contentVersion ?? 1),
       puzzleFirstMoveAuto: Boolean(row.puzzleFirstMoveAuto),
       treatAsExercises: Boolean(row.treatAsExercises),
+      tags: parseTagsJson(row.tagsJson),
+      lichessStudyId: row.lichessStudyId ?? null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     })),
@@ -216,14 +276,16 @@ coursesRoutes.post('/', async (c) => {
 
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO courses (id, name, color, chapter_count, line_count, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO courses (id, name, color, chapter_count, line_count, tags_json, lichess_study_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       courseIndex.id,
       courseIndex.name,
       courseIndex.color,
       courseIndex.chapters.length,
       totalLines,
+      JSON.stringify(courseIndex.tags ?? []),
+      courseIndex.lichessStudyId ?? null,
       now,
       now,
     ),
@@ -531,6 +593,14 @@ coursesRoutes.patch('/:id', async (c) => {
         parsed.data.puzzleFirstMoveAuto ?? existing.puzzleFirstMoveAuto,
       treatAsExercises:
         parsed.data.treatAsExercises ?? existing.treatAsExercises,
+      tagsJson:
+        parsed.data.tags !== undefined
+          ? JSON.stringify(parsed.data.tags)
+          : existing.tagsJson,
+      lichessStudyId:
+        parsed.data.lichessStudyId !== undefined
+          ? parsed.data.lichessStudyId
+          : existing.lichessStudyId,
       updatedAt: Date.now(),
     })
     .where(eq(courses.id, courseId));
@@ -568,6 +638,8 @@ interface CourseIndexRow {
   contentVersion?: number | null;
   puzzleFirstMoveAuto?: number | boolean | null;
   treatAsExercises?: number | boolean | null;
+  tagsJson?: string | null;
+  lichessStudyId?: string | null;
 }
 
 interface ChapterMetaRow {
@@ -599,7 +671,7 @@ coursesRoutes.get('/:id/index', async (c) => {
 
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `SELECT id, name, color, content_version AS contentVersion, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises FROM courses WHERE id = ?`,
+      `SELECT id, name, color, content_version AS contentVersion, puzzle_first_move_auto AS puzzleFirstMoveAuto, treat_as_exercises AS treatAsExercises, tags_json AS tagsJson, lichess_study_id AS lichessStudyId FROM courses WHERE id = ?`,
     ).bind(courseId),
     c.env.DB.prepare(
       `SELECT idx, title, color_override AS colorOverride, exercise_override AS exerciseOverride, first_move_auto_override AS firstMoveAutoOverride FROM chapters WHERE course_id = ?`,
@@ -637,6 +709,8 @@ coursesRoutes.get('/:id/index', async (c) => {
   indexData.contentVersion = Number(courseRow.contentVersion ?? indexData.contentVersion ?? 1);
   indexData.puzzleFirstMoveAuto = Boolean(courseRow.puzzleFirstMoveAuto);
   indexData.treatAsExercises = Boolean(courseRow.treatAsExercises);
+  indexData.tags = parseTagsJson(courseRow.tagsJson);
+  indexData.lichessStudyId = courseRow.lichessStudyId ?? indexData.lichessStudyId ?? null;
   indexData.chapters = indexData.chapters.map((ch) => {
     const row = rowMap.get(ch.idx);
     if (!row) return ch;
@@ -762,6 +836,102 @@ coursesRoutes.patch('/:id/chapters/:idx', async (c) => {
     .where(eq(chapters.id, existing.id));
 
   return c.json({ ok: true });
+});
+
+coursesRoutes.put('/:id/chapters/:idx/tree', async (c) => {
+  const courseId = c.req.param('id');
+  const idx = Number(c.req.param('idx'));
+  if (!Number.isInteger(idx) || idx < 0) {
+    return c.json({ error: 'Invalid chapter index' }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = saveChapterTreeSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid chapter tree payload', details: parsed.error.flatten() }, 400);
+  }
+
+  const db = getDb(c.env.DB);
+  const existing = await db.select().from(courses).where(eq(courses.id, courseId)).get();
+  if (!existing) {
+    return c.json({ error: 'Course not found' }, 404);
+  }
+  if (existing.kind === 'system') {
+    return c.json({ error: 'Cannot modify system course' }, 403);
+  }
+
+  const indexObj = await c.env.BUCKET.get(`courses/${courseId}/index.json`);
+  if (!indexObj) {
+    return c.json({ error: 'Course index not found' }, 404);
+  }
+  const indexData = (await indexObj.json()) as CourseIndex;
+  const chunkSize = indexData.chunkSize ?? CHAPTER_CHUNK_SIZE;
+  const chunkIdx = Math.floor(idx / chunkSize);
+
+  if (!parsed.data.chapter.root) {
+    return c.json({ error: 'Chapter root is required' }, 400);
+  }
+  const metrics = recomputeChapterMetrics(parsed.data.chapter.root);
+  const updatedChapter: ChapterData = {
+    ...(parsed.data.chapter as ChapterData),
+    idx,
+    lineCount: metrics.lineCount,
+  };
+
+  const chunkObj = await c.env.BUCKET.get(`courses/${courseId}/chunks/${chunkIdx}.json`);
+  if (chunkObj) {
+    const chunkList = (await chunkObj.json()) as ChapterData[];
+    const pos = chunkList.findIndex((ch) => ch.idx === idx);
+    if (pos >= 0) {
+      chunkList[pos] = updatedChapter;
+    } else {
+      chunkList.push(updatedChapter);
+      chunkList.sort((a, b) => a.idx - b.idx);
+    }
+    await c.env.BUCKET.put(`courses/${courseId}/chunks/${chunkIdx}.json`, JSON.stringify(chunkList), {
+      httpMetadata: { contentType: 'application/json' },
+    });
+  } else {
+    await c.env.BUCKET.put(`courses/${courseId}/chapters/${idx}.json`, JSON.stringify(updatedChapter), {
+      httpMetadata: { contentType: 'application/json' },
+    });
+  }
+
+  const nextVersion = Number(existing.contentVersion ?? 1) + 1;
+  indexData.contentVersion = nextVersion;
+  indexData.chapters = indexData.chapters.map((ch) =>
+    ch.idx === idx
+      ? {
+          ...ch,
+          lineCount: metrics.lineCount,
+          moveCount: metrics.moveCount,
+          avgDepth: metrics.avgDepth,
+        }
+      : ch,
+  );
+  const totalLines = indexData.chapters.reduce((sum, ch) => sum + ch.lineCount, 0);
+  const now = Date.now();
+  indexData.updatedAt = now;
+
+  await c.env.BUCKET.put(`courses/${courseId}/index.json`, JSON.stringify(indexData), {
+    httpMetadata: { contentType: 'application/json' },
+  });
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE chapters SET line_count = ? WHERE course_id = ? AND idx = ?`,
+    ).bind(metrics.lineCount, courseId, idx),
+    c.env.DB.prepare(
+      `UPDATE courses SET line_count = ?, content_version = ?, updated_at = ? WHERE id = ?`,
+    ).bind(totalLines, nextVersion, now, courseId),
+  ]);
+
+  return c.json({
+    ok: true,
+    contentVersion: nextVersion,
+    lineCount: totalLines,
+    chapterLineCount: metrics.lineCount,
+  });
 });
 
 coursesRoutes.put('/:id/node-edits/:nodeId', async (c) => {

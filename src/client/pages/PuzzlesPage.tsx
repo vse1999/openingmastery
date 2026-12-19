@@ -5,6 +5,8 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Clock,
+  Cpu,
   Eye,
   Flag,
   Flame,
@@ -13,6 +15,9 @@ import {
   Puzzle,
   Repeat,
   RotateCcw,
+  Trophy,
+  XCircle,
+  Zap,
 } from 'lucide-react';
 import { normalizeCastlingUci } from '@shared/analysis';
 import { Rating } from '@shared/fsrs';
@@ -40,6 +45,8 @@ import {
   type PreparedPuzzlesCourse,
 } from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
+import { EnginePanel } from '../components/EnginePanel';
+import { EvalBar } from '../components/EvalBar';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
@@ -61,6 +68,7 @@ import {
 import { isModalOpen } from '../hooks/useModalDialog';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
+import { useStockfish } from '../hooks/useStockfish';
 
 type PuzzleOrderMode = 'sequential' | 'weighted';
 
@@ -74,17 +82,49 @@ const SEQ_PROGRESS_STORAGE_KEY = 'om:puzzle-seq-progress:v1';
 const ORDER_MODE_STORAGE_KEY = 'om:puzzle-order-mode:v1';
 const INCLUDE_ALL_STORAGE_KEY = 'om:puzzle-include-all:v1';
 const ACTIVE_TAB_STORAGE_KEY = 'om:puzzle-active-tab:v1';
+const PUZZLE_ELO_STORAGE_KEY = 'om:puzzle-elo:v1';
+const PUZZLE_RUSH_BEST_STORAGE_KEY = 'om:puzzle-rush-best:v1';
 const MAX_SEQ_PROGRESS_ENTRIES = 50;
 
-function readInitialTab(params: URLSearchParams): 'exercises' | 'find' {
+type PuzzleTab = 'exercises' | 'find' | 'rush';
+
+function readInitialTab(params: URLSearchParams): PuzzleTab {
   const urlTab = params.get('tab');
-  if (urlTab === 'find') return 'find';
-  if (urlTab === 'exercises') return 'exercises';
+  if (urlTab === 'find' || urlTab === 'exercises' || urlTab === 'rush') return urlTab;
   try {
-    return localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) === 'find' ? 'find' : 'exercises';
+    const saved = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    if (saved === 'find' || saved === 'rush') return saved;
+    return 'exercises';
   } catch {
     return 'exercises';
   }
+}
+
+function readSavedPuzzleElo(): number {
+  try {
+    const raw = Number(localStorage.getItem(PUZZLE_ELO_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= 600 && raw <= 3000) return Math.round(raw);
+  } catch {
+    // ignore
+  }
+  return 1500;
+}
+
+function readSavedRushBest(): number {
+  try {
+    const raw = Number(localStorage.getItem(PUZZLE_RUSH_BEST_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= 0) return Math.round(raw);
+  } catch {
+    // ignore
+  }
+  return 0;
+}
+
+function formatTimerClock(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 function readSavedOrderModes(): { exercises: PuzzleOrderMode; find: PuzzleOrderMode } {
@@ -187,7 +227,7 @@ export function PuzzlesPage() {
     [searchParams.get('courseId'), searchParams.get('courseIds')],
   );
 
-  const [tab, setTab] = useState<'exercises' | 'find'>(() => readInitialTab(searchParams));
+  const [tab, setTab] = useState<PuzzleTab>(() => readInitialTab(searchParams));
   const [orderModes, setOrderModes] = useState<{ exercises: PuzzleOrderMode; find: PuzzleOrderMode }>(
     () => readSavedOrderModes(),
   );
@@ -227,12 +267,26 @@ export function PuzzlesPage() {
   const [flaggedMistakeIds, setFlaggedMistakeIds] = useState<Set<string>>(() => new Set());
   const [flaggingTag, setFlaggingTag] = useState(false);
   const [togglingFirstAuto, setTogglingFirstAuto] = useState(false);
+  const [puzzleElo, setPuzzleElo] = useState<number>(() => readSavedPuzzleElo());
+  const [analyzeOpen, setAnalyzeOpen] = useState(false);
+  const [engineDepth, setEngineDepth] = useState(16);
+  const [engineMultiPv, setEngineMultiPv] = useState(2);
+
+  // Puzzle Rush state
+  const [rushStatus, setRushStatus] = useState<'idle' | 'playing' | 'over'>('idle');
+  const [rushTimeLeft, setRushTimeLeft] = useState(180);
+  const [rushStrikes, setRushStrikes] = useState(0);
+  const [rushScore, setRushScore] = useState(0);
+  const [rushBest, setRushBest] = useState<number>(() => readSavedRushBest());
+  const [rushQueue, setRushQueue] = useState<FindTheMovePuzzle[]>([]);
+  const [rushIdx, setRushIdx] = useState(0);
+
   const loadSeqRef = useRef(0);
   const lapsesRef = useRef<Record<string, number>>({});
   const rawLoadedCoursesRef = useRef<Array<RawLoadedCourse | undefined>>([]);
   const includeAllRef = useRef(includeAllChapters);
   includeAllRef.current = includeAllChapters;
-  const orderMode = orderModes[tab];
+  const orderMode = tab === 'exercises' ? orderModes.exercises : orderModes.find;
   const seqRestoredKeyRef = useRef<string>('');
 
   const selectedCourseIdsKey = useMemo(
@@ -430,7 +484,13 @@ export function PuzzlesPage() {
 
   // Restore sequential resume position once data is loaded for current selection
   const currentSeqKey = useMemo(
-    () => buildSeqSelectionKey(tab, selectedCourseIds, selectedChapterIdx, includeAllChapters),
+    () =>
+      buildSeqSelectionKey(
+        tab === 'rush' ? 'find' : tab,
+        selectedCourseIds,
+        selectedChapterIdx,
+        includeAllChapters,
+      ),
     [tab, selectedCourseIds, selectedChapterIdx, includeAllChapters],
   );
 
@@ -489,6 +549,16 @@ export function PuzzlesPage() {
     (courseId: string, cardId: string | null, success: boolean) => {
       const reqSeq = loadSeqRef.current;
       setActionError(null);
+
+      setPuzzleElo((prev) => {
+        const next = Math.min(3000, Math.max(600, prev + (success ? 16 : -16)));
+        try {
+          localStorage.setItem(PUZZLE_ELO_STORAGE_KEY, String(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
 
       // Optimistic local stats + lapses update
       setStats((prev) => {
@@ -780,6 +850,7 @@ export function PuzzlesPage() {
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
+    setAnalyzeOpen(false);
   };
 
   const handlePrevPuzzle = () => {
@@ -972,7 +1043,95 @@ export function PuzzlesPage() {
     }
   }, [activeExercise, togglingFirstAuto]);
 
+  const activeRushPuzzle = tab === 'rush' && rushStatus === 'playing' ? (rushQueue[rushIdx] ?? null) : null;
+
+  // Puzzle Rush 3-minute countdown
+  useEffect(() => {
+    if (tab !== 'rush' || rushStatus !== 'playing') return;
+    const id = window.setInterval(() => {
+      setRushTimeLeft((prev) => {
+        if (prev <= 1) {
+          setRushStatus('over');
+          play('complete');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [tab, rushStatus, play]);
+
+  useEffect(() => {
+    if (rushScore > rushBest) {
+      setRushBest(rushScore);
+      try {
+        localStorage.setItem(PUZZLE_RUSH_BEST_STORAGE_KEY, String(rushScore));
+      } catch {
+        // ignore
+      }
+    }
+  }, [rushScore, rushBest]);
+
+  const startPuzzleRush = useCallback(() => {
+    if (findPool.length === 0) return;
+    const shuffled = [...findPool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+    }
+    setRushQueue(shuffled);
+    setRushIdx(0);
+    setRushScore(0);
+    setRushStrikes(0);
+    setRushTimeLeft(180);
+    setRushStatus('playing');
+    setBoardFlipped(false);
+    setFeedback(null);
+  }, [findPool]);
+
+  const handleRushMove = useCallback(
+    (uci: string) => {
+      if (!activeRushPuzzle || rushStatus !== 'playing') return;
+      const uciNorm = normalizeCastlingUci(activeRushPuzzle.positionFen, uci);
+      const expectedNorm = normalizeCastlingUci(
+        activeRushPuzzle.positionFen,
+        activeRushPuzzle.expectedUci,
+      );
+
+      if (uciNorm === expectedNorm || activeRushPuzzle.alternativeUcis.includes(uciNorm)) {
+        play('move');
+        setRushScore((s) => s + 1);
+        setFeedback({ kind: 'info', text: `✓ ${activeRushPuzzle.expectedSan}` });
+        if (rushIdx + 1 >= rushQueue.length) {
+          setRushStatus('over');
+          play('complete');
+        } else {
+          setRushIdx((i) => i + 1);
+        }
+      } else {
+        play('wrong');
+        setWrongFlashKey((k) => k + 1);
+        const nextStrikes = rushStrikes + 1;
+        setRushStrikes(nextStrikes);
+        setFeedback({
+          kind: 'error',
+          text: `Strike ${nextStrikes}/3 — expected ${activeRushPuzzle.expectedSan}`,
+        });
+        if (nextStrikes >= 3 || rushIdx + 1 >= rushQueue.length) {
+          setRushStatus('over');
+          play('complete');
+        } else {
+          setRushIdx((i) => i + 1);
+        }
+      }
+    },
+    [activeRushPuzzle, rushStatus, rushIdx, rushQueue.length, rushStrikes, play],
+  );
+
   const boardFen = useMemo(() => {
+    if (tab === 'rush' && activeRushPuzzle) {
+      return activeRushPuzzle.positionFen;
+    }
     if (tab === 'exercises' && activeExercise) {
       if (exStepIdx === 0) return activeExercise.startFen;
       return (
@@ -983,9 +1142,23 @@ export function PuzzlesPage() {
       return activeFind.positionFen;
     }
     return 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-  }, [tab, activeExercise, exStepIdx, activeFind]);
+  }, [tab, activeRushPuzzle, activeExercise, exStepIdx, activeFind]);
+
+  const {
+    lines: engineLines,
+    searching: engineSearching,
+    error: engineError,
+  } = useStockfish(
+    solved && tab !== 'rush' && analyzeOpen,
+    boardFen,
+    engineDepth,
+    engineMultiPv,
+  );
 
   const boardLastMove = useMemo((): [string, string] | null => {
+    if (tab === 'rush' && activeRushPuzzle?.lastMoveUci && activeRushPuzzle.lastMoveUci.length >= 4) {
+      return [activeRushPuzzle.lastMoveUci.slice(0, 2), activeRushPuzzle.lastMoveUci.slice(2, 4)];
+    }
     if (tab === 'exercises' && activeExercise && exStepIdx > 0) {
       const prev = activeExercise.solutionPath[exStepIdx - 1];
       if (prev && prev.uci.length >= 4 && !prev.isNullMove) {
@@ -997,7 +1170,7 @@ export function PuzzlesPage() {
       return [activeFind.lastMoveUci.slice(0, 2), activeFind.lastMoveUci.slice(2, 4)];
     }
     return null;
-  }, [tab, activeExercise, exStepIdx, activeFind]);
+  }, [tab, activeRushPuzzle, activeExercise, exStepIdx, activeFind]);
 
   const boardArrows = useMemo<BoardArrow[]>(
     () => (solutionArrow ? [solutionArrow] : []),
@@ -1052,7 +1225,7 @@ export function PuzzlesPage() {
     setSeenFindIds(firstFind ? new Set([firstFind.id]) : new Set());
   };
 
-  const handleTabChange = (nextTab: 'exercises' | 'find') => {
+  const handleTabChange = (nextTab: PuzzleTab) => {
     setTab(nextTab);
     try {
       localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, nextTab);
@@ -1060,8 +1233,8 @@ export function PuzzlesPage() {
       // ignore storage errors
     }
     const nextParams = new URLSearchParams(searchParams);
-    if (nextTab === 'find') {
-      nextParams.set('tab', 'find');
+    if (nextTab === 'find' || nextTab === 'rush') {
+      nextParams.set('tab', nextTab);
     } else {
       nextParams.delete('tab');
     }
@@ -1073,6 +1246,7 @@ export function PuzzlesPage() {
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
+    setAnalyzeOpen(false);
   };
 
   if (loading) {
@@ -1169,6 +1343,7 @@ export function PuzzlesPage() {
 
   const statsBadge = stats ? (
     <Badge tone="neutral" size="sm" className="gap-2 py-1">
+      <span className="font-semibold text-accent-text tabular-nums">Elo {puzzleElo}</span>
       <span className="flex items-center gap-1 font-semibold text-warn-text">
         <Flame className="h-3.5 w-3.5" aria-hidden="true" />
         <span>{stats.currentStreak}</span>
@@ -1184,7 +1359,7 @@ export function PuzzlesPage() {
     <SegmentedControl
       role="tablist"
       aria-label="Puzzle mode"
-      className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto"
+      className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto"
     >
       <button
         type="button"
@@ -1193,7 +1368,7 @@ export function PuzzlesPage() {
         onClick={() => handleTabChange('exercises')}
         className={segmentedItemClasses(tab === 'exercises', 'px-2.5 sm:px-3 py-1.5')}
       >
-        Course Exercises ({exercises.length})
+        Exercises ({exercises.length})
       </button>
       <button
         type="button"
@@ -1202,7 +1377,16 @@ export function PuzzlesPage() {
         onClick={() => handleTabChange('find')}
         className={segmentedItemClasses(tab === 'find', 'px-2.5 sm:px-3 py-1.5')}
       >
-        Find the Move ({findPool.length})
+        Find Move ({findPool.length})
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'rush'}
+        onClick={() => handleTabChange('rush')}
+        className={segmentedItemClasses(tab === 'rush', 'px-2.5 sm:px-3 py-1.5')}
+      >
+        Rush (3m)
       </button>
     </SegmentedControl>
   );
@@ -1303,8 +1487,74 @@ export function PuzzlesPage() {
     </div>
   );
 
+  if (tab === 'rush' && rushStatus !== 'playing') {
+    return (
+      <div className="om-enter space-y-6 style-console:space-y-3">
+        <PageHeader
+          title="Puzzle Rush"
+          description="Solve as many repertoire tactics as you can in 3 minutes (3 strikes allowed)."
+          actions={
+            <div className="flex flex-wrap items-end gap-2">
+              {statsBadge}
+            </div>
+          }
+        />
+
+        {topBannerContent}
+
+        <Panel emphasis="hero" padding="lg" className="mx-auto max-w-xl text-center space-y-5">
+          {rushStatus === 'over' ? (
+            <>
+              <div className="flex items-center justify-center gap-2 text-accent-text">
+                <Trophy className="h-8 w-8" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="om-display text-2xl text-fg">Rush Complete!</h2>
+                <p className="text-sm text-fg-secondary">
+                  {rushStrikes >= 3 ? '3 strikes reached' : rushTimeLeft === 0 ? 'Time expired' : 'Pool cleared'}
+                </p>
+              </div>
+              <StatBand columns={3}>
+                <Stat label="Score" value={rushScore} tone="accent" />
+                <Stat label="Best Score" value={rushBest} tone="warn" />
+                <Stat label="Strikes" value={`${rushStrikes}/3`} />
+              </StatBand>
+              <div className="flex justify-center gap-2">
+                <Button variant="primary" size="md" disabled={findPool.length === 0} onClick={startPuzzleRush}>
+                  <Zap className="h-4 w-4" aria-hidden="true" />
+                  <span>Play Again</span>
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-center text-warn-text">
+                <Zap className="h-8 w-8" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="om-display text-2xl text-fg">3-Minute Puzzle Rush</h2>
+                <p className="text-sm text-fg-secondary">
+                  {findPool.length} positions ready in the current course filter. High score:{' '}
+                  <strong className="text-fg">{rushBest}</strong>.
+                </p>
+              </div>
+              <div className="flex justify-center">
+                <Button variant="primary" size="md" disabled={findPool.length === 0} onClick={startPuzzleRush}>
+                  <Zap className="h-4 w-4" aria-hidden="true" />
+                  <span>Start 3-Minute Rush</span>
+                </Button>
+              </div>
+            </>
+          )}
+        </Panel>
+      </div>
+    );
+  }
+
   const hasActivePuzzle =
-    (tab === 'exercises' && Boolean(activeExercise)) || (tab === 'find' && Boolean(activeFind));
+    (tab === 'exercises' && Boolean(activeExercise)) ||
+    (tab === 'find' && Boolean(activeFind)) ||
+    (tab === 'rush' && Boolean(activeRushPuzzle));
 
   if (!hasActivePuzzle) {
     return (
@@ -1350,16 +1600,26 @@ export function PuzzlesPage() {
   }
 
   const activeChapterTitle =
-    tab === 'exercises' ? activeExercise!.chapterTitle : activeFind!.chapterTitle;
+    tab === 'rush'
+      ? activeRushPuzzle!.chapterTitle
+      : tab === 'exercises'
+        ? activeExercise!.chapterTitle
+        : activeFind!.chapterTitle;
   const activeUserColor =
-    tab === 'exercises' ? activeExercise!.userColor : activeFind!.userColor;
+    tab === 'rush'
+      ? activeRushPuzzle!.userColor
+      : tab === 'exercises'
+        ? activeExercise!.userColor
+        : activeFind!.userColor;
   const activeSideLabel = activeUserColor === 'white' ? 'White' : 'Black';
   const progressText =
-    tab === 'exercises'
-      ? `Exercise ${exerciseIdx + 1} / ${exercises.length}`
-      : orderModes.find === 'sequential'
-        ? `Position ${findSeqIdx + 1} / ${findPool.length}`
-        : `Position ${seenFindIds.size} / ${findPool.length}`;
+    tab === 'rush'
+      ? `Score ${rushScore} · ${formatTimerClock(rushTimeLeft)}`
+      : tab === 'exercises'
+        ? `Exercise ${exerciseIdx + 1} / ${exercises.length}`
+        : orderModes.find === 'sequential'
+          ? `Position ${findSeqIdx + 1} / ${findPool.length}`
+          : `Position ${seenFindIds.size} / ${findPool.length}`;
 
   const promptContent = (
     <>
@@ -1429,21 +1689,75 @@ export function PuzzlesPage() {
       }
       topBanner={topBannerContent}
       board={
-        <ChessBoard
-          fen={boardFen}
-          orientation={orientation}
-          interactive={!solved && (tab !== 'exercises' || isUserTurnInExercise)}
-          lastMove={boardLastMove}
-          arrows={boardArrows}
-          hintSquare={hintSquare}
-          wrongFlashKey={wrongFlashKey}
-          snapbackKey={snapbackKey}
-          maxSizeClassName="max-w-full"
-          onMove={tab === 'exercises' ? handleExerciseMove : handleFindMove}
-        />
+        <div className="flex items-stretch gap-2 w-full justify-center">
+          {solved && tab !== 'rush' && analyzeOpen && (
+            <EvalBar
+              topLine={engineLines[0]}
+              orientation={orientation}
+              enabled={true}
+            />
+          )}
+          <div className="flex-1 min-w-0 max-w-full">
+            <ChessBoard
+              fen={boardFen}
+              orientation={orientation}
+              interactive={
+                tab === 'rush'
+                  ? rushStatus === 'playing'
+                  : !solved && (tab !== 'exercises' || isUserTurnInExercise)
+              }
+              lastMove={boardLastMove}
+              arrows={boardArrows}
+              hintSquare={hintSquare}
+              wrongFlashKey={wrongFlashKey}
+              snapbackKey={snapbackKey}
+              maxSizeClassName="max-w-full"
+              onMove={
+                tab === 'rush'
+                  ? handleRushMove
+                  : tab === 'exercises'
+                    ? handleExerciseMove
+                    : handleFindMove
+              }
+            />
+          </div>
+        </div>
       }
       feedbackStrip={feedbackStripContent}
       actionBar={
+        tab === 'rush' ? (
+          <div className="flex items-center justify-center gap-2">
+            <Badge tone={rushTimeLeft <= 20 ? 'danger' : 'warn'} size="sm">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="tabular-nums font-semibold">{formatTimerClock(rushTimeLeft)}</span>
+            </Badge>
+            <div className="flex items-center gap-1 px-2" aria-label={`Strikes: ${rushStrikes} of 3`}>
+              {[0, 1, 2].map((i) => (
+                <XCircle
+                  key={i}
+                  className={`h-4 w-4 ${i < rushStrikes ? 'text-danger-text' : 'text-fg-muted/35'}`}
+                  aria-hidden="true"
+                />
+              ))}
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setBoardFlipped((v) => !v)}
+              aria-label="Flip board (F)"
+            >
+              <Repeat className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Flip</span>
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setRushStatus('over')}
+            >
+              <span>End Rush</span>
+            </Button>
+          </div>
+        ) : (
         <div className="flex flex-wrap items-center gap-1.5 sm:justify-center sm:gap-2">
           {isSequentialMode && (
             <Button
@@ -1508,6 +1822,17 @@ export function PuzzlesPage() {
               <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
             </Button>
           )}
+          {solved && (
+            <Button
+              variant={analyzeOpen ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => setAnalyzeOpen((v) => !v)}
+              className="px-2 sm:px-3"
+            >
+              <Cpu className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{analyzeOpen ? 'Hide Stockfish' : 'Analyze with Stockfish'}</span>
+            </Button>
+          )}
           <Button
             variant="primary"
             size="sm"
@@ -1520,6 +1845,7 @@ export function PuzzlesPage() {
             <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Button>
         </div>
+        )
       }
       sidePanel={
         <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 p-3.5 style-editorial:px-0 style-console:p-2.5">
@@ -1545,22 +1871,38 @@ export function PuzzlesPage() {
 
             {stats && (
               <StatBand columns={3} compact>
+                <Stat label="Puzzle Elo" value={puzzleElo} tone="accent" />
                 <Stat label="Streak" value={stats.currentStreak} tone="warn" />
                 <Stat
                   label="Accuracy"
                   value={stats.accuracy !== null ? `${stats.accuracy}%` : '—'}
                 />
-                <Stat label="Solved" value={stats.totalSolved} tone="accent" />
               </StatBand>
+            )}
+
+            {solved && tab !== 'rush' && analyzeOpen && (
+              <EnginePanel
+                enabled={analyzeOpen}
+                onToggle={() => setAnalyzeOpen((v) => !v)}
+                depth={engineDepth}
+                onDepthChange={setEngineDepth}
+                multiPv={engineMultiPv}
+                onMultiPvChange={setEngineMultiPv}
+                lines={engineLines}
+                searching={engineSearching}
+                error={engineError}
+              />
             )}
           </div>
 
           <div className="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <Link
               to={
-                tab === 'exercises'
-                  ? `/viewer/${activeExercise!.courseId}?chapterIdx=${activeExercise!.chapterIdx}`
-                  : `/viewer/${activeFind!.courseId}?chapterIdx=${activeFind!.chapterIdx}&nodeId=${encodeURIComponent(activeFind!.nodeId)}`
+                tab === 'rush'
+                  ? `/viewer/${activeRushPuzzle!.courseId}?chapterIdx=${activeRushPuzzle!.chapterIdx}&nodeId=${encodeURIComponent(activeRushPuzzle!.nodeId)}`
+                  : tab === 'exercises'
+                    ? `/viewer/${activeExercise!.courseId}?chapterIdx=${activeExercise!.chapterIdx}`
+                    : `/viewer/${activeFind!.courseId}?chapterIdx=${activeFind!.chapterIdx}&nodeId=${encodeURIComponent(activeFind!.nodeId)}`
               }
               className="inline-flex items-center rounded-chip text-fg-muted hover:text-accent-text transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >

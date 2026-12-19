@@ -17,6 +17,9 @@ import {
   selectTier2CandidatePlies,
   type Tier1PlyCandidate,
 } from '../src/shared/eval';
+import { uciLinesToSan } from '../src/client/hooks/useStockfish';
+import { runGameAnalysisPool } from '../src/client/workers/analysisPool';
+import type { ParsedPlatformGame } from '../src/shared/types';
 
 describe('eval constants', () => {
   it('exports the locked Phase 0.5a/F4/F7/A4 constants', () => {
@@ -170,5 +173,66 @@ describe('F4 selectTier2CandidatePlies', () => {
       maxPliesPerGame: 1,
     });
     expect(customSelected.map((c) => c.ply.ply)).toEqual([12]);
+  });
+});
+
+describe('Performance optimizations (PV SAN cache & book-eval deduplication)', () => {
+  it('reuses cached pvSan when only PV moves beyond ply 8 change', () => {
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const pv9 = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6', 'b5a4', 'g8f6', 'e1g1'];
+    const pv12 = [...pv9, 'f8e7', 'f1e1', 'b7b5'];
+    const cachedSans = ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6'];
+    const prevMap = new Map([[1, { pvUci: pv9, pvSan: cachedSans }]]);
+
+    const result = uciLinesToSan(startFen, [{ pvUci: pv12 }], prevMap, [1]);
+    expect(result[0]).toBe(cachedSans);
+  });
+
+  it('deduplicates repeated opening FEN book-eval requests across games', async () => {
+    const requestedFens: string[][] = [];
+    const makeGame = (id: string, endTime: number): ParsedPlatformGame => ({
+      id,
+      platform: 'lichess',
+      sourceVerified: true,
+      endTime,
+      timeClass: 'blitz',
+      playerColor: 'white',
+      playerElo: 1600,
+      oppElo: 1600,
+      result: 1,
+      expectedScore: 0.5,
+      eco: 'C50',
+      pgn: '1. e4 e5 2. Nf3 Nc6 *',
+      movesUci: ['e2e4', 'e7e5', 'g1f3', 'b8c6'],
+    });
+
+    const memoryCheckpoints: Array<{ gameId: string }> = [];
+    await runGameAnalysisPool({
+      games: [makeGame('g1', 1000), makeGame('g2', 2000)],
+      workerCount: 1,
+      checkpointer: {
+        store: {} as never,
+        flushBatchSize: 10,
+        getCompletedGameIds: async () => new Set<string>(),
+        isGameCompleted: async () => false,
+        recordGame: async (cp) => {
+          memoryCheckpoints.push(cp);
+          return { flushedBatch: null };
+        },
+        flush: async () => null,
+      },
+      fetchBookEvals: async (fens) => {
+        requestedFens.push(fens);
+        return {};
+      },
+      engineRunner: async () => ({
+        lines: [{ multipv: 1, scoreCp: 20, scoreMate: null, pvUci: ['e2e4'] }],
+      }),
+    });
+
+    expect(memoryCheckpoints).toHaveLength(2);
+    // First game fetches the 5 unique FENs; second game has identical opening FENs so 0 extra calls
+    expect(requestedFens).toHaveLength(1);
+    expect(requestedFens[0]).toHaveLength(5);
   });
 });

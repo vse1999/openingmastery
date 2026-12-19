@@ -13,7 +13,7 @@ export interface EngineLine {
   pvSan: string[];
 }
 
-function uciLinesToSan(
+export function uciLinesToSan(
   fen: string,
   items: Array<{ pvUci: string[] }>,
   previousSanByMpv: Map<number, { pvUci: string[]; pvSan: string[] }>,
@@ -23,10 +23,11 @@ function uciLinesToSan(
   return items.map((item, idx) => {
     const mpv = mpvs[idx]!;
     const prev = previousSanByMpv.get(mpv);
+    const prefixLen = Math.min(8, item.pvUci.length);
     if (
       prev &&
-      prev.pvUci.length === item.pvUci.length &&
-      prev.pvUci.every((u, i) => u === item.pvUci[i])
+      Math.min(8, prev.pvUci.length) === prefixLen &&
+      item.pvUci.slice(0, prefixLen).every((u, i) => u === prev.pvUci[i])
     ) {
       return prev.pvSan;
     }

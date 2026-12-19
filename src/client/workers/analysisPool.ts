@@ -184,16 +184,21 @@ class StockfishWorkerSlot {
 
     const hashMb = input.hashMb ?? 16;
     const multiPv = input.multiPv ?? 1;
+    let optionsChanged = false;
 
     if (this.currentHashMb !== hashMb) {
       this.worker.postMessage(`setoption name Hash value ${hashMb}`);
       this.currentHashMb = hashMb;
+      optionsChanged = true;
     }
     if (this.currentMultiPv !== multiPv) {
       this.worker.postMessage(`setoption name MultiPV value ${multiPv}`);
       this.currentMultiPv = multiPv;
+      optionsChanged = true;
     }
-    await this.waitForReadyOk();
+    if (optionsChanged) {
+      await this.waitForReadyOk();
+    }
 
     const isBlackTurn = input.fen.split(' ')[1] === 'b';
     const byMpv = new Map<number, EnginePvLine>();
@@ -398,6 +403,8 @@ export async function runGameAnalysisPool(
   let analyzedCount = 0;
   let mistakesCount = 0;
   let aborted = false;
+  const bookEvalCache = new Map<string, Tier0EvalEntry | null>();
+  const inFlightBookFens = new Map<string, Promise<void>>();
 
   try {
     await runPool(pendingGames, effectiveWorkers, async (game) => {
@@ -432,9 +439,49 @@ export async function runGameAnalysisPool(
 
       let bookEvals: Record<string, Tier0EvalEntry> = {};
       try {
-        const openingFens = positions.filter((p) => p.ply <= 24).map((p) => p.fenKey);
+        const openingFens = Array.from(
+          new Set(positions.filter((p) => p.ply <= 24).map((p) => p.fenKey)),
+        );
         if (openingFens.length > 0) {
-          bookEvals = await fetchBookEvals(openingFens);
+          const pendingPromises: Promise<void>[] = [];
+          const missingFens: string[] = [];
+          for (const fk of openingFens) {
+            if (bookEvalCache.has(fk)) continue;
+            const inflight = inFlightBookFens.get(fk);
+            if (inflight) {
+              pendingPromises.push(inflight);
+            } else {
+              missingFens.push(fk);
+            }
+          }
+
+          if (missingFens.length > 0) {
+            const batchPromise = (async () => {
+              try {
+                const fetched = await fetchBookEvals(missingFens);
+                for (const fk of missingFens) {
+                  bookEvalCache.set(fk, fetched[fk] ?? null);
+                }
+              } finally {
+                for (const fk of missingFens) {
+                  inFlightBookFens.delete(fk);
+                }
+              }
+            })();
+            for (const fk of missingFens) {
+              inFlightBookFens.set(fk, batchPromise);
+            }
+            pendingPromises.push(batchPromise);
+          }
+
+          if (pendingPromises.length > 0) {
+            await Promise.all(pendingPromises);
+          }
+
+          for (const fk of openingFens) {
+            const entry = bookEvalCache.get(fk);
+            if (entry) bookEvals[fk] = entry;
+          }
         }
       } catch {
         bookEvals = {};

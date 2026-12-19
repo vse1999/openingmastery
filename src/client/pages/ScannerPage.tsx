@@ -29,7 +29,7 @@ import {
   type RepertoireReport,
   type TimeClass,
 } from '@shared/types';
-import { api, type MistakeEventPayload } from '../api/client';
+import { api, runPool, type MistakeEventPayload } from '../api/client';
 import { trainingOutbox } from '../api/outbox';
 import {
   compressJsonToGzipBase64,
@@ -106,10 +106,11 @@ function uciToSanFromFenKey(fenKey: string, uci: string | null | undefined): str
 
 function formatDateShort(ms: number): string {
   if (!ms) return 'Never';
-  return new Date(ms).toLocaleDateString(undefined, {
+  const raw = new Date(ms).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
   });
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
 function isAbortError(err: unknown): boolean {
@@ -252,7 +253,7 @@ export function ScannerPage() {
       }
     }
 
-    for (const key of missingKeys) {
+    await runPool(Array.from(missingKeys), 4, async (key) => {
       try {
         const bundle = await api.getScannerBundle<{ games?: ParsedPlatformGame[] }>(key);
         if (Array.isArray(bundle.games)) {
@@ -263,7 +264,7 @@ export function ScannerPage() {
       } catch {
         // Skip unreadable bundle
       }
-    }
+    });
 
     setGamesById(nextMap);
     return {
@@ -288,15 +289,17 @@ export function ScannerPage() {
           return;
         }
 
-        const courseIndices: CourseIndex[] = [];
+        const courseIndices: CourseIndex[] = new Array(userSummaries.length);
         const chaptersByCourse: Record<string, ChapterData[]> = {};
-        const allCards = (await api.getReviewCards()).cards;
-
-        for (const summary of userSummaries) {
-          const idx = await api.getCourseIndex(summary.id);
-          courseIndices.push(idx);
-          chaptersByCourse[summary.id] = await api.loadAllCourseChapters(idx);
-        }
+        const [cardsRes] = await Promise.all([
+          api.getReviewCards(),
+          runPool(userSummaries, 4, async (summary, i) => {
+            const idx = await api.getCourseIndex(summary.id);
+            courseIndices[i] = idx;
+            chaptersByCourse[summary.id] = await api.loadAllCourseChapters(idx);
+          }),
+        ]);
+        const allCards = cardsRes.cards;
 
         const result = await trainingWorkerClient.scanGamesRepertoire({
           courses: courseIndices,
@@ -747,7 +750,6 @@ export function ScannerPage() {
           </span>
 
           <Section
-            index="01"
             title="Linked Accounts & Sync"
             actions={
               <Badge tone="neutral" size="sm">
@@ -946,7 +948,6 @@ export function ScannerPage() {
           </span>
 
           <Section
-            index="02"
             title="Repertoire Deviation"
             actions={
               <SegmentedControl role="tablist" aria-label="Phase 1 Repertoire Findings">
@@ -1153,7 +1154,6 @@ export function ScannerPage() {
           </span>
 
           <Section
-            index="03"
             title="Phase 2 Engine Scanner"
             description="Runs Stockfish in Web Workers (newest games first) to tag tactical & positional mistakes."
             actions={

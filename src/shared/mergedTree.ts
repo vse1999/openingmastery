@@ -1,7 +1,12 @@
 import { INITIAL_FEN } from 'chessops/fen';
 import { normalizeCastlingUci } from './analysis';
 import { normalizeFenKey, stableHash } from './hash';
-import { exportChapterToPgn } from './pgn';
+import {
+  cleanCommentText,
+  exportChapterToPgn,
+  fixMojibake,
+  isChapterEffectivelyExercise,
+} from './pgn';
 import type {
   BoardArrow,
   BoardHighlight,
@@ -57,7 +62,7 @@ function getEffectiveText(
   editedText: string | undefined,
 ): string {
   if (editedText !== undefined) return editedText.trim();
-  return rawList.join(' ').trim();
+  return cleanCommentText(rawList.join(' '));
 }
 
 function addUniqueArrow(target: BoardArrow[], arrow: BoardArrow): void {
@@ -124,12 +129,25 @@ export function buildMergedCourseTree(
     chapterCount: 0,
   });
 
+  const childByUciMap = new WeakMap<CourseNode, Map<string, CourseNode>>();
+  const getChildMap = (parent: CourseNode): Map<string, CourseNode> => {
+    let map = childByUciMap.get(parent);
+    if (!map) {
+      map = new Map<string, CourseNode>();
+      for (const c of parent.children) {
+        map.set(normalizeCastlingUci(parent.fen, c.uci), c);
+      }
+      childByUciMap.set(parent, map);
+    }
+    return map;
+  };
+
   let includedChapterCount = 0;
   let skippedExerciseCount = 0;
   let skippedCustomFenCount = 0;
 
   for (const ch of chapters) {
-    if (ch.isExercise) {
+    if (isChapterEffectivelyExercise(ch)) {
       skippedExerciseCount++;
       continue;
     }
@@ -139,12 +157,12 @@ export function buildMergedCourseTree(
     }
 
     includedChapterCount++;
-    const chapterTitle = chapterTitles?.[ch.idx] ?? ch.title;
+    const chapterTitle = fixMojibake(chapterTitles?.[ch.idx] ?? ch.title);
 
     const rootMeta = metaByNodeId.get(rootId)!;
     const rootComment = getEffectiveText(ch.root.comments, nodeEdits[ch.root.id]);
     const rootPreComment =
-      nodeEdits[ch.root.id] === undefined ? ch.root.preComments.join(' ').trim() : '';
+      nodeEdits[ch.root.id] === undefined ? cleanCommentText(ch.root.preComments.join(' ')) : '';
 
     if (
       !rootMeta.sources.some(
@@ -173,11 +191,10 @@ export function buildMergedCourseTree(
         const nextPath = [...uciPath, normUci];
         const comment = getEffectiveText(srcChild.comments, nodeEdits[srcChild.id]);
         const preComment =
-          nodeEdits[srcChild.id] === undefined ? srcChild.preComments.join(' ').trim() : '';
+          nodeEdits[srcChild.id] === undefined ? cleanCommentText(srcChild.preComments.join(' ')) : '';
 
-        let dstChild = dstParent.children.find(
-          (c) => normalizeCastlingUci(dstParent.fen, c.uci) === normUci,
-        );
+        const childMap = getChildMap(dstParent);
+        let dstChild = childMap.get(normUci);
 
         if (!dstChild) {
           const id = stableHash(`merged:${courseId}:${nextPath.join(' ')}`);
@@ -198,6 +215,7 @@ export function buildMergedCourseTree(
             children: [],
           };
           dstParent.children.push(dstChild);
+          childMap.set(normUci, dstChild);
           metaByNodeId.set(id, {
             sources: [
               {

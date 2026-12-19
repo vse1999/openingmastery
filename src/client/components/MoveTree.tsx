@@ -19,14 +19,7 @@ interface TreeIndexData {
   deepVariationIds: string[];
   ancestorVariationsById: Map<string, string[]>;
   parentById: Map<string, string | null>;
-}
-
-function countSubtreeMoves(node: CourseNode): number {
-  let count = 0;
-  for (const child of node.children) {
-    count += 1 + countSubtreeMoves(child);
-  }
-  return count;
+  subtreeMoveCountById: Map<string, number>;
 }
 
 function buildTreeIndexData(root: CourseNode): TreeIndexData {
@@ -34,10 +27,12 @@ function buildTreeIndexData(root: CourseNode): TreeIndexData {
   const deepVariationIds: string[] = [];
   const ancestorVariationsById = new Map<string, string[]>();
   const parentById = new Map<string, string | null>();
+  const subtreeMoveCountById = new Map<string, number>();
 
-  const dfs = (node: CourseNode, parentId: string | null, activeVarIds: string[], depth: number) => {
+  const dfs = (node: CourseNode, parentId: string | null, activeVarIds: string[], depth: number): number => {
     parentById.set(node.id, parentId);
     ancestorVariationsById.set(node.id, activeVarIds);
+    let subtreeMoves = 0;
     for (let i = 0; i < node.children.length; i++) {
       const child = node.children[i]!;
       if (i > 0) {
@@ -45,15 +40,17 @@ function buildTreeIndexData(root: CourseNode): TreeIndexData {
         if (depth + 1 >= 2) {
           deepVariationIds.push(child.id);
         }
-        dfs(child, node.id, [...activeVarIds, child.id], depth + 1);
+        subtreeMoves += 1 + dfs(child, node.id, [...activeVarIds, child.id], depth + 1);
       } else {
-        dfs(child, node.id, activeVarIds, depth);
+        subtreeMoves += 1 + dfs(child, node.id, activeVarIds, depth);
       }
     }
+    subtreeMoveCountById.set(node.id, subtreeMoves);
+    return subtreeMoves;
   };
 
   dfs(root, null, [], 0);
-  return { allVariationIds, deepVariationIds, ancestorVariationsById, parentById };
+  return { allVariationIds, deepVariationIds, ancestorVariationsById, parentById, subtreeMoveCountById };
 }
 
 function getEffectiveComment(node: CourseNode, nodeEdits: Record<string, string>): string {
@@ -156,6 +153,7 @@ interface LineMovesProps {
   activePathIds: Set<string> | null;
   nodeEdits: Record<string, string>;
   collapsedIds: Set<string>;
+  subtreeMoveCountById: Map<string, number>;
   inlineComments: boolean;
   onSelectNode: (nodeId: string) => void;
   onToggleCollapse: (id: string) => void;
@@ -169,6 +167,7 @@ interface VariationItemProps {
   activePathIds: Set<string> | null;
   nodeEdits: Record<string, string>;
   collapsedIds: Set<string>;
+  subtreeMoveCountById: Map<string, number>;
   inlineComments: boolean;
   onSelectNode: (nodeId: string) => void;
   onToggleCollapse: (id: string) => void;
@@ -182,6 +181,7 @@ const VariationItem = memo(function VariationItem({
   activePathIds,
   nodeEdits,
   collapsedIds,
+  subtreeMoveCountById,
   inlineComments,
   onSelectNode,
   onToggleCollapse,
@@ -238,7 +238,7 @@ const VariationItem = memo(function VariationItem({
           onClick={() => onToggleCollapse(variation.id)}
           className="ml-1 inline-flex items-center rounded border border-border bg-surface-control px-1.5 py-0.5 text-[11px] text-fg-muted hover:text-fg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
-          +{countSubtreeMoves(variation)} moves
+          +{subtreeMoveCountById.get(variation.id) ?? 0} moves
         </button>
       )}
       {!collapsed && (
@@ -250,6 +250,7 @@ const VariationItem = memo(function VariationItem({
           activePathIds={activePathIds}
           nodeEdits={nodeEdits}
           collapsedIds={collapsedIds}
+          subtreeMoveCountById={subtreeMoveCountById}
           inlineComments={inlineComments}
           onSelectNode={onSelectNode}
           onToggleCollapse={onToggleCollapse}
@@ -267,6 +268,7 @@ const LineMoves = memo(function LineMoves({
   activePathIds,
   nodeEdits,
   collapsedIds,
+  subtreeMoveCountById,
   inlineComments,
   onSelectNode,
   onToggleCollapse,
@@ -338,6 +340,7 @@ const LineMoves = memo(function LineMoves({
                 activePathIds={inActiveBranch ? activePathIds : null}
                 nodeEdits={nodeEdits}
                 collapsedIds={collapsedIds}
+                subtreeMoveCountById={subtreeMoveCountById}
                 inlineComments={inlineComments}
                 onSelectNode={onSelectNode}
                 onToggleCollapse={onToggleCollapse}
@@ -364,7 +367,7 @@ export const MoveTree = memo(function MoveTree({
   defaultCollapsed = false,
   onSelectNode,
 }: MoveTreeProps) {
-  const { allVariationIds, deepVariationIds, ancestorVariationsById, parentById } = useMemo(
+  const { allVariationIds, deepVariationIds, ancestorVariationsById, parentById, subtreeMoveCountById } = useMemo(
     () => buildTreeIndexData(root),
     [root],
   );
@@ -532,6 +535,7 @@ export const MoveTree = memo(function MoveTree({
             activePathIds={activePathIds}
             nodeEdits={nodeEdits}
             collapsedIds={collapsedIds}
+            subtreeMoveCountById={subtreeMoveCountById}
             inlineComments={inlineComments}
             onSelectNode={onSelectNode}
             onToggleCollapse={toggleCollapse}

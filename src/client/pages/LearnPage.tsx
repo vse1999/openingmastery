@@ -36,6 +36,7 @@ import { trainingWorkerClient } from '../workers/trainingWorkerClient';
 import { ChapterNavigator, type ChapterNavigatorProgress } from '../components/ChapterNavigator';
 import { ChessBoard } from '../components/ChessBoard';
 import { MoveNoteCard } from '../components/MoveNoteCard';
+import type { CommentLineStep } from '@shared/commentLines';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
@@ -101,6 +102,10 @@ export function LearnPage() {
   const [error, setError] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<'line' | 'chapters'>('line');
   const [chaptersSheetOpen, setChaptersSheetOpen] = useState(false);
+  const [commentPreview, setCommentPreview] = useState<{
+    steps: CommentLineStep[];
+    stepIndex: number;
+  } | null>(null);
 
   const loadSeqRef = useRef(0);
 
@@ -395,6 +400,10 @@ export function LearnPage() {
     optimisticCommit: true,
     paused: isLoadingPage || Boolean(error),
   });
+
+  useEffect(() => {
+    setCommentPreview(null);
+  }, [session.currentNode?.id, session.stepIdx, session.phase]);
 
   const handleMarkKnown = useCallback(async () => {
     if (!selectedCourseId || !session.currentLine || !session.currentItem || lineActionPending) return;
@@ -728,19 +737,90 @@ export function LearnPage() {
 
   const showRecallStrip = Boolean(session.feedback) || hasActiveRecallNote;
 
+  const currentParentNode =
+    session.stepIdx > 0
+      ? session.stepIdx === 1
+        ? currentLine.rootNode
+        : (currentLine.nodes[session.stepIdx - 2] ?? null)
+      : null;
+
+  const previewStep = commentPreview
+    ? (commentPreview.steps[commentPreview.stepIndex] ?? null)
+    : null;
+  const previewLastMove: [string, string] | null =
+    previewStep && previewStep.uci.length >= 4 && !previewStep.isNullMove
+      ? [previewStep.uci.slice(0, 2), previewStep.uci.slice(2, 4)]
+      : null;
+  const previewBanner =
+    commentPreview && previewStep ? (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-info-text/35 bg-info-text/10 px-2 py-1 text-[11px] text-info-text">
+        <span className="font-medium truncate">
+          Previewing {previewStep.isWhite ? `${previewStep.fullmove}.` : `${previewStep.fullmove}...`}
+          {previewStep.san} ({commentPreview.stepIndex + 1}/{commentPreview.steps.length})
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex <= 0}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p,
+              )
+            }
+            aria-label="Previous preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &lt;
+          </button>
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex >= commentPreview.steps.length - 1}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+              )
+            }
+            aria-label="Next preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &gt;
+          </button>
+          <button
+            type="button"
+            onClick={() => setCommentPreview(null)}
+            className="rounded bg-surface/70 px-1.5 py-0.5 font-medium hover:bg-surface cursor-pointer"
+          >
+            Back to move
+          </button>
+        </div>
+      </div>
+    ) : undefined;
+
+  const displayedBoardFen = previewStep ? previewStep.fen : currentNode.fen;
+  const displayedBoardLastMove = previewStep ? previewLastMove : session.lastMove;
+  const displayedBoardInteractive = previewStep
+    ? false
+    : session.phase === 'recall' && session.isUserNext && !session.saving;
+
   // Single, non-duplicated note & feedback strip directly under the board on mobile,
   // and at the top of the right column beside the board on desktop
   const feedbackStrip =
     session.phase === 'show' ? (
       <MoveNoteCard
         node={currentNode}
+        parentNode={currentParentNode}
         startFen={currentLine.startFen}
         editedComment={nodeEdits[currentNode.id]}
+        activeFen={displayedBoardFen}
         variant="show"
         editable={true}
         embedded={true}
-        bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-[28svh]"
+        bodyMaxHeightClassName="md:max-h-[28svh]"
         emptyMessage="Study this move, then tap the board or press Next Move."
+        previewBanner={previewBanner}
+        onSelectCommentLine={(p) =>
+          setCommentPreview({ steps: p.steps, stepIndex: p.stepIndex })
+        }
         onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
       />
     ) : showRecallStrip ? (
@@ -753,12 +833,18 @@ export function LearnPage() {
         {currentNode.ply > 0 && (
           <MoveNoteCard
             node={currentNode}
+            parentNode={currentParentNode}
             startFen={currentLine.startFen}
             editedComment={nodeEdits[currentNode.id]}
+            activeFen={displayedBoardFen}
             variant="recall"
             editable={true}
             embedded={true}
-            bodyMaxHeightClassName="max-h-[144px] sm:max-h-[175px] md:max-h-[24svh]"
+            bodyMaxHeightClassName="md:max-h-[24svh]"
+            previewBanner={previewBanner}
+            onSelectCommentLine={(p) =>
+              setCommentPreview({ steps: p.steps, stepIndex: p.stepIndex })
+            }
             onSaveNote={(text) => handleSaveNote(currentNode.id, currentLine.chapterIdx, text)}
           />
         )}
@@ -907,7 +993,7 @@ export function LearnPage() {
         className={
           sideTab === 'chapters'
             ? 'md:hidden flex-1 min-h-0 flex flex-col justify-between gap-2.5'
-            : 'min-h-0 flex-1 flex flex-col justify-between gap-2.5 overflow-y-auto'
+            : 'min-h-0 flex-1 flex flex-col justify-between gap-2.5 md:overflow-y-auto'
         }
       >
         <div className="space-y-3">
@@ -1139,18 +1225,20 @@ export function LearnPage() {
         board={
           <div {...(session.phase === 'show' ? showSwipeHandlers : {})}>
             <ChessBoard
-              fen={currentNode.fen}
+              fen={displayedBoardFen}
               orientation={session.orientation}
-              interactive={session.phase === 'recall' && session.isUserNext && !session.saving}
-              lastMove={session.lastMove}
-              arrows={session.arrows}
-              highlights={session.highlights}
-              hintSquare={session.hintSquare}
+              interactive={displayedBoardInteractive}
+              lastMove={displayedBoardLastMove}
+              arrows={previewStep ? [] : session.arrows}
+              highlights={previewStep ? [] : session.highlights}
+              hintSquare={previewStep ? null : session.hintSquare}
               wrongFlashKey={session.wrongFlashKey}
               snapbackKey={session.snapbackKey}
               maxSizeClassName="max-w-full"
               onMove={session.handleMove}
-              onTapBoard={session.phase === 'show' ? session.handleShowNext : undefined}
+              onTapBoard={
+                !previewStep && session.phase === 'show' ? session.handleShowNext : undefined
+              }
             />
           </div>
         }

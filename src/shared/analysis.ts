@@ -150,3 +150,115 @@ export function findNearestCourseNodeId(root: CourseNode, targetNodeId: string):
   }
   return root.id;
 }
+
+export interface CommentVariationStepInput {
+  san: string;
+  uci: string;
+  fen: string;
+  turn: 'w' | 'b';
+  isNullMove: boolean;
+  nags: readonly number[];
+}
+
+export interface InjectCommentVariationResult {
+  root: CourseNode;
+  targetNodeId: string;
+  created: boolean;
+  san: string;
+}
+
+/**
+ * Injects a validated comment line as a scratch variation starting from `anchorNodeId`,
+ * reusing any existing matching child nodes along the prefix, and returns the node ID
+ * for `targetStepIndex`.
+ */
+export function injectCommentVariation(
+  root: CourseNode,
+  anchorNodeId: string,
+  steps: readonly CommentVariationStepInput[],
+  targetStepIndex: number,
+): InjectCommentVariationResult | null {
+  if (steps.length === 0) return null;
+  const anchorPath = findNodePath(root, anchorNodeId, []);
+  if (!anchorPath) return null;
+
+  const targetIdx = Math.max(0, Math.min(targetStepIndex, steps.length - 1));
+  const anchorNode = anchorPath[anchorPath.length - 1]!;
+
+  let current: CourseNode = anchorNode;
+  const matchedIds: string[] = [];
+  let divergeIdx = 0;
+
+  for (; divergeIdx < steps.length; divergeIdx++) {
+    const step = steps[divergeIdx]!;
+    const existing = current.children.find((c) => {
+      if (step.isNullMove) return c.isNullMove;
+      if (c.isNullMove) return false;
+      return normalizeCastlingUci(current.fen, c.uci) === normalizeCastlingUci(current.fen, step.uci);
+    });
+    if (!existing) break;
+    matchedIds.push(existing.id);
+    current = existing;
+  }
+
+  // All steps already exist in the tree — zero cloning needed
+  if (divergeIdx === steps.length) {
+    return {
+      root,
+      targetNodeId: matchedIds[targetIdx]!,
+      created: false,
+      san: steps[targetIdx]!.san,
+    };
+  }
+
+  // Build linked chain of new scratch CourseNode objects from divergeIdx onwards
+  const newNodes: CourseNode[] = [];
+  let parentId = current.id;
+  let parentFen = current.fen;
+  let parentPly = current.ply;
+
+  for (let i = divergeIdx; i < steps.length; i++) {
+    const step = steps[i]!;
+    const normUci = step.isNullMove ? '--' : normalizeCastlingUci(parentFen, step.uci);
+    const id = `${SCRATCH_PREFIX}${parentId}:${normUci || '--'}`;
+    const node: CourseNode = {
+      id,
+      san: step.san,
+      uci: normUci,
+      fen: step.fen,
+      ply: parentPly + 1,
+      turn: step.turn,
+      nags: [...step.nags],
+      preComments: [],
+      comments: [],
+      arrows: [],
+      highlights: [],
+      tquTags: [],
+      isNullMove: step.isNullMove,
+      children: [],
+    };
+    if (newNodes.length > 0) {
+      newNodes[newNodes.length - 1]!.children.push(node);
+    }
+    newNodes.push(node);
+    parentId = id;
+    parentFen = step.fen;
+    parentPly += 1;
+  }
+
+  const divergePath = findNodePath(root, current.id, []);
+  if (!divergePath) return null;
+
+  const nextRoot = cloneWithAppendedChild(root, divergePath, 0, newNodes[0]!);
+  const targetNodeId =
+    targetIdx < matchedIds.length
+      ? matchedIds[targetIdx]!
+      : newNodes[targetIdx - divergeIdx]!.id;
+
+  return {
+    root: nextRoot,
+    targetNodeId,
+    created: true,
+    san: steps[targetIdx]!.san,
+  };
+}

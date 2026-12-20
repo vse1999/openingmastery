@@ -144,8 +144,7 @@ const ROOT_PROMPT_RE =
 const MAX_TRANSITION_CACHE = 20_000;
 
 const FORWARD_CHESS_FEN_BLOCK_RE = /@@StartFEN@@[\s\S]*?@@EndFEN@@/gi;
-const FORWARD_CHESS_MARKER_RE =
-  /@@(?:Start|End)?(?:BlockQuote|Header|Bracket|Bold|Italic|Diagram|FEN|NewLine|Move|Variation)[a-zA-Z]*@@/gi;
+const FORWARD_CHESS_MARKER_RE = /@@[A-Za-z][A-Za-z0-9_-]*@@/g;
 
 /**
  * Strips PGN command tags (`[%mdl 32768]`, `[%eval ...]`, etc.), Forward Chess / Chessable

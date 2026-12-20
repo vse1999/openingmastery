@@ -1,6 +1,7 @@
 import { ArrowRightLeft, Eye, EyeOff, GitBranch, Swords } from 'lucide-react';
 import type { PositionMoveOption } from '@shared/mergedTree';
 import { formatNags } from '@shared/nags';
+import { cleanCommentText } from '@shared/pgn';
 import { formatMoveAtPly } from '@shared/sections';
 import { isUserTurn } from '@shared/training';
 import type { CourseColor, CourseNode } from '@shared/types';
@@ -99,7 +100,7 @@ export function MergedMovesPanel({
         className={
           fillHeight
             ? 'flex-1 min-h-0 overflow-y-auto pr-1 divide-y divide-border border-t border-border'
-            : 'max-h-[45vh] overflow-y-auto pr-1 divide-y divide-border border-t border-border'
+            : 'md:max-h-[45vh] md:overflow-y-auto pr-1 divide-y divide-border border-t border-border'
         }
       >
         {moves.length === 0 ? (
@@ -114,7 +115,7 @@ export function MergedMovesPanel({
           </div>
         ) : (
           moves.map((opt) => {
-            const moveLabel = formatMoveAtPly(opt.san, activeNode.ply + 1, activeNode.fen);
+            const moveLabel = formatMoveAtPly(opt.san, 1, activeNode.fen);
             const nagStr = formatNags(opt.nags);
             const shownChapters = opt.chapters.slice(0, 2);
             const extraCount = opt.chapters.length - shownChapters.length;
@@ -162,7 +163,9 @@ export function MergedMovesPanel({
                 </div>
 
                 {opt.commentPreview && (
-                  <p className="mt-1 text-xs text-fg-muted truncate">{opt.commentPreview}</p>
+                  <p className="mt-1 text-xs text-fg-muted truncate">
+                    {cleanCommentText(opt.commentPreview)}
+                  </p>
                 )}
 
                 {shownChapters.length > 0 && (

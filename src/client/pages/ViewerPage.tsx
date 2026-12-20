@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   findNearestCourseNodeId,
+  injectCommentVariation,
   isScratchNodeId,
   normalizeCastlingUci,
   playAnalysisMove,
@@ -61,6 +62,7 @@ import { ExplorerPanel } from '../components/ExplorerPanel';
 import { MergedMovesPanel } from '../components/MergedMovesPanel';
 import { MoveNoteCard } from '../components/MoveNoteCard';
 import { MoveTree } from '../components/MoveTree';
+import type { CommentLineSelectPayload } from '../components/CommentText';
 import { TreePracticePanel } from '../components/TreePracticePanel';
 import {
   BoardFrame,
@@ -181,6 +183,7 @@ export function ViewerPage() {
   const [chapter, setChapter] = useState<ChapterData | null>(null);
   const [workingRoot, setWorkingRoot] = useState<CourseNode | null>(null);
   const [hasScratchMoves, setHasScratchMoves] = useState(false);
+  const [commentOriginNodeId, setCommentOriginNodeId] = useState<string | null>(null);
   const [nodeEdits, setNodeEdits] = useState<Record<string, string>>({});
   const [activeNodeId, setActiveNodeId] = useState<string>('');
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
@@ -241,6 +244,7 @@ export function ViewerPage() {
         setChapter(res.chapter);
         setWorkingRoot(res.chapter.root);
         setHasScratchMoves(false);
+        setCommentOriginNodeId(null);
         setNodeEdits(res.nodeEdits);
 
         if (targetNodeId && treeContainsNode(res.chapter.root, targetNodeId)) {
@@ -379,6 +383,9 @@ export function ViewerPage() {
     (nodeId: string, sound = true) => {
       const entry = nodeMap.get(nodeId);
       if (!entry) return;
+      if (!isScratchNodeId(nodeId)) {
+        setCommentOriginNodeId(null);
+      }
       if (isMergedMode) {
         setMergedActiveNodeId(nodeId);
       } else {
@@ -391,6 +398,43 @@ export function ViewerPage() {
       }
     },
     [nodeMap, play, isMergedMode],
+  );
+
+  const handlePlayCommentLine = useCallback(
+    (payload: CommentLineSelectPayload) => {
+      if (!effectiveRoot) return;
+      const result = injectCommentVariation(
+        effectiveRoot,
+        payload.anchorNodeId,
+        payload.steps,
+        payload.stepIndex,
+      );
+      if (!result) return;
+      if (isMergedMode) {
+        if (result.created) {
+          setMergedWorkingRoot(result.root);
+          setHasScratchMoves(true);
+        } else if (isScratchNodeId(result.targetNodeId)) {
+          setHasScratchMoves(true);
+        }
+        setMergedActiveNodeId(result.targetNodeId);
+      } else {
+        if (result.created) {
+          setWorkingRoot(result.root);
+          setHasScratchMoves(true);
+        } else if (isScratchNodeId(result.targetNodeId)) {
+          setHasScratchMoves(true);
+        }
+        setActiveNodeId(result.targetNodeId);
+      }
+      setCommentOriginNodeId(
+        isScratchNodeId(result.targetNodeId) ? payload.originNodeId : null,
+      );
+      if (result.san.includes('+') || result.san.includes('#')) play('check');
+      else if (result.san.includes('x')) play('capture');
+      else play('move');
+    },
+    [effectiveRoot, isMergedMode, play],
   );
 
   const goStart = useCallback(() => {
@@ -559,12 +603,14 @@ export function ViewerPage() {
 
   const handleBackToCourse = useCallback(() => {
     if (!effectiveRoot) return;
+    setCommentOriginNodeId(null);
     const targetId = findNearestCourseNodeId(effectiveRoot, currentTreeActiveId);
     selectNode(targetId, false);
   }, [effectiveRoot, currentTreeActiveId, selectNode]);
 
   const handleClearAnalysis = useCallback(() => {
     if (!effectiveRoot) return;
+    setCommentOriginNodeId(null);
     const targetId = findNearestCourseNodeId(effectiveRoot, currentTreeActiveId);
     if (isMergedMode) {
       if (!merged.mergedTree) return;
@@ -989,6 +1035,23 @@ export function ViewerPage() {
     if (!src) return undefined;
     return merged.allNodeEdits[src.originalNodeId];
   }, [isMergedMode, activeNode, merged.mergedTree, merged.allNodeEdits]);
+
+  const commentOriginEntry = useMemo(
+    () => (commentOriginNodeId ? (nodeMap.get(commentOriginNodeId) ?? null) : null),
+    [commentOriginNodeId, nodeMap],
+  );
+
+  const commentOriginEditedComment = useMemo(() => {
+    if (!commentOriginEntry) return undefined;
+    if (!isMergedMode) return nodeEdits[commentOriginEntry.node.id];
+    const src = merged.mergedTree?.metaByNodeId.get(commentOriginEntry.node.id)?.sources[0];
+    return src ? merged.allNodeEdits[src.originalNodeId] : undefined;
+  }, [commentOriginEntry, isMergedMode, nodeEdits, merged.mergedTree, merged.allNodeEdits]);
+
+  const handleReturnToCommentOrigin = useCallback(() => {
+    if (!commentOriginNodeId) return;
+    selectNode(commentOriginNodeId, false);
+  }, [commentOriginNodeId, selectNode]);
 
   const activeChapterAvgDepth = useMemo(() => {
     if (!chapter) return null;
@@ -1545,19 +1608,21 @@ export function ViewerPage() {
           <Panel
             emphasis="default"
             padding="none"
-            className="md:col-start-2 md:row-start-1 min-h-0 flex flex-col divide-y divide-border overflow-hidden"
+            className="md:col-start-2 md:row-start-1 min-w-0 min-h-0 flex flex-col divide-y divide-border overflow-hidden"
           >
             {activeNode && (
               <div className="p-3 style-editorial:px-0 style-console:p-2.5 shrink-0">
                 <MoveNoteCard
                   node={activeNode}
+                  parentNode={activeEntry?.parent ?? null}
                   startFen={merged.mergedTree.root.fen}
                   editedComment={activeMergedEdit}
+                  activeFen={activeFen}
                   isScratch={false}
                   variant="recall"
                   editable={false}
                   embedded={true}
-                  bodyMaxHeightClassName="max-h-[136px] sm:max-h-[170px] md:max-h-[22svh]"
+                  bodyMaxHeightClassName="md:max-h-[22svh]"
                 />
               </div>
             )}
@@ -1597,17 +1662,16 @@ export function ViewerPage() {
             as="section"
             emphasis="default"
             padding="none"
-            className="md:col-start-2 md:row-start-1 lg:col-start-3 min-h-0 flex flex-col divide-y divide-border overflow-hidden"
+            className="md:col-start-2 md:row-start-1 lg:col-start-3 min-w-0 min-h-0 flex flex-col divide-y divide-border overflow-hidden"
           >
             {activeNode && (
-              <div
-                className="p-3 style-editorial:px-0 style-console:p-2.5 shrink-0"
-                {...swipeHandlers}
-              >
+              <div className="p-3 style-editorial:px-0 style-console:p-2.5 shrink-0">
                 <MoveNoteCard
                   node={activeNode}
+                  parentNode={activeEntry?.parent ?? null}
                   startFen={isMergedMode ? merged.mergedTree?.root.fen : chapter.startFen}
                   editedComment={isMergedMode ? activeMergedEdit : nodeEdits[activeNode.id]}
+                  activeFen={activeFen}
                   isScratch={isScratchNodeId(activeNode.id)}
                   variant="study"
                   embedded={true}
@@ -1615,13 +1679,18 @@ export function ViewerPage() {
                     !isMergedMode ||
                     Boolean(merged.mergedTree?.metaByNodeId.get(activeNode.id)?.sources.length)
                   }
-                  bodyMaxHeightClassName="max-h-[144px] sm:max-h-[180px] md:max-h-[24svh]"
+                  bodyMaxHeightClassName="md:max-h-[24svh]"
                   onSaveNote={handleSaveNote}
+                  onSelectCommentLine={handlePlayCommentLine}
+                  commentOriginNode={commentOriginEntry?.node ?? null}
+                  commentOriginParentNode={commentOriginEntry?.parent ?? null}
+                  commentOriginEditedComment={commentOriginEditedComment}
+                  onReturnToOrigin={handleReturnToCommentOrigin}
                 />
               </div>
             )}
 
-            <div className="flex-1 min-h-0 flex flex-col p-3 style-editorial:px-0 style-console:p-2.5 gap-2.5">
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-3 style-editorial:px-0 style-console:p-2.5 gap-2.5">
               <SegmentedControl
                 role="tablist"
                 aria-label="Study tools"
@@ -1670,7 +1739,7 @@ export function ViewerPage() {
                 </button>
               </SegmentedControl>
 
-              <div className="flex-1 min-h-0 max-h-[45svh] lg:max-h-none overflow-y-auto pr-1">
+              <div className="min-w-0 overflow-x-clip md:max-h-[65svh] md:overflow-y-auto md:overflow-x-hidden md:pr-1 lg:flex-1 lg:min-h-0 lg:max-h-none">
                 {isMergedMode && rightTab === 'next' && merged.mergedTree && activeNode && (
                   <div className="lg:hidden">
                     <MergedMovesPanel
@@ -1702,7 +1771,9 @@ export function ViewerPage() {
                 {(rightTab === 'moves' || (isMergedMode && rightTab === 'next')) && (
                   <div
                     className={
-                      rightTab === 'next' ? 'hidden lg:block space-y-2.5' : 'space-y-2.5'
+                      rightTab === 'next'
+                        ? 'hidden lg:block min-w-0 space-y-2.5'
+                        : 'min-w-0 space-y-2.5'
                     }
                   >
                     {(hasScratchMoves || isScratchNodeId(currentTreeActiveId)) && (
@@ -1750,7 +1821,12 @@ export function ViewerPage() {
                       </FeedbackBanner>
                     )}
 
-                    {!isMergedMode && activeNode && !isScratchNodeId(activeNode.id) && (
+                    {!isMergedMode &&
+                      activeNode &&
+                      !isScratchNodeId(activeNode.id) &&
+                      (activeNode.ply > 0 ||
+                        Boolean(drawnShapes) ||
+                        transpositionMatches.length > 1) && (
                       <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-border bg-surface-subtle/60 px-2 py-1.5 text-xs">
                         <div className="flex flex-wrap items-center gap-1">
                           {activeNode.ply > 0 && activeEntry?.parent && activeEntry.parent.children[0]?.id !== activeNode.id && (
@@ -1866,9 +1942,11 @@ export function ViewerPage() {
                         root={effectiveRoot}
                         startFen={isMergedMode ? merged.mergedTree?.root.fen : chapter.startFen}
                         activeNodeId={currentTreeActiveId}
+                        activeFen={activeFen}
                         nodeEdits={isMergedMode ? {} : nodeEdits}
                         defaultCollapsed={isMergedMode}
                         onSelectNode={handleSelectMoveNode}
+                        onSelectCommentLine={handlePlayCommentLine}
                       />
                     ) : null}
                   </div>

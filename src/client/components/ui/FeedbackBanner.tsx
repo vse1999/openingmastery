@@ -46,7 +46,7 @@ export function FeedbackBanner({
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
       className={[
-        'flex items-center justify-between gap-2.5 border',
+        'flex flex-wrap items-center justify-between gap-2 border',
         compact
           ? 'rounded-control px-3 py-2 text-xs'
           : 'rounded-inset px-4 py-3 text-sm style-console:text-xs style-console:py-2',
@@ -60,7 +60,9 @@ export function FeedbackBanner({
         {!hideIcon ? <Icon aria-hidden="true" className="h-4 w-4 shrink-0" /> : null}
         <div className="min-w-0 leading-snug">{children}</div>
       </div>
-      {action ? <div className="shrink-0">{action}</div> : null}
+      {action ? (
+        <div className="min-w-0 max-w-full flex flex-wrap items-center gap-1.5">{action}</div>
+      ) : null}
     </div>
   );
 }

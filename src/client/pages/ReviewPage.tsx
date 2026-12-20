@@ -27,6 +27,7 @@ import {
 } from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
 import { MoveNoteCard } from '../components/MoveNoteCard';
+import type { CommentLineStep } from '@shared/commentLines';
 import { SyncStatusPill } from '../components/SyncStatusPill';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
@@ -90,6 +91,10 @@ export function ReviewPage() {
     cards: CardRatingPayload[];
     overridden?: number;
   } | null>(null);
+  const [commentPreview, setCommentPreview] = useState<{
+    steps: CommentLineStep[];
+    stepIndex: number;
+  } | null>(null);
 
   const loadSeqRef = useRef(0);
 
@@ -123,7 +128,7 @@ export function ReviewPage() {
           ? courseRes.courses
           : courseRes.courses.filter((c) => c.id === selectedCourseId);
 
-      if (!isDrillMode) {
+      if (!isDrillMode && !isLeechesMode) {
         const minDueByCourse = new Map<string, number>();
         for (const card of cardRes.cards) {
           if (card.due <= nowMs) {
@@ -136,6 +141,14 @@ export function ReviewPage() {
         targetCourses = targetCourses
           .filter((c) => minDueByCourse.has(c.id))
           .sort((a, b) => (minDueByCourse.get(a.id) ?? 0) - (minDueByCourse.get(b.id) ?? 0));
+      } else if (isLeechesMode) {
+        const leechCourseIds = new Set<string>();
+        for (const card of cardRes.cards) {
+          if (card.lapses >= 4) {
+            leechCourseIds.add(card.courseId);
+          }
+        }
+        targetCourses = targetCourses.filter((c) => leechCourseIds.has(c.id));
       }
 
       if (targetCourses.length === 0) {
@@ -363,6 +376,10 @@ export function ReviewPage() {
     optimisticCommit: true,
     paused: loading || Boolean(error),
   });
+
+  useEffect(() => {
+    setCommentPreview(null);
+  }, [session.currentNode?.id, session.stepIdx, session.phase]);
 
   // Blitz timer countdown
   const { handleHint } = session;
@@ -700,7 +717,77 @@ export function ReviewPage() {
     </div>
   );
 
-  const hasFeedbackContent = Boolean(session.feedback) || currentNode.ply > 0;
+  const hasRecallNote =
+    currentNode.ply > 0 &&
+    Boolean(
+      currentNode.comments.join(' ').trim() || currentNode.preComments.join(' ').trim(),
+    );
+  const hasFeedbackContent = Boolean(session.feedback) || hasRecallNote;
+
+  const currentParentNode =
+    session.stepIdx > 0
+      ? session.stepIdx === 1
+        ? currentLine.rootNode
+        : (currentLine.nodes[session.stepIdx - 2] ?? null)
+      : null;
+
+  const previewStep = commentPreview
+    ? (commentPreview.steps[commentPreview.stepIndex] ?? null)
+    : null;
+  const previewLastMove: [string, string] | null =
+    previewStep && previewStep.uci.length >= 4 && !previewStep.isNullMove
+      ? [previewStep.uci.slice(0, 2), previewStep.uci.slice(2, 4)]
+      : null;
+  const previewBanner =
+    commentPreview && previewStep ? (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-info-text/35 bg-info-text/10 px-2 py-1 text-[11px] text-info-text">
+        <span className="font-medium truncate">
+          Previewing {previewStep.isWhite ? `${previewStep.fullmove}.` : `${previewStep.fullmove}...`}
+          {previewStep.san} ({commentPreview.stepIndex + 1}/{commentPreview.steps.length})
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex <= 0}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p,
+              )
+            }
+            aria-label="Previous preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &lt;
+          </button>
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex >= commentPreview.steps.length - 1}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+              )
+            }
+            aria-label="Next preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &gt;
+          </button>
+          <button
+            type="button"
+            onClick={() => setCommentPreview(null)}
+            className="rounded bg-surface/70 px-1.5 py-0.5 font-medium hover:bg-surface cursor-pointer"
+          >
+            Back to move
+          </button>
+        </div>
+      </div>
+    ) : undefined;
+
+  const displayedBoardFen = previewStep ? previewStep.fen : currentNode.fen;
+  const displayedBoardLastMove = previewStep ? previewLastMove : session.lastMove;
+  const displayedBoardInteractive = previewStep
+    ? false
+    : session.isUserNext && !session.saving;
 
   const feedbackStrip = hasFeedbackContent ? (
     <div className="space-y-2">
@@ -709,13 +796,19 @@ export function ReviewPage() {
           {session.feedback.text}
         </FeedbackBanner>
       )}
-      {currentNode.ply > 0 && (
+      {hasRecallNote && (
         <MoveNoteCard
           node={currentNode}
+          parentNode={currentParentNode}
           startFen={currentLine.startFen}
+          activeFen={displayedBoardFen}
           variant="recall"
           embedded={true}
-          bodyMaxHeightClassName="max-h-[136px] sm:max-h-[170px] md:max-h-[24svh]"
+          bodyMaxHeightClassName="md:max-h-[24svh]"
+          previewBanner={previewBanner}
+          onSelectCommentLine={(p) =>
+            setCommentPreview({ steps: p.steps, stepIndex: p.stepIndex })
+          }
         />
       )}
     </div>
@@ -798,7 +891,7 @@ export function ReviewPage() {
 
   const sidePanel = (
     <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 p-3.5 style-editorial:px-0 style-console:p-2.5">
-      <div className="space-y-3 overflow-y-auto min-h-0">
+      <div className="space-y-3 md:overflow-y-auto md:min-h-0">
         <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
           <span className="tabular-nums style-console:om-mono">
             Line {session.queueIdx + 1} / {filteredQueue.length} · Move {session.stepIdx} /{' '}
@@ -941,12 +1034,12 @@ export function ReviewPage() {
       }
       board={
         <ChessBoard
-          fen={currentNode.fen}
+          fen={displayedBoardFen}
           orientation={session.orientation}
-          interactive={session.isUserNext && !session.saving}
-          lastMove={session.lastMove}
-          arrows={session.arrows}
-          hintSquare={session.hintSquare}
+          interactive={displayedBoardInteractive}
+          lastMove={displayedBoardLastMove}
+          arrows={previewStep ? [] : session.arrows}
+          hintSquare={previewStep ? null : session.hintSquare}
           wrongFlashKey={session.wrongFlashKey}
           snapbackKey={session.snapbackKey}
           maxSizeClassName="max-w-full"

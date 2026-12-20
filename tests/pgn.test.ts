@@ -237,7 +237,7 @@ describe('PGN decoding & parsing', () => {
 
     expect(
       cleanCommentText(
-        '@@StartBlockQuote@@[%mdl 32768] Think about squares.@@EndBlockQuote@@ @@StartFEN@@8/8/8/8/8/8/8/8 w - - 0 1@@EndFEN@@',
+        '@@StartBlockQuote@@[%mdl 32768] Think about squares.@@EndBlockQuote@@ @@CustomMarker@@ @@StartFEN@@8/8/8/8/8/8/8/8 w - - 0 1@@EndFEN@@',
       ),
     ).toBe('Think about squares.');
 

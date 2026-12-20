@@ -2,16 +2,20 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { isScratchNodeId } from '@shared/analysis';
 import { formatNags } from '@shared/nags';
+import { cleanCommentText } from '@shared/pgn';
 import type { CourseNode } from '@shared/types';
+import { CommentText, type CommentLineSelectPayload } from './CommentText';
 
 interface MoveTreeProps {
   root: CourseNode;
   activeNodeId: string;
+  activeFen?: string | null;
   nodeEdits: Record<string, string>;
   startFen?: string;
   showInlineComments?: boolean;
   defaultCollapsed?: boolean;
   onSelectNode: (nodeId: string) => void;
+  onSelectCommentLine?: (payload: CommentLineSelectPayload) => void;
 }
 
 interface TreeIndexData {
@@ -19,6 +23,7 @@ interface TreeIndexData {
   deepVariationIds: string[];
   ancestorVariationsById: Map<string, string[]>;
   parentById: Map<string, string | null>;
+  nodeById: Map<string, CourseNode>;
   subtreeMoveCountById: Map<string, number>;
 }
 
@@ -27,10 +32,12 @@ function buildTreeIndexData(root: CourseNode): TreeIndexData {
   const deepVariationIds: string[] = [];
   const ancestorVariationsById = new Map<string, string[]>();
   const parentById = new Map<string, string | null>();
+  const nodeById = new Map<string, CourseNode>();
   const subtreeMoveCountById = new Map<string, number>();
 
   const dfs = (node: CourseNode, parentId: string | null, activeVarIds: string[], depth: number): number => {
     parentById.set(node.id, parentId);
+    nodeById.set(node.id, node);
     ancestorVariationsById.set(node.id, activeVarIds);
     let subtreeMoves = 0;
     for (let i = 0; i < node.children.length; i++) {
@@ -50,20 +57,46 @@ function buildTreeIndexData(root: CourseNode): TreeIndexData {
   };
 
   dfs(root, null, [], 0);
-  return { allVariationIds, deepVariationIds, ancestorVariationsById, parentById, subtreeMoveCountById };
+  return {
+    allVariationIds,
+    deepVariationIds,
+    ancestorVariationsById,
+    parentById,
+    nodeById,
+    subtreeMoveCountById,
+  };
 }
 
 function getEffectiveComment(node: CourseNode, nodeEdits: Record<string, string>): string {
   const edited = nodeEdits[node.id];
   if (edited !== undefined) return edited.trim();
-  return node.comments.join(' ').trim();
+  return cleanCommentText(node.comments.join(' '));
+}
+
+function getPreCommentText(node: CourseNode): string {
+  return cleanCommentText(node.preComments.join(' '));
+}
+
+function findScrollableAncestor(el: HTMLElement): HTMLElement | null {
+  let curr = el.parentElement;
+  while (curr) {
+    const style = window.getComputedStyle(curr);
+    if (
+      (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+      curr.scrollHeight > curr.clientHeight
+    ) {
+      return curr;
+    }
+    curr = curr.parentElement;
+  }
+  return null;
 }
 
 function treeHasAnyComment(root: CourseNode, nodeEdits: Record<string, string>): boolean {
   const stack: CourseNode[] = [root];
   while (stack.length > 0) {
     const n = stack.pop()!;
-    if (getEffectiveComment(n, nodeEdits).length > 0 || n.preComments.length > 0) {
+    if (getEffectiveComment(n, nodeEdits).length > 0 || getPreCommentText(n).length > 0) {
       return true;
     }
     for (const child of n.children) {
@@ -147,51 +180,75 @@ const MoveButton = memo(function MoveButton({
 
 interface LineMovesProps {
   node: CourseNode;
+  depth: number;
   forceNum: boolean;
   startTurnOffset: number;
   activeNodeId: string | null;
+  activeFen?: string | null;
   activePathIds: Set<string> | null;
   nodeEdits: Record<string, string>;
   collapsedIds: Set<string>;
+  parentById: Map<string, string | null>;
+  nodeById: Map<string, CourseNode>;
   subtreeMoveCountById: Map<string, number>;
   inlineComments: boolean;
   onSelectNode: (nodeId: string) => void;
+  onSelectCommentLine?: (payload: CommentLineSelectPayload) => void;
   onToggleCollapse: (id: string) => void;
 }
 
 interface VariationItemProps {
   variation: CourseNode;
+  depth: number;
   collapsed: boolean;
   startTurnOffset: number;
   activeNodeId: string | null;
+  activeFen?: string | null;
   activePathIds: Set<string> | null;
   nodeEdits: Record<string, string>;
   collapsedIds: Set<string>;
+  parentById: Map<string, string | null>;
+  nodeById: Map<string, CourseNode>;
   subtreeMoveCountById: Map<string, number>;
   inlineComments: boolean;
   onSelectNode: (nodeId: string) => void;
+  onSelectCommentLine?: (payload: CommentLineSelectPayload) => void;
   onToggleCollapse: (id: string) => void;
+}
+
+function getVariationIndentClass(depth: number): string {
+  if (depth === 0) return 'my-1.5 ml-2 sm:ml-3 border-l pl-2 sm:pl-2.5 space-y-1 min-w-0';
+  if (depth === 1) return 'my-1.5 ml-1.5 sm:ml-3 border-l pl-1.5 sm:pl-2.5 space-y-1 min-w-0';
+  return 'my-1.5 ml-1 sm:ml-2.5 border-l pl-1.5 sm:pl-2 space-y-1 min-w-0';
 }
 
 const VariationItem = memo(function VariationItem({
   variation,
+  depth,
   collapsed,
   startTurnOffset,
   activeNodeId,
+  activeFen,
   activePathIds,
   nodeEdits,
   collapsedIds,
+  parentById,
+  nodeById,
   subtreeMoveCountById,
   inlineComments,
   onSelectNode,
+  onSelectCommentLine,
   onToggleCollapse,
 }: VariationItemProps) {
   const vComment = getEffectiveComment(variation, nodeEdits);
+  const vPreComment = getPreCommentText(variation);
   const vIsEdited = nodeEdits[variation.id] !== undefined && vComment.length > 0;
-  const vHasComment = vComment.length > 0 || variation.preComments.length > 0;
+  const vHasComment = vComment.length > 0 || vPreComment.length > 0;
+  const vParentId = parentById.get(variation.id) ?? null;
+  const vParentNode = vParentId ? nodeById.get(vParentId) ?? null : null;
 
   return (
-    <div className="text-xs leading-relaxed">
+    <div className="min-w-0 max-w-full text-xs leading-relaxed text-left">
       <button
         type="button"
         onClick={() => onToggleCollapse(variation.id)}
@@ -204,10 +261,20 @@ const VariationItem = memo(function VariationItem({
           <ChevronDown className="h-3 w-3" />
         )}
       </button>
-      {inlineComments && variation.preComments.length > 0 && (
-        <span className="mx-1 text-xs italic text-fg-muted">
-          {variation.preComments.join(' ')}
-        </span>
+      {inlineComments && vPreComment && (
+        <div className="my-1 min-w-0 max-w-full rounded-control border-l-2 border-border bg-surface-subtle/40 px-2.5 py-1 text-xs italic leading-relaxed text-fg-muted text-left break-words [overflow-wrap:anywhere]">
+          <CommentText
+            text={vPreComment}
+            anchorNodeId={variation.id}
+            anchorFen={variation.fen}
+            anchorSan={variation.san}
+            parentNodeId={vParentNode?.id ?? null}
+            parentFen={vParentNode?.fen ?? null}
+            activeFen={activeFen}
+            onSelectLine={onSelectCommentLine}
+            compact
+          />
+        </div>
       )}
       <MoveButton
         nodeId={variation.id}
@@ -222,15 +289,25 @@ const VariationItem = memo(function VariationItem({
         onSelectNode={onSelectNode}
       />{' '}
       {inlineComments && !collapsed && vComment && (
-        <span
-          className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
+        <div
+          className={`my-1.5 min-w-0 max-w-full rounded-control border-l-2 px-2.5 py-1.5 text-xs leading-relaxed text-left break-words [overflow-wrap:anywhere] ${
             vIsEdited
-              ? 'bg-accent/15 text-accent-text border border-accent/30'
-              : 'text-fg-muted'
+              ? 'border-l-accent bg-accent/12 text-accent-text'
+              : 'border-l-border-strong bg-surface-subtle/60 text-fg-secondary'
           }`}
         >
-          {vComment}
-        </span>
+          <CommentText
+            text={vComment}
+            anchorNodeId={variation.id}
+            anchorFen={variation.fen}
+            anchorSan={variation.san}
+            parentNodeId={vParentNode?.id ?? null}
+            parentFen={vParentNode?.fen ?? null}
+            activeFen={activeFen}
+            onSelectLine={onSelectCommentLine}
+            compact
+          />
+        </div>
       )}
       {collapsed && variation.children.length > 0 && (
         <button
@@ -244,15 +321,20 @@ const VariationItem = memo(function VariationItem({
       {!collapsed && (
         <LineMoves
           node={variation}
+          depth={depth}
           forceNum={inlineComments && Boolean(vComment)}
           startTurnOffset={startTurnOffset}
           activeNodeId={activeNodeId}
+          activeFen={activeFen}
           activePathIds={activePathIds}
           nodeEdits={nodeEdits}
           collapsedIds={collapsedIds}
+          parentById={parentById}
+          nodeById={nodeById}
           subtreeMoveCountById={subtreeMoveCountById}
           inlineComments={inlineComments}
           onSelectNode={onSelectNode}
+          onSelectCommentLine={onSelectCommentLine}
           onToggleCollapse={onToggleCollapse}
         />
       )}
@@ -262,15 +344,20 @@ const VariationItem = memo(function VariationItem({
 
 const LineMoves = memo(function LineMoves({
   node,
+  depth,
   forceNum,
   startTurnOffset,
   activeNodeId,
+  activeFen,
   activePathIds,
   nodeEdits,
   collapsedIds,
+  parentById,
+  nodeById,
   subtreeMoveCountById,
   inlineComments,
   onSelectNode,
+  onSelectCommentLine,
   onToggleCollapse,
 }: LineMovesProps) {
   if (node.children.length === 0) return null;
@@ -283,15 +370,26 @@ const LineMoves = memo(function LineMoves({
     const main: CourseNode = current.children[0]!;
     const variations = current.children.slice(1);
     const comment = getEffectiveComment(main, nodeEdits);
+    const preComment = getPreCommentText(main);
     const isEdited = nodeEdits[main.id] !== undefined && comment.length > 0;
-    const hasComment = comment.length > 0 || main.preComments.length > 0;
+    const hasComment = comment.length > 0 || preComment.length > 0;
 
     elements.push(
       <span key={main.id} className="inline">
-        {inlineComments && main.preComments.length > 0 && (
-          <span className="mx-1 text-xs italic text-fg-muted">
-            {main.preComments.join(' ')}
-          </span>
+        {inlineComments && preComment && (
+          <div className="my-1 min-w-0 max-w-full rounded-control border-l-2 border-border bg-surface-subtle/40 px-2.5 py-1 text-xs italic leading-relaxed text-fg-muted text-left break-words [overflow-wrap:anywhere]">
+            <CommentText
+              text={preComment}
+              anchorNodeId={main.id}
+              anchorFen={main.fen}
+              anchorSan={main.san}
+              parentNodeId={current.id}
+              parentFen={current.fen}
+              activeFen={activeFen}
+              onSelectLine={onSelectCommentLine}
+              compact
+            />
+          </div>
         )}
         <MoveButton
           nodeId={main.id}
@@ -306,15 +404,25 @@ const LineMoves = memo(function LineMoves({
           onSelectNode={onSelectNode}
         />{' '}
         {inlineComments && comment && (
-          <span
-            className={`mx-1 inline rounded px-1.5 py-0.5 text-xs ${
+          <div
+            className={`my-1.5 min-w-0 max-w-full rounded-control border-l-2 px-2.5 py-1.5 text-xs leading-relaxed text-left break-words [overflow-wrap:anywhere] ${
               isEdited
-                ? 'bg-accent/15 text-accent-text border border-accent/30'
-                : 'text-fg-muted'
+                ? 'border-l-accent bg-accent/12 text-accent-text'
+                : 'border-l-border-strong bg-surface-subtle/60 text-fg-secondary'
             }`}
           >
-            {comment}
-          </span>
+            <CommentText
+              text={comment}
+              anchorNodeId={main.id}
+              anchorFen={main.fen}
+              anchorSan={main.san}
+              parentNodeId={current.id}
+              parentFen={current.fen}
+              activeFen={activeFen}
+              onSelectLine={onSelectCommentLine}
+              compact
+            />
+          </div>
         )}
       </span>,
     );
@@ -325,7 +433,7 @@ const LineMoves = memo(function LineMoves({
         <div
           key={`${main.id}-vars`}
           style={{ contentVisibility: 'auto' }}
-          className={`my-1.5 ml-3 border-l pl-2.5 space-y-1 ${
+          className={`${getVariationIndentClass(depth)} ${
             hasScratchVar ? 'border-info-text/60' : 'border-border-strong'
           }`}
         >
@@ -335,15 +443,20 @@ const LineMoves = memo(function LineMoves({
               <VariationItem
                 key={v.id}
                 variation={v}
+                depth={depth + 1}
                 collapsed={collapsedIds.has(v.id)}
                 startTurnOffset={startTurnOffset}
                 activeNodeId={inActiveBranch ? activeNodeId : null}
+                activeFen={activeFen}
                 activePathIds={inActiveBranch ? activePathIds : null}
                 nodeEdits={nodeEdits}
                 collapsedIds={collapsedIds}
+                parentById={parentById}
+                nodeById={nodeById}
                 subtreeMoveCountById={subtreeMoveCountById}
                 inlineComments={inlineComments}
                 onSelectNode={onSelectNode}
+                onSelectCommentLine={onSelectCommentLine}
                 onToggleCollapse={onToggleCollapse}
               />
             );
@@ -362,16 +475,22 @@ const LineMoves = memo(function LineMoves({
 export const MoveTree = memo(function MoveTree({
   root,
   activeNodeId,
+  activeFen,
   nodeEdits,
   startFen,
   showInlineComments,
   defaultCollapsed = false,
   onSelectNode,
+  onSelectCommentLine,
 }: MoveTreeProps) {
-  const { allVariationIds, deepVariationIds, ancestorVariationsById, parentById, subtreeMoveCountById } = useMemo(
-    () => buildTreeIndexData(root),
-    [root],
-  );
+  const {
+    allVariationIds,
+    deepVariationIds,
+    ancestorVariationsById,
+    parentById,
+    nodeById,
+    subtreeMoveCountById,
+  } = useMemo(() => buildTreeIndexData(root), [root]);
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => {
     if (!defaultCollapsed && allVariationIds.length <= 40) return new Set();
@@ -444,8 +563,9 @@ export const MoveTree = memo(function MoveTree({
 
   useEffect(() => {
     const container = containerRef.current;
-    const scrollParent = container?.parentElement;
-    if (!container || !scrollParent) return;
+    if (!container) return;
+    const scrollParent = findScrollableAncestor(container);
+    if (!scrollParent) return;
     const el = container.querySelector(`[data-node-id="${activeNodeId}"]`);
     if (!(el instanceof HTMLElement)) return;
 
@@ -481,8 +601,8 @@ export const MoveTree = memo(function MoveTree({
   const rootComment = getEffectiveComment(root, nodeEdits);
 
   return (
-    <div ref={containerRef} className="space-y-2 leading-relaxed">
-      <div className="flex items-center justify-between gap-2">
+    <div ref={containerRef} className="min-w-0 max-w-full overflow-x-clip space-y-2 leading-relaxed">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           data-node-id={root.id}
@@ -519,26 +639,38 @@ export const MoveTree = memo(function MoveTree({
       </div>
 
       {inlineComments && rootComment && (
-        <p className="rounded-lg border border-border bg-surface-subtle px-2.5 py-1.5 text-xs text-fg-secondary">
-          {rootComment}
-        </p>
+        <div className="min-w-0 max-w-full rounded-lg border border-border bg-surface-subtle px-2.5 py-1.5 text-xs leading-relaxed text-fg-secondary text-left break-words [overflow-wrap:anywhere]">
+          <CommentText
+            text={rootComment}
+            anchorNodeId={root.id}
+            anchorFen={root.fen}
+            activeFen={activeFen}
+            onSelectLine={onSelectCommentLine}
+            compact
+          />
+        </div>
       )}
 
       {root.children.length === 0 ? (
         <p className="text-xs italic text-fg-muted">Text-only chapter (no moves).</p>
       ) : (
-        <div className="text-sm leading-7">
+        <div className="min-w-0 max-w-full text-sm leading-7 text-left">
           <LineMoves
             node={root}
+            depth={0}
             forceNum={true}
             startTurnOffset={startTurnOffset}
             activeNodeId={activeNodeId}
+            activeFen={activeFen}
             activePathIds={activePathIds}
             nodeEdits={nodeEdits}
             collapsedIds={collapsedIds}
+            parentById={parentById}
+            nodeById={nodeById}
             subtreeMoveCountById={subtreeMoveCountById}
             inlineComments={inlineComments}
             onSelectNode={onSelectNode}
+            onSelectCommentLine={onSelectCommentLine}
             onToggleCollapse={toggleCollapse}
           />
         </div>

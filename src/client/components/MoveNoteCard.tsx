@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
-import { MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowLeft, MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
 import { describeNag, formatNags } from '@shared/nags';
 import { cleanCommentText } from '@shared/pgn';
 import { formatMoveAtPly } from '@shared/sections';
 import type { CourseNode } from '@shared/types';
+import { CommentText, type CommentLineSelectPayload } from './CommentText';
 import { Badge, Button } from './ui';
 
 export interface MoveNoteCardProps {
   node: CourseNode | null;
+  parentNode?: CourseNode | null;
   startFen?: string;
   editedComment?: string;
+  activeFen?: string | null;
   isScratch?: boolean;
   variant?: 'study' | 'show' | 'recall';
   emptyMessage?: string;
@@ -17,21 +20,35 @@ export interface MoveNoteCardProps {
   /** When true, omits outer card box for flush placement inside a unified inspector */
   embedded?: boolean;
   onSaveNote?: (nextComment: string) => Promise<void>;
+  onSelectCommentLine?: (payload: CommentLineSelectPayload) => void;
+  commentOriginNode?: CourseNode | null;
+  commentOriginParentNode?: CourseNode | null;
+  commentOriginEditedComment?: string;
+  onReturnToOrigin?: () => void;
+  previewBanner?: ReactNode;
   bodyMaxHeightClassName?: string;
   className?: string;
 }
 
 export function MoveNoteCard({
   node,
+  parentNode = null,
   startFen,
   editedComment,
+  activeFen,
   isScratch = false,
   variant = 'study',
   emptyMessage = 'No note on this move yet.',
   editable = false,
   embedded = false,
   onSaveNote,
-  bodyMaxHeightClassName = 'max-h-[144px] sm:max-h-[175px] md:max-h-[26svh]',
+  onSelectCommentLine,
+  commentOriginNode = null,
+  commentOriginParentNode = null,
+  commentOriginEditedComment,
+  onReturnToOrigin,
+  previewBanner,
+  bodyMaxHeightClassName = 'md:max-h-[26svh]',
   className = '',
 }: MoveNoteCardProps) {
   const [editing, setEditing] = useState(false);
@@ -91,11 +108,23 @@ export function MoveNoteCard({
     }
   };
 
+  const hasOriginNote = Boolean(isScratch && commentOriginNode);
+  const originEffectiveComment = hasOriginNote
+    ? commentOriginEditedComment !== undefined
+      ? commentOriginEditedComment.trim()
+      : cleanCommentText(commentOriginNode!.comments.join(' '))
+    : '';
+  const originLabel = hasOriginNote
+    ? commentOriginNode!.ply === 0
+      ? 'Overview'
+      : formatMoveAtPly(commentOriginNode!.san, commentOriginNode!.ply, startFen)
+    : '';
+
   return (
     <div
       data-slot="move-note"
       className={[
-        'flex flex-col overflow-hidden text-fg',
+        'flex flex-col min-w-0 overflow-hidden text-fg',
         embedded
           ? `border-l-2 pl-2.5 ${accentBorderClass}`
           : `rounded-inset border border-border border-l-[3px] bg-surface style-editorial:rounded-none style-editorial:border-0 style-editorial:border-l-2 style-editorial:bg-transparent ${accentBorderClass}`,
@@ -131,6 +160,18 @@ export function MoveNoteCard({
           )}
         </div>
 
+        {hasOriginNote && onReturnToOrigin && (
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={onReturnToOrigin}
+            className="min-h-0 px-2 py-0.5 text-xs text-info-text hover:bg-info-text/10"
+          >
+            <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+            <span>Back to {originLabel}</span>
+          </Button>
+        )}
+
         {editable && !isScratch && !editing && onSaveNote && (
           <Button
             variant="ghost"
@@ -149,10 +190,36 @@ export function MoveNoteCard({
 
       {/* Body or Editor */}
       {isScratch ? (
-        <div className={embedded ? 'py-1' : 'px-3.5 py-2.5'}>
-          <p className="text-xs italic text-fg-muted">
-            Exploratory move (not saved to course)
-          </p>
+        <div
+          className={`${
+            embedded ? 'pt-0.5' : 'px-3.5 py-2.5'
+          } min-w-0 min-h-0 overflow-visible md:overflow-y-auto md:overflow-x-hidden md:overscroll-contain space-y-2 ${bodyMaxHeightClassName}`}
+        >
+          {hasOriginNote && commentOriginNode ? (
+            <>
+              <p className="text-[11px] font-medium text-info-text">
+                Exploring comment line from {originLabel}
+              </p>
+              {originEffectiveComment && (
+                <div className="text-sm leading-relaxed text-fg-secondary text-left whitespace-pre-line break-words [overflow-wrap:anywhere] md:pr-1 md:max-w-[68ch]">
+                  <CommentText
+                    text={originEffectiveComment}
+                    anchorNodeId={commentOriginNode.id}
+                    anchorFen={commentOriginNode.fen}
+                    anchorSan={commentOriginNode.san}
+                    parentNodeId={commentOriginParentNode?.id ?? null}
+                    parentFen={commentOriginParentNode?.fen ?? null}
+                    activeFen={activeFen ?? node.fen}
+                    onSelectLine={onSelectCommentLine}
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-xs italic text-fg-muted">
+              Exploratory move (not saved to course)
+            </p>
+          )}
         </div>
       ) : editing ? (
         <div className={`${embedded ? 'pt-1' : 'px-3.5 py-2.5'} space-y-2`}>
@@ -217,19 +284,40 @@ export function MoveNoteCard({
         <div
           className={`${
             embedded ? 'pt-0.5' : 'px-3.5 py-2.5 style-editorial:px-2'
-          } min-h-0 overflow-y-auto overscroll-contain space-y-2 ${bodyMaxHeightClassName}`}
+          } min-w-0 min-h-0 overflow-visible md:overflow-y-auto md:overflow-x-hidden md:overscroll-contain space-y-2 ${bodyMaxHeightClassName}`}
         >
+          {previewBanner}
+
           {preCommentsText && (
-            <div className="rounded-control border border-border bg-surface-subtle px-2.5 py-1.5 text-xs italic leading-relaxed text-fg-muted">
+            <div className="min-w-0 rounded-control border border-border bg-surface-subtle px-2.5 py-1.5 text-xs italic leading-relaxed text-fg-muted text-left break-words [overflow-wrap:anywhere]">
               <span className="font-medium not-italic text-fg-secondary">Idea before move: </span>
-              {preCommentsText}
+              <CommentText
+                text={preCommentsText}
+                anchorNodeId={node.id}
+                anchorFen={node.fen}
+                anchorSan={node.san}
+                parentNodeId={parentNode?.id ?? null}
+                parentFen={parentNode?.fen ?? null}
+                activeFen={activeFen}
+                onSelectLine={onSelectCommentLine}
+                compact
+              />
             </div>
           )}
 
           {effectiveComment ? (
-            <p className="text-sm leading-relaxed text-fg-secondary whitespace-pre-line break-words pr-1 max-w-[68ch]">
-              {effectiveComment}
-            </p>
+            <div className="text-sm leading-relaxed text-fg-secondary text-left whitespace-pre-line break-words [overflow-wrap:anywhere] md:pr-1 md:max-w-[68ch]">
+              <CommentText
+                text={effectiveComment}
+                anchorNodeId={node.id}
+                anchorFen={node.fen}
+                anchorSan={node.san}
+                parentNodeId={parentNode?.id ?? null}
+                parentFen={parentNode?.fen ?? null}
+                activeFen={activeFen}
+                onSelectLine={onSelectCommentLine}
+              />
+            </div>
           ) : (
             !preCommentsText && <p className="text-xs text-fg-muted">{emptyMessage}</p>
           )}

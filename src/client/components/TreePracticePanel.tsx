@@ -318,7 +318,7 @@ export function TreePracticePanel({
       </div>
 
       {/* Current line / Completion details */}
-      <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-2.5">
+      <div className="md:flex-1 md:min-h-0 md:overflow-y-auto md:pr-1 space-y-2.5">
         {state.phase === 'done' ? (
           <div className="rounded-inset bg-surface-subtle/70 p-3 space-y-3">
             <div className="space-y-1">

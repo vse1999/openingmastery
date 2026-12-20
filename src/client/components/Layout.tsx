@@ -140,20 +140,18 @@ function ShellUtilities({
   return (
     <div className="flex items-center gap-1 shrink-0">
       {onOpenShortcuts && (
-        <Button
-          variant="ghost"
-          size={compact ? 'xs' : 'icon'}
-          onClick={onOpenShortcuts}
-          aria-label="Keyboard shortcuts"
-          title="Keyboard shortcuts (?)"
-          className={
-            compact
-              ? 'hidden sm:inline-flex h-6 min-h-0 px-1.5 text-fg-muted'
-              : 'hidden sm:inline-flex text-fg-muted'
-          }
-        >
-          <Keyboard className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} aria-hidden="true" />
-        </Button>
+        <span className="hidden sm:inline-flex">
+          <Button
+            variant="ghost"
+            size={compact ? 'xs' : 'icon'}
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            className={compact ? 'h-6 min-h-0 px-1.5 text-fg-muted' : 'text-fg-muted'}
+          >
+            <Keyboard className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} aria-hidden="true" />
+          </Button>
+        </span>
       )}
       {showMobileSettings && (
         <Link
@@ -234,7 +232,7 @@ function MobileBottomNav({
     return (
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pointer-events-none"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-gradient-to-t from-canvas via-canvas/90 to-transparent px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pointer-events-none"
       >
         <div className="pointer-events-auto mx-auto max-w-md grid grid-cols-5 h-14 rounded-panel border border-border-strong bg-surface/95 backdrop-blur-md shadow-3 px-1">
           {MOBILE_PRIMARY_NAV.map((item) => {
@@ -650,6 +648,7 @@ export function Layout({ children }: { children: ReactNode }) {
             />
           )}
           {moreSheet}
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         </div>
       </FocusModeContext.Provider>
     );

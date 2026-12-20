@@ -139,7 +139,7 @@ trainingRoutes.post('/complete-line', async (c) => {
 });
 
 trainingRoutes.post('/suspend-line', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = suspendLineSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid suspend payload' }, 400);
@@ -150,22 +150,23 @@ trainingRoutes.post('/suspend-line', async (c) => {
     return c.json({ error: 'Course not found' }, 404);
   }
 
+  const progressId = `${courseId}:${lineId}`;
   const suspendedFlag = suspended ? 1 : 0;
   await c.env.DB.prepare(
-    `INSERT INTO line_progress (course_id, line_id, chapter_idx, learned_at, suspended)
-     VALUES (?, ?, ?, 0, ?)
+    `INSERT INTO line_progress (id, course_id, line_id, chapter_idx, learned_at, suspended)
+     VALUES (?, ?, ?, ?, 0, ?)
      ON CONFLICT(course_id, line_id) DO UPDATE SET
        chapter_idx = excluded.chapter_idx,
        suspended = excluded.suspended`,
   )
-    .bind(courseId, lineId, chapterIdx, suspendedFlag)
+    .bind(progressId, courseId, lineId, chapterIdx, suspendedFlag)
     .run();
 
   return c.json({ ok: true });
 });
 
 trainingRoutes.post('/mark-known', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = markKnownSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid mark-known payload' }, 400);
@@ -176,16 +177,17 @@ trainingRoutes.post('/mark-known', async (c) => {
     return c.json({ error: 'Course not found' }, 404);
   }
 
+  const progressId = `${courseId}:${lineId}`;
   const now = Date.now();
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO line_progress (course_id, line_id, chapter_idx, learned_at, suspended)
-       VALUES (?, ?, ?, ?, 0)
+      `INSERT INTO line_progress (id, course_id, line_id, chapter_idx, learned_at, suspended)
+       VALUES (?, ?, ?, ?, ?, 0)
        ON CONFLICT(course_id, line_id) DO UPDATE SET
          chapter_idx = excluded.chapter_idx,
          learned_at = CASE WHEN line_progress.learned_at > 0 THEN line_progress.learned_at ELSE excluded.learned_at END,
          suspended = 0`,
-    ).bind(courseId, lineId, chapterIdx, now),
+    ).bind(progressId, courseId, lineId, chapterIdx, now),
   ];
 
   for (const card of cardList) {
@@ -355,97 +357,6 @@ trainingRoutes.post('/complete-review', async (c) => {
         `INSERT OR IGNORE INTO review_log (id, card_id, course_id, rating, timestamp, mode)
          VALUES (?, ?, ?, ?, ?, 'review')`,
       ).bind(logId, card.id, courseId, card.rating, reviewTs),
-    );
-  }
-
-  for (let i = 0; i < stmts.length; i += 75) {
-    await c.env.DB.batch(stmts.slice(i, i + 75));
-  }
-
-  return c.json({ ok: true, savedCards: cardList.length });
-});
-
-trainingRoutes.post('/suspend-line', async (c) => {
-  const body = await c.req.json();
-  const parsed = suspendLineSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid suspend payload' }, 400);
-  }
-
-  const { courseId, chapterIdx, lineId, suspended } = parsed.data;
-  if (!(await courseExists(c.env.DB, courseId))) {
-    return c.json({ error: 'Course not found' }, 404);
-  }
-
-  const suspendedFlag = suspended ? 1 : 0;
-  await c.env.DB.prepare(
-    `INSERT INTO line_progress (course_id, line_id, chapter_idx, learned_at, suspended)
-     VALUES (?, ?, ?, 0, ?)
-     ON CONFLICT(course_id, line_id) DO UPDATE SET
-       chapter_idx = excluded.chapter_idx,
-       suspended = excluded.suspended`,
-  )
-    .bind(courseId, lineId, chapterIdx, suspendedFlag)
-    .run();
-
-  return c.json({ ok: true });
-});
-
-trainingRoutes.post('/mark-known', async (c) => {
-  const body = await c.req.json();
-  const parsed = markKnownSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid mark-known payload' }, 400);
-  }
-
-  const { courseId, chapterIdx, lineId, cards: cardList } = parsed.data;
-  if (!(await courseExists(c.env.DB, courseId))) {
-    return c.json({ error: 'Course not found' }, 404);
-  }
-
-  const now = Date.now();
-  const stmts: D1PreparedStatement[] = [
-    c.env.DB.prepare(
-      `INSERT INTO line_progress (course_id, line_id, chapter_idx, learned_at, suspended)
-       VALUES (?, ?, ?, ?, 0)
-       ON CONFLICT(course_id, line_id) DO UPDATE SET
-         chapter_idx = excluded.chapter_idx,
-         learned_at = CASE WHEN line_progress.learned_at > 0 THEN line_progress.learned_at ELSE excluded.learned_at END,
-         suspended = 0`,
-    ).bind(courseId, lineId, chapterIdx, now),
-  ];
-
-  for (const card of cardList) {
-    stmts.push(
-      c.env.DB.prepare(
-        `INSERT INTO cards (id, course_id, fen, uci, san, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           due = excluded.due,
-           stability = excluded.stability,
-           difficulty = excluded.difficulty,
-           elapsed_days = excluded.elapsed_days,
-           scheduled_days = excluded.scheduled_days,
-           reps = excluded.reps,
-           lapses = excluded.lapses,
-           state = excluded.state,
-           last_review = excluded.last_review`,
-      ).bind(
-        card.id,
-        courseId,
-        card.fen,
-        card.uci,
-        card.san,
-        card.due,
-        card.stability,
-        card.difficulty,
-        card.elapsedDays,
-        card.scheduledDays,
-        card.reps,
-        card.lapses,
-        card.state,
-        card.lastReview,
-      ),
     );
   }
 

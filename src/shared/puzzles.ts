@@ -151,6 +151,12 @@ function resolveInferredFirstMoveAuto(
   return false;
 }
 
+const BLUNDER_NAGS = new Set([2, 4, 6]); // ?, ??, ?!
+
+function hasBlunderNag(nags: readonly number[]): boolean {
+  return nags.some((n) => BLUNDER_NAGS.has(n));
+}
+
 export function extractExercisePuzzle(
   courseId: string,
   chapter: ChapterData,
@@ -221,6 +227,7 @@ export function extractExercisePuzzle(
     const alts: string[] = [];
     for (const child of parent.children) {
       if (child.isNullMove || !child.uci) continue;
+      if (hasBlunderNag(child.nags)) continue;
       const childNorm = normalizeCastlingUci(parent.fen, child.uci);
       if (childNorm !== expectedNorm && !alts.includes(childNorm)) {
         alts.push(childNorm);
@@ -505,7 +512,10 @@ export function buildFindTheMovePool(
           const isSkippedSetupMove =
             skipFirstMove && parent === ch.root && child === ch.root.children[0];
           const moveTurn: 'white' | 'black' = parent.turn === 'w' ? 'white' : 'black';
-          const isUserMove = !isSkippedSetupMove && (color === 'both' || color === moveTurn);
+          const isUserMove =
+            !isSkippedSetupMove &&
+            !hasBlunderNag(child.nags) &&
+            (color === 'both' || color === moveTurn);
 
           if (isUserMove) {
             const fenKey = normalizeFenKey(parent.fen);

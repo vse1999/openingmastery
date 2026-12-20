@@ -11,7 +11,7 @@ function formatDayLabel(dateStr: string, index: number): string {
   if (index === 0) return 'Today';
   if (index === 1) return 'Tmrw';
   const dt = new Date(`${dateStr}T12:00:00Z`);
-  return dt.toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' });
+  return dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
 }
 
 /**

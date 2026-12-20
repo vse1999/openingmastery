@@ -51,7 +51,7 @@ export function PageHeader({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           {meta ? (
             <div className="hidden style-arena:flex items-center">{meta}</div>
           ) : null}

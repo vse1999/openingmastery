@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -16,6 +16,9 @@ export interface UseModalDialogOptions {
 }
 
 export function useModalDialog({ open, onClose, containerRef }: UseModalDialogOptions): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
 
@@ -43,10 +46,10 @@ export function useModalDialog({ open, onClose, containerRef }: UseModalDialogOp
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (onClose) {
+        if (onCloseRef.current) {
           event.preventDefault();
           event.stopPropagation();
-          onClose();
+          onCloseRef.current();
         }
         return;
       }
@@ -90,5 +93,5 @@ export function useModalDialog({ open, onClose, containerRef }: UseModalDialogOp
         previousFocus.focus();
       }
     };
-  }, [open, onClose, containerRef]);
+  }, [open, containerRef]);
 }

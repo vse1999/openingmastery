@@ -133,7 +133,9 @@ html.light {
   --color-accent-fg: var(--om-accent-fg);
   --color-success-text: var(--om-success-text);
   --color-warn-text: var(--om-warn-text);
+  --color-warn-bg: color-mix(in srgb, var(--om-warn-text) 14%, transparent);
   --color-danger-text: var(--om-danger-text);
+  --color-danger-bg: color-mix(in srgb, var(--om-danger-text) 14%, transparent);
   --color-info-text: var(--om-info-text);
   --radius-chip: var(--om-radius-xs);
   --radius-control: var(--om-radius-sm);

@@ -346,4 +346,21 @@ describe('Puzzles: exercise detection and weighted Find-the-Move', () => {
     );
     expect(findPool.map((p) => p.expectedSan)).toEqual(['Qc1']);
   });
+
+  it('excludes blunder/mistake NAG sidelines (?, ??, ?!) from accepted puzzle alternatives and Find the Move pool', () => {
+    const pgn = `
+[Event "Blunder sideline excluded"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"]
+1. Re8# (1. Kf1? f6) (1. Re7?? Kf8) (1. g3?! h6) (1. Re6? fxe6) 1-0
+`;
+    const res = parsePgnCourse(pgn, { courseId: 'c-nag-filter' });
+    const ch = res.chapters[0]!;
+    const ex = extractExercisePuzzle('c-nag-filter', ch, 'white');
+    expect(ex).not.toBeNull();
+    expect(ex!.alternativeUcisByStep[0]).toBeUndefined();
+
+    const pool = buildFindTheMovePool('c-nag-filter', [ch], { 0: 'white' }, {});
+    expect(pool.map((p) => p.expectedSan)).toEqual(['Re8#']);
+  });
 });

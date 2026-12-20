@@ -1476,8 +1476,10 @@ describe('Security & Scaling Hardening', () => {
             return null;
           },
           async run() {
-            if (sql.includes('INSERT INTO line_progress') && bound.length >= 4) {
-              suspendedFlag = Number(bound[3] ?? 0);
+            if (sql.includes('INSERT INTO line_progress') && bound.length >= 5) {
+              expect(typeof bound[0]).toBe('string');
+              expect(String(bound[0]).length).toBeGreaterThan(0);
+              suspendedFlag = Number(bound[4] ?? 0);
             }
             return { success: true };
           },
@@ -1546,6 +1548,18 @@ describe('Security & Scaling Hardening', () => {
       env,
     );
     expect(markKnownRes.status).toBe(200);
+
+    // Verify malformed JSON returns 400 rather than 500
+    const badSuspendRes = await app.request(
+      '/api/training/suspend-line',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{bad',
+      },
+      env,
+    );
+    expect(badSuspendRes.status).toBe(400);
 
     const dashRes = await app.request('/api/dashboard?tzOffset=0', {}, env);
     expect(dashRes.status).toBe(200);

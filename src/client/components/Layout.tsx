@@ -130,6 +130,7 @@ export function BrandMark({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
 interface ShellUtilitiesProps {
   isSettingsActive: boolean;
   showMobileSettings?: boolean;
+  showSyncStatus?: boolean;
   compact?: boolean;
   pickerPlacement?: 'bottom' | 'top';
   onOpenShortcuts?: () => void;
@@ -138,6 +139,7 @@ interface ShellUtilitiesProps {
 function ShellUtilities({
   isSettingsActive,
   showMobileSettings = true,
+  showSyncStatus = true,
   compact = false,
   pickerPlacement = 'bottom',
   onOpenShortcuts,
@@ -147,6 +149,7 @@ function ShellUtilities({
 
   return (
     <div className="flex items-center gap-1 shrink-0">
+      {showSyncStatus && <SyncStatusPill />}
       {onOpenShortcuts && (
         <span className="hidden sm:inline-flex">
           <Button
@@ -644,6 +647,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <ShellUtilities
                 isSettingsActive={isActive('/settings')}
                 showMobileSettings={false}
+                showSyncStatus={false}
                 compact
                 pickerPlacement="top"
                 onOpenShortcuts={() => setShortcutsOpen(true)}

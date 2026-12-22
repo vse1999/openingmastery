@@ -22,7 +22,7 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import { fixMojibake } from '@shared/pgn';
+import { fixMojibake } from '@shared/text';
 import { groupChaptersIntoSections } from '@shared/sections';
 import {
   CHAPTER_CHUNK_SIZE,

@@ -1,28 +1,25 @@
 import type { MergedCourseTree } from '@shared/mergedTree';
+import type {
+  BuildMergedCourseInput,
+  PreparedLearnCourse,
+  PreparedPuzzlesCourse,
+  PreparedReviewCourse,
+  PrepareLearnCourseInput,
+  PrepareLearnCourseWireResult,
+  PreparePuzzlesCourseInput,
+  PreparePuzzlesCourseWireResult,
+  PrepareReviewCourseInput,
+  PrepareReviewCourseWireResult,
+  ScanGamesRepertoireInput,
+  ScanGamesRepertoireResult,
+  TrainingWorkerRequest,
+  TrainingWorkerResponse,
+} from './trainingTasks';
 import {
   deserializeMergedCourseTree,
   deserializeRepertoireMap,
-  runBuildMergedCourse,
-  runPrepareLearnCourse,
-  runPreparePuzzlesCourse,
-  runPrepareReviewCourse,
-  runScanGamesRepertoire,
-  type BuildMergedCourseInput,
   type BuildMergedCourseWireResult,
-  type PreparedLearnCourse,
-  type PreparedPuzzlesCourse,
-  type PreparedReviewCourse,
-  type PrepareLearnCourseInput,
-  type PrepareLearnCourseWireResult,
-  type PreparePuzzlesCourseInput,
-  type PreparePuzzlesCourseWireResult,
-  type PrepareReviewCourseInput,
-  type PrepareReviewCourseWireResult,
-  type ScanGamesRepertoireInput,
-  type ScanGamesRepertoireResult,
-  type TrainingWorkerRequest,
-  type TrainingWorkerResponse,
-} from './trainingTasks';
+} from './trainingWire';
 
 export type {
   BuildMergedCourseInput,
@@ -40,7 +37,7 @@ export type {
 interface PendingCall {
   resolve: (value: unknown) => void;
   reject: (reason?: unknown) => void;
-  fallback: () => unknown;
+  fallback: () => Promise<unknown>;
 }
 
 class TrainingWorkerClient {
@@ -77,11 +74,7 @@ class TrainingWorkerClient {
         this.worker = null;
         this.workerBroken = true;
         for (const entry of pendingEntries) {
-          try {
-            entry.resolve(entry.fallback());
-          } catch (fallbackErr) {
-            entry.reject(fallbackErr);
-          }
+          void entry.fallback().then(entry.resolve, entry.reject);
         }
       };
       this.worker = worker;
@@ -92,22 +85,25 @@ class TrainingWorkerClient {
     }
   }
 
-  private invoke<TWire>(req: TrainingWorkerRequest, syncFallback: () => TWire): Promise<TWire> {
+  private invoke<TWire>(
+    req: TrainingWorkerRequest,
+    fallback: () => Promise<TWire>,
+  ): Promise<TWire> {
     const worker = this.getWorker();
     if (!worker) {
-      return Promise.resolve(syncFallback());
+      return fallback();
     }
     return new Promise<TWire>((resolve, reject) => {
       this.pending.set(req.id, {
         resolve: resolve as (v: unknown) => void,
         reject,
-        fallback: syncFallback,
+        fallback,
       });
       try {
         worker.postMessage(req);
       } catch {
         this.pending.delete(req.id);
-        resolve(syncFallback());
+        void fallback().then(resolve, reject);
       }
     });
   }
@@ -116,7 +112,7 @@ class TrainingWorkerClient {
     const id = this.nextId++;
     const wire = await this.invoke<PrepareLearnCourseWireResult>(
       { id, type: 'prepareLearnCourse', payload: input },
-      () => runPrepareLearnCourse(input),
+      async () => (await import('./trainingTasks')).runPrepareLearnCourse(input),
     );
     return {
       chapterLines: new Map(wire.chapterLines),
@@ -128,7 +124,7 @@ class TrainingWorkerClient {
     const id = this.nextId++;
     const wire = await this.invoke<PrepareReviewCourseWireResult>(
       { id, type: 'prepareReviewCourse', payload: input },
-      () => runPrepareReviewCourse(input),
+      async () => (await import('./trainingTasks')).runPrepareReviewCourse(input),
     );
     return {
       courseId: wire.courseId,
@@ -141,7 +137,7 @@ class TrainingWorkerClient {
     const id = this.nextId++;
     const wire = await this.invoke<PreparePuzzlesCourseWireResult>(
       { id, type: 'preparePuzzlesCourse', payload: input },
-      () => runPreparePuzzlesCourse(input),
+      async () => (await import('./trainingTasks')).runPreparePuzzlesCourse(input),
     );
     return {
       courseId: wire.courseId,
@@ -154,7 +150,7 @@ class TrainingWorkerClient {
     const id = this.nextId++;
     return this.invoke<ScanGamesRepertoireResult>(
       { id, type: 'scanGamesRepertoire', payload: input },
-      () => runScanGamesRepertoire(input),
+      async () => (await import('./trainingTasks')).runScanGamesRepertoire(input),
     );
   }
 
@@ -162,7 +158,7 @@ class TrainingWorkerClient {
     const id = this.nextId++;
     const wire = await this.invoke<BuildMergedCourseWireResult>(
       { id, type: 'buildMergedCourse', payload: input },
-      () => runBuildMergedCourse(input),
+      async () => (await import('./trainingTasks')).runBuildMergedCourse(input),
     );
     return deserializeMergedCourseTree(wire);
   }

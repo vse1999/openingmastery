@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Rating, type Grade } from 'ts-fsrs';
 import { scheduleCardReview } from '@shared/fsrs';
-import { fixMojibake } from '@shared/pgn';
+import { fixMojibake } from '@shared/text';
 import { formatMoveAtPly, groupChaptersIntoSections } from '@shared/sections';
 import { isUserTurn } from '@shared/training';
 import type { CardRecord, CourseIndex, CourseSummary } from '@shared/types';
@@ -1012,6 +1012,11 @@ export function ReviewPage() {
       title={isDrillMode ? 'Drill Line' : isLeechesMode ? 'Leech Drill' : 'Review'}
       subtitle={fixMojibake(currentLine.chapterTitle)}
       progressText={`Line ${session.queueIdx + 1}/${filteredQueue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+      progressPct={Math.round(
+        ((session.queueIdx + session.stepIdx / Math.max(1, currentLine.nodes.length)) /
+          Math.max(1, filteredQueue.length)) *
+          100,
+      )}
       desktopFilters={headerFilters}
       statusBadge={statusBadge}
       syncStatus={<SyncStatusPill />}

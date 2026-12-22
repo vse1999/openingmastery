@@ -8,6 +8,7 @@ export interface TrainerLayoutProps {
   title: string;
   subtitle?: string;
   progressText?: string;
+  progressPct?: number | null;
   headerContext?: ReactNode;
   statusBadge?: ReactNode;
   syncStatus?: ReactNode;
@@ -40,6 +41,7 @@ export function TrainerLayout({
   title,
   subtitle,
   progressText,
+  progressPct: progressPctProp,
   headerContext,
   statusBadge,
   syncStatus,
@@ -63,7 +65,12 @@ export function TrainerLayout({
   const hasFilterSheet = Boolean(filterContent);
   const hasDesktopInlineFilters = Boolean(desktopFilters);
   const hasDesktopFeedback = !hideFeedbackOnDesktop && Boolean(feedbackStrip);
-  const progressPct = parseProgressPct(progressText);
+  const progressPct =
+    progressPctProp !== undefined
+      ? progressPctProp === null
+        ? null
+        : Math.max(0, Math.min(100, Math.round(progressPctProp)))
+      : parseProgressPct(progressText);
 
   return (
     <div className="space-y-2.5 md:space-y-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-0 md:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-1.75rem)] md:flex md:flex-col md:gap-2.5">

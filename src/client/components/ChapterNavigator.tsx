@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, FolderOpen, GitBranch, Pencil, X } from 'lucide-react';
-import { fixMojibake } from '@shared/pgn';
+import { fixMojibake } from '@shared/text';
 import {
   computeVariationLabels,
   getChapterDisplayTitle,

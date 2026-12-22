@@ -1715,6 +1715,15 @@ export function PuzzlesPage() {
       title={isRushPlaying ? 'Rush' : 'Puzzles'}
       subtitle={activeChapterTitle}
       progressText={progressText}
+      progressPct={
+        tab === 'rush'
+          ? null
+          : tab === 'exercises'
+            ? Math.round(((exerciseIdx + (solved ? 1 : 0)) / Math.max(1, exercises.length)) * 100)
+            : orderModes.find === 'sequential'
+              ? Math.round(((findSeqIdx + (solved ? 1 : 0)) / Math.max(1, findPool.length)) * 100)
+              : null
+      }
       statusBadge={statsBadge}
       syncStatus={<SyncStatusPill />}
       filterTriggerLabel="Filter"

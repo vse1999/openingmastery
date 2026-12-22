@@ -1233,6 +1233,11 @@ export function DrillPage() {
       <TrainerLayout
         title="Drill"
         progressText={`Line ${session.queueIdx + 1}/${activeQueue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+        progressPct={Math.round(
+          ((session.queueIdx + session.stepIdx / Math.max(1, currentLine.nodes.length)) /
+            Math.max(1, activeQueue.length)) *
+            100,
+        )}
         headerContext={headerContext}
         statusBadge={statusBadge}
         hideFeedbackOnDesktop={sideTab === 'chapters'}

@@ -30,7 +30,7 @@ import {
 } from '@shared/analysis';
 import { resolveChapterColor } from '@shared/colorDetect';
 import { normalizeFenKey } from '@shared/hash';
-import { fixMojibake } from '@shared/pgn';
+import { fixMojibake } from '@shared/text';
 import {
   exportMergedCourseToPgn,
   getNextMovesForNode,

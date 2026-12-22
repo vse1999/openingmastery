@@ -1202,6 +1202,11 @@ export function LearnPage() {
       <TrainerLayout
         title="Learn"
         progressText={`Line ${session.queueIdx + 1}/${queue.length} · ${session.stepIdx}/${currentLine.nodes.length}`}
+        progressPct={Math.round(
+          ((session.queueIdx + session.stepIdx / Math.max(1, currentLine.nodes.length)) /
+            Math.max(1, queue.length)) *
+            100,
+        )}
         headerContext={headerContext}
         statusBadge={statusBadge}
         syncStatus={<SyncStatusPill />}

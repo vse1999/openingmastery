@@ -66,7 +66,20 @@ export interface PersistedTrainingSession {
   lineId: string;
   phase: 'show' | 'recall';
   stepIdx: number;
+  updatedAt?: number;
 }
+
+export interface LastTrainingSessionMeta {
+  mode: TrainingSessionMode;
+  courseId: string;
+  chapterIdx: number;
+  queueIdx: number;
+  queueLength: number;
+  updatedAt: number;
+}
+
+export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+export const LAST_TRAINING_SESSION_KEY = 'om_last_training_session_v1';
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -109,7 +122,11 @@ const EMPTY_HIGHLIGHTS: BoardHighlight[] = [];
 
 function getDefaultSessionStorage(): StorageLike | null {
   try {
-    return typeof window !== 'undefined' && window.sessionStorage ? window.sessionStorage : null;
+    if (typeof window !== 'undefined') {
+      if (window.localStorage) return window.localStorage;
+      if (window.sessionStorage) return window.sessionStorage;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -164,7 +181,10 @@ export function serializePersistedSession(state: PersistedTrainingSession): stri
   return JSON.stringify(state);
 }
 
-export function parsePersistedSession(raw: string | null): PersistedTrainingSession | null {
+export function parsePersistedSession(
+  raw: string | null,
+  nowMs: number = Date.now(),
+): PersistedTrainingSession | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedTrainingSession>;
@@ -178,14 +198,81 @@ export function parsePersistedSession(raw: string | null): PersistedTrainingSess
     ) {
       return null;
     }
-    return {
+    if (
+      typeof parsed.updatedAt === 'number' &&
+      (!Number.isFinite(parsed.updatedAt) || nowMs - parsed.updatedAt > SESSION_TTL_MS)
+    ) {
+      return null;
+    }
+    const base: PersistedTrainingSession = {
       courseId: parsed.courseId,
       lineId: parsed.lineId,
       phase: parsed.phase,
       stepIdx: Math.floor(parsed.stepIdx),
     };
+    if (typeof parsed.updatedAt === 'number') {
+      base.updatedAt = parsed.updatedAt;
+    }
+    return base;
   } catch {
     return null;
+  }
+}
+
+export function saveLastTrainingSession(
+  meta: LastTrainingSessionMeta,
+  storage: StorageLike | null = getDefaultSessionStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(LAST_TRAINING_SESSION_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+}
+
+export function loadLastTrainingSession(
+  storage: StorageLike | null = getDefaultSessionStorage(),
+  nowMs: number = Date.now(),
+): LastTrainingSessionMeta | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(LAST_TRAINING_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastTrainingSessionMeta>;
+    if (
+      (parsed.mode !== 'learn' && parsed.mode !== 'review' && parsed.mode !== 'drill') ||
+      typeof parsed.courseId !== 'string' ||
+      typeof parsed.chapterIdx !== 'number' ||
+      typeof parsed.queueIdx !== 'number' ||
+      typeof parsed.queueLength !== 'number' ||
+      typeof parsed.updatedAt !== 'number' ||
+      !Number.isFinite(parsed.updatedAt) ||
+      nowMs - parsed.updatedAt > SESSION_TTL_MS
+    ) {
+      return null;
+    }
+    return {
+      mode: parsed.mode,
+      courseId: parsed.courseId,
+      chapterIdx: Math.floor(parsed.chapterIdx),
+      queueIdx: Math.floor(parsed.queueIdx),
+      queueLength: Math.floor(parsed.queueLength),
+      updatedAt: parsed.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearLastTrainingSession(
+  storage: StorageLike | null = getDefaultSessionStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(LAST_TRAINING_SESSION_KEY);
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -581,23 +668,37 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     return cardsMap.has(cid);
   }, [mode, currentItem, currentNode, nextNode, settings.autoPlayKnownPrefix, cardsMap]);
 
-  // Persist current session position to sessionStorage; clear when done
+  // Persist current session position to localStorage; clear when done
   useEffect(() => {
     if (!isHydrated || !sessionStorageKey) return;
     if (phase === 'done') {
       clearPersistedSession(sessionStorageKey);
+      const last = loadLastTrainingSession();
+      if (last && last.mode === mode && last.courseId === (currentItem?.courseId ?? last.courseId)) {
+        clearLastTrainingSession();
+      }
       return;
     }
     if (phase !== 'show' && phase !== 'recall') return;
     if (currentItem) {
+      const now = Date.now();
       savePersistedSession(sessionStorageKey, {
         courseId: currentItem.courseId,
         lineId: currentItem.line.lineId,
         phase,
         stepIdx,
+        updatedAt: now,
+      });
+      saveLastTrainingSession({
+        mode,
+        courseId: currentItem.courseId,
+        chapterIdx: currentItem.line.chapterIdx,
+        queueIdx,
+        queueLength: queueRef.current.length,
+        updatedAt: now,
       });
     }
-  }, [isHydrated, sessionStorageKey, phase, currentItem, stepIdx]);
+  }, [isHydrated, sessionStorageKey, phase, currentItem, stepIdx, mode, queueIdx]);
 
   // Auto-play opponent moves / known prefix and commit completed lines in Recall phase
   useEffect(() => {

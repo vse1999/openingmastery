@@ -4,14 +4,18 @@ import { makeCardId, normalizeFenKey } from '@shared/hash';
 import type { EnumeratedLine } from '@shared/training';
 import type { CardRecord, CourseNode } from '@shared/types';
 import {
+  clearLastTrainingSession,
   clearPersistedSession,
   computeLineCompletion,
   evaluateWrongMove,
+  loadLastTrainingSession,
   loadPersistedSession,
   parsePersistedSession,
   resolvePostLineTransition,
   resolveSessionPosition,
+  saveLastTrainingSession,
   savePersistedSession,
+  SESSION_TTL_MS,
   type StorageLike,
   type TrainingQueueItem,
 } from '@client/hooks/useTrainingSession';
@@ -175,6 +179,44 @@ describe('sessionStorage persistence & resume by lineId', () => {
     expect(parsePersistedSession('{not valid json')).toBeNull();
     expect(parsePersistedSession(JSON.stringify({ courseId: 'c1', lineId: 'l1', phase: 'done', stepIdx: 0 }))).toBeNull();
     expect(parsePersistedSession(JSON.stringify({ courseId: 'c1', lineId: 'l1', phase: 'recall', stepIdx: -1 }))).toBeNull();
+  });
+
+  it('expires persisted sessions older than 24h TTL and tracks last training session metadata', () => {
+    const storage = createMemoryStorage();
+    const now = 1_700_000_000_000;
+    const stale = JSON.stringify({
+      courseId: 'c1',
+      lineId: 'l1',
+      phase: 'recall',
+      stepIdx: 2,
+      updatedAt: now - SESSION_TTL_MS - 1000,
+    });
+    expect(parsePersistedSession(stale, now)).toBeNull();
+
+    const fresh = JSON.stringify({
+      courseId: 'c1',
+      lineId: 'l1',
+      phase: 'recall',
+      stepIdx: 2,
+      updatedAt: now - 60_000,
+    });
+    expect(parsePersistedSession(fresh, now)?.updatedAt).toBe(now - 60_000);
+
+    saveLastTrainingSession(
+      { mode: 'learn', courseId: 'c2', chapterIdx: 1, queueIdx: 2, queueLength: 5, updatedAt: now },
+      storage,
+    );
+    expect(loadLastTrainingSession(storage, now + 1000)).toEqual({
+      mode: 'learn',
+      courseId: 'c2',
+      chapterIdx: 1,
+      queueIdx: 2,
+      queueLength: 5,
+      updatedAt: now,
+    });
+    expect(loadLastTrainingSession(storage, now + SESSION_TTL_MS + 1000)).toBeNull();
+    clearLastTrainingSession(storage);
+    expect(loadLastTrainingSession(storage, now)).toBeNull();
   });
 
   it('resumes by lineId even when queue shifted after an earlier line was learned', () => {

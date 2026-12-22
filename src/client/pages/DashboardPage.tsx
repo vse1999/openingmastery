@@ -54,6 +54,17 @@ import {
   StatBand,
 } from '../components/ui';
 import { useModalDialog } from '../hooks/useModalDialog';
+import { loadLastTrainingSession } from '../hooks/useTrainingSession';
+
+type LibraryDialogState =
+  | { kind: 'closed' }
+  | { kind: 'import' }
+  | { kind: 'reimport'; course: CourseSummary; lichessStudyId?: string }
+  | { kind: 'manage'; course: CourseSummary; tagsDraft: string; savingTags: boolean }
+  | { kind: 'rename'; courseId: string; editName: string; saving: boolean }
+  | { kind: 'delete'; course: CourseSummary; deleting: boolean };
+
+const COURSES_PAGE_SIZE = 30;
 
 const ImportModal = lazy(() =>
   import('../components/ImportModal').then((m) => ({ default: m.ImportModal })),
@@ -67,13 +78,7 @@ export function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(initialStats);
   const [loading, setLoading] = useState(!initialStats);
   const [error, setError] = useState<string | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
-  const [reimportTarget, setReimportTarget] = useState<CourseSummary | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<CourseSummary | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [dialog, setDialog] = useState<LibraryDialogState>({ kind: 'closed' });
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [expandedCourses, setExpandedCourses] = useState<Record<string, boolean>>({});
   const [courseIndices, setCourseIndices] = useState<Record<string, CourseIndex>>({});
@@ -81,13 +86,11 @@ export function DashboardPage() {
   const [chapterSearchByCourse, setChapterSearchByCourse] = useState<Record<string, string>>({});
   const [chapterLimitByCourse, setChapterLimitByCourse] = useState<Record<string, number>>({});
   const [loadingStarter, setLoadingStarter] = useState(false);
-  const [manageTarget, setManageTarget] = useState<CourseSummary | null>(null);
   const [librarySearch, setLibrarySearch] = useState('');
   const [librarySort, setLibrarySort] = useState<'recent' | 'due' | 'alpha' | 'progress'>('recent');
   const [selectedTag, setSelectedTag] = useState<string>('all');
-  const [tagsDraft, setTagsDraft] = useState('');
-  const [savingTags, setSavingTags] = useState(false);
-  const [reimportStudyId, setReimportStudyId] = useState<string | null>(null);
+  const [visibleCourseLimit, setVisibleCourseLimit] = useState(COURSES_PAGE_SIZE);
+  const [lastSession] = useState(() => loadLastTrainingSession());
 
   const deleteDialogRef = useRef<HTMLDivElement | null>(null);
   const consumedBootstrapRef = useRef(false);
@@ -96,8 +99,8 @@ export function DashboardPage() {
   const prevPendingRef = useRef(outboxStatus.pendingCount);
 
   useModalDialog({
-    open: Boolean(deleteTarget),
-    onClose: deleting ? undefined : () => setDeleteTarget(null),
+    open: dialog.kind === 'delete',
+    onClose: dialog.kind === 'delete' && dialog.deleting ? undefined : () => setDialog({ kind: 'closed' }),
     containerRef: deleteDialogRef,
   });
 
@@ -146,18 +149,20 @@ export function DashboardPage() {
   }, [outboxStatus.pendingCount, loadDashboard]);
 
   const handleRenameSave = async (courseId: string) => {
-    const trimmed = editName.trim();
-    if (!trimmed || renamingId) return;
-    setRenamingId(courseId);
+    if (dialog.kind !== 'rename' || dialog.courseId !== courseId) return;
+    const trimmed = dialog.editName.trim();
+    if (!trimmed || dialog.saving) return;
+    setDialog({ ...dialog, saving: true });
     try {
       setError(null);
       await api.updateCourse(courseId, { name: trimmed });
-      setEditingId(null);
+      setDialog({ kind: 'closed' });
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to rename course');
-    } finally {
-      setRenamingId(null);
+      setDialog((prev) =>
+        prev.kind === 'rename' && prev.courseId === courseId ? { ...prev, saving: false } : prev,
+      );
     }
   };
 
@@ -172,18 +177,22 @@ export function DashboardPage() {
   };
 
   const handleDeleteConfirm = async () => {
-    if (!deleteTarget || deleting) return;
-    setDeleting(true);
+    if (dialog.kind !== 'delete' || dialog.deleting) return;
+    const target = dialog.course;
+    setDialog({ kind: 'delete', course: target, deleting: true });
     try {
       setError(null);
-      await api.deleteCourse(deleteTarget.id);
-      api.invalidateCourseCache(deleteTarget.id);
-      setDeleteTarget(null);
+      await api.deleteCourse(target.id);
+      api.invalidateCourseCache(target.id);
+      setDialog({ kind: 'closed' });
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete course');
-    } finally {
-      setDeleting(false);
+      setDialog((prev) =>
+        prev.kind === 'delete' && prev.course.id === target.id
+          ? { ...prev, deleting: false }
+          : prev,
+      );
     }
   };
 
@@ -287,15 +296,39 @@ export function DashboardPage() {
     );
   }
 
+  const resumeCourse =
+    lastSession && stats?.courses.find((c) => c.id === lastSession.courseId);
+  const resumeHref =
+    lastSession && resumeCourse
+      ? `/${lastSession.mode}?courseId=${lastSession.courseId}&chapterIdx=${lastSession.chapterIdx}`
+      : null;
+
   const headerActions =
     stats && stats.courses.length > 0 ? (
       <>
+        {resumeHref && lastSession && (
+          <Link to={resumeHref} className={buttonClasses({ variant: 'outline', size: 'md' })}>
+            {lastSession.mode === 'review' ? (
+              <Brain className="h-4 w-4" aria-hidden="true" />
+            ) : lastSession.mode === 'drill' ? (
+              <Swords className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <GraduationCap className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>
+              Resume {lastSession.mode[0]!.toUpperCase() + lastSession.mode.slice(1)} (
+              {Math.min(lastSession.queueIdx + 1, Math.max(1, lastSession.queueLength))}/
+              {Math.max(1, lastSession.queueLength)})
+            </span>
+          </Link>
+        )}
         {stats.dueToday > 0 ? (
           <Link to="/review" className={buttonClasses({ variant: 'warn', size: 'md' })}>
             <Brain className="h-4 w-4" aria-hidden="true" />
             <span>Review Due ({stats.dueToday})</span>
           </Link>
         ) : (
+          !resumeHref &&
           stats.courses.some((c) => c.learnedLines < c.lineCount) && (
             <Link
               to={`/learn?courseId=${stats.courses.find((c) => c.learnedLines < c.lineCount)!.id}`}
@@ -306,7 +339,7 @@ export function DashboardPage() {
             </Link>
           )
         )}
-        <Button variant="primary" size="md" onClick={() => setImportOpen(true)}>
+        <Button variant="primary" size="md" onClick={() => setDialog({ kind: 'import' })}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           <span>Import PGN</span>
         </Button>
@@ -417,7 +450,7 @@ export function DashboardPage() {
           description="Upload any ChessBase, Lichess, or Chessable-style PGN file (up to 8 MB) to study lines, train with spaced repetition, and solve puzzles."
           action={
             <>
-              <Button variant="primary" size="md" onClick={() => setImportOpen(true)}>
+              <Button variant="primary" size="md" onClick={() => setDialog({ kind: 'import' })}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>Import PGN</span>
               </Button>
@@ -533,12 +566,14 @@ export function DashboardPage() {
                 )}
 
                 <BentoGrid tiled gap="md">
-                  {filteredCourses.map((course, idx) => {
+                  {filteredCourses.slice(0, visibleCourseLimit).map((course, idx) => {
               const pct =
                 course.lineCount > 0
                   ? Math.min(100, Math.round((course.learnedLines / course.lineCount) * 100))
                   : 0;
-              const isEditing = editingId === course.id;
+              const isEditing = dialog.kind === 'rename' && dialog.courseId === course.id;
+              const isSavingRename = isEditing && dialog.saving;
+              const editNameValue = isEditing ? dialog.editName : '';
               const isFeatured = idx === 0 && filteredCourses.length > 1;
               const studioSpan =
                 filteredCourses.length === 1
@@ -553,7 +588,7 @@ export function DashboardPage() {
                 <BentoItem
                   key={course.id}
                   span={studioSpan}
-                  className="style-editorial:lg:col-span-12 style-console:lg:col-span-12"
+                  className="[content-visibility:auto] [contain-intrinsic-size:0_220px] style-editorial:lg:col-span-12 style-console:lg:col-span-12"
                 >
                   <Panel
                     emphasis={isFeatured ? 'hero' : 'default'}
@@ -568,13 +603,19 @@ export function DashboardPage() {
                             <div className="flex items-center gap-1.5">
                               <input
                                 type="text"
-                                value={editName}
-                                disabled={renamingId === course.id}
-                                onChange={(e) => setEditName(e.target.value)}
+                                value={editNameValue}
+                                disabled={isSavingRename}
+                                onChange={(e) =>
+                                  setDialog((prev) =>
+                                    prev.kind === 'rename' && prev.courseId === course.id
+                                      ? { ...prev, editName: e.target.value }
+                                      : prev,
+                                  )
+                                }
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') void handleRenameSave(course.id);
-                                  if (e.key === 'Escape' && renamingId !== course.id)
-                                    setEditingId(null);
+                                  if (e.key === 'Escape' && !isSavingRename)
+                                    setDialog({ kind: 'closed' });
                                 }}
                                 autoFocus
                                 aria-label="Course name"
@@ -583,16 +624,16 @@ export function DashboardPage() {
                               <Button
                                 variant="primary"
                                 size="xs"
-                                disabled={renamingId === course.id || !editName.trim()}
+                                disabled={isSavingRename || !editNameValue.trim()}
                                 onClick={() => void handleRenameSave(course.id)}
                               >
-                                {renamingId === course.id ? 'Saving...' : 'Save'}
+                                {isSavingRename ? 'Saving...' : 'Save'}
                               </Button>
                               <Button
                                 variant="secondary"
                                 size="xs"
-                                disabled={renamingId === course.id}
-                                onClick={() => setEditingId(null)}
+                                disabled={isSavingRename}
+                                onClick={() => setDialog({ kind: 'closed' })}
                               >
                                 Cancel
                               </Button>
@@ -617,10 +658,14 @@ export function DashboardPage() {
                               <Button
                                 variant="ghost"
                                 size="xs"
-                                onClick={() => {
-                                  setEditingId(course.id);
-                                  setEditName(course.name);
-                                }}
+                                onClick={() =>
+                                  setDialog({
+                                    kind: 'rename',
+                                    courseId: course.id,
+                                    editName: course.name,
+                                    saving: false,
+                                  })
+                                }
                                 title="Rename course"
                                 aria-label={`Rename ${course.name}`}
                                 className="min-h-0 p-1 text-fg-muted shrink-0"
@@ -696,7 +741,7 @@ export function DashboardPage() {
                       </div>
                     </div>
 
-                    {/* Actions Strip */}
+                    {/* Actions Strip (4 clear controls: Primary CTA, Study, Chapters, Manage) */}
                     <div className="space-y-2.5 pt-3 border-t border-border style-console:pt-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -708,83 +753,29 @@ export function DashboardPage() {
                               <Brain className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>Review ({course.dueToday})</span>
                             </Link>
-                          ) : null}
-                          <Link
-                            to={`/learn?courseId=${course.id}`}
-                            className={buttonClasses({
-                              variant:
-                                course.dueToday === 0 && course.learnedLines < course.lineCount
-                                  ? 'primary'
-                                  : 'ghost',
-                              size: 'xs',
-                              className:
-                                course.dueToday === 0 && course.learnedLines < course.lineCount
-                                  ? ''
-                                  : 'bg-accent/12 text-accent-text hover:bg-accent/20',
-                            })}
-                          >
-                            <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Learn</span>
-                          </Link>
-                          <Link
-                            to={`/viewer/${course.id}`}
-                            className={buttonClasses({
-                              variant:
-                                course.dueToday === 0 && course.learnedLines >= course.lineCount
-                                  ? 'primary'
-                                  : 'secondary',
-                              size: 'xs',
-                            })}
-                          >
-                            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Study</span>
-                          </Link>
-                          {course.lineCount > 0 && (
+                          ) : course.learnedLines < course.lineCount ? (
+                            <Link
+                              to={`/learn?courseId=${course.id}`}
+                              className={buttonClasses({ variant: 'primary', size: 'xs' })}
+                            >
+                              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Learn</span>
+                            </Link>
+                          ) : (
                             <Link
                               to={`/drill?courseId=${course.id}`}
-                              title="Drill all lines in this course"
-                              className={buttonClasses({
-                                variant: 'secondary',
-                                size: 'xs',
-                              })}
+                              className={buttonClasses({ variant: 'primary', size: 'xs' })}
                             >
                               <Swords className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>Drill</span>
                             </Link>
                           )}
-                          {course.lineCount > 0 && (
-                            <Link
-                              to={`/viewer/${course.id}?mode=merged`}
-                              title="View all chapters merged in one tree"
-                              className={buttonClasses({
-                                variant: 'secondary',
-                                size: 'xs',
-                              })}
-                            >
-                              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Tree</span>
-                            </Link>
-                          )}
-                          {course.dueToday === 0 && (
-                            <Link
-                              to={`/review?courseId=${course.id}`}
-                              className={buttonClasses({ variant: 'secondary', size: 'xs' })}
-                            >
-                              <Brain className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Review</span>
-                            </Link>
-                          )}
                           <Link
-                            to={`/puzzles?courseId=${course.id}`}
-                            className={buttonClasses({
-                              variant: 'ghost',
-                              size: 'xs',
-                              className:
-                                'bg-[color-mix(in_srgb,var(--om-info-text)_13%,transparent)] text-info-text hover:bg-[color-mix(in_srgb,var(--om-info-text)_22%,transparent)]',
-                            })}
+                            to={`/viewer/${course.id}`}
+                            className={buttonClasses({ variant: 'secondary', size: 'xs' })}
                           >
-                            <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Puzzles</span>
+                            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Study</span>
                           </Link>
                         </div>
 
@@ -806,64 +797,23 @@ export function DashboardPage() {
                           </Button>
                           <Button
                             variant="ghost"
-                            size="icon"
-                            onClick={() => {
-                              setTagsDraft((course.tags ?? []).join(', '));
-                              setManageTarget(course);
-                            }}
+                            size="xs"
+                            onClick={() =>
+                              setDialog({
+                                kind: 'manage',
+                                course,
+                                tagsDraft: (course.tags ?? []).join(', '),
+                                savingTags: false,
+                              })
+                            }
                             aria-label={`Manage ${course.name}`}
                             aria-haspopup="dialog"
-                            className="sm:hidden text-fg-muted"
+                            title="More actions & settings"
+                            className="min-h-[30px] px-2 text-fg-muted"
                           >
                             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                            <span className="hidden sm:inline">Manage</span>
                           </Button>
-                          <div className="hidden sm:flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => {
-                              setTagsDraft((course.tags ?? []).join(', '));
-                              setManageTarget(course);
-                            }}
-                              title="Course & Puzzle Settings"
-                              aria-label={`Settings for ${course.name}`}
-                              aria-haspopup="dialog"
-                              className="min-h-[30px] px-2 text-fg-muted"
-                            >
-                              <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => setReimportTarget(course)}
-                              title="Re-import PGN (keep progress)"
-                              aria-label={`Re-import ${course.name}`}
-                              className="min-h-[30px] px-2 text-fg-muted"
-                            >
-                              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => void handleExportCourse(course)}
-                              disabled={exportingId === course.id}
-                              title="Export Course PGN"
-                              aria-label={`Export ${course.name}`}
-                              className="min-h-[30px] px-2 text-fg-muted"
-                            >
-                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => setDeleteTarget(course)}
-                              title="Delete Course"
-                              aria-label={`Delete ${course.name}`}
-                              className="min-h-[30px] px-2 text-fg-muted hover:bg-[color-mix(in_srgb,var(--om-danger-text)_15%,transparent)] hover:text-danger-text"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Button>
-                          </div>
                         </div>
                       </div>
 
@@ -1035,44 +985,98 @@ export function DashboardPage() {
               );
             })}
                 </BentoGrid>
+                {filteredCourses.length > visibleCourseLimit && (
+                  <div className="mt-4 flex justify-center">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setVisibleCourseLimit((n) => n + COURSES_PAGE_SIZE)}
+                    >
+                      Show more courses ({filteredCourses.length - visibleCourseLimit} remaining)
+                    </Button>
+                  </div>
+                )}
               </>
             );
           })()}
         </Section>
       )}
 
-      {importOpen && (
+      {dialog.kind === 'import' && (
         <Suspense fallback={null}>
           <ImportModal
-            onClose={() => setImportOpen(false)}
+            onClose={() => setDialog({ kind: 'closed' })}
             onSuccess={() => void loadDashboard()}
           />
         </Suspense>
       )}
 
-      {reimportTarget && (
+      {dialog.kind === 'reimport' && (
         <Suspense fallback={null}>
           <ImportModal
-            reimportCourseId={reimportTarget.id}
-            reimportCourseName={reimportTarget.name}
-            initialLichessStudyId={reimportStudyId ?? undefined}
-            onClose={() => {
-              setReimportTarget(null);
-              setReimportStudyId(null);
-            }}
+            reimportCourseId={dialog.course.id}
+            reimportCourseName={dialog.course.name}
+            initialLichessStudyId={dialog.lichessStudyId}
+            onClose={() => setDialog({ kind: 'closed' })}
             onSuccess={() => void loadDashboard()}
           />
         </Suspense>
       )}
 
       <BottomSheet
-        open={Boolean(manageTarget)}
-        onClose={() => setManageTarget(null)}
-        title={manageTarget ? `Manage "${manageTarget.name}"` : 'Manage Course'}
+        open={dialog.kind === 'manage'}
+        onClose={() => setDialog({ kind: 'closed' })}
+        title={dialog.kind === 'manage' ? `Manage "${dialog.course.name}"` : 'Manage Course'}
       >
-        {manageTarget && (
+        {dialog.kind === 'manage' && (
           <div className="space-y-2">
-            {manageTarget.kind !== 'system' && (
+            <div className="grid grid-cols-2 gap-1.5 pb-2 border-b border-border">
+              <Link
+                to={`/learn?courseId=${dialog.course.id}`}
+                onClick={() => setDialog({ kind: 'closed' })}
+                className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'justify-start' })}
+              >
+                <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                <span>Learn</span>
+              </Link>
+              <Link
+                to={`/review?courseId=${dialog.course.id}`}
+                onClick={() => setDialog({ kind: 'closed' })}
+                className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'justify-start' })}
+              >
+                <Brain className="h-4 w-4" aria-hidden="true" />
+                <span>Review</span>
+              </Link>
+              {dialog.course.lineCount > 0 && (
+                <Link
+                  to={`/drill?courseId=${dialog.course.id}`}
+                  onClick={() => setDialog({ kind: 'closed' })}
+                  className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'justify-start' })}
+                >
+                  <Swords className="h-4 w-4" aria-hidden="true" />
+                  <span>Drill</span>
+                </Link>
+              )}
+              {dialog.course.lineCount > 0 && (
+                <Link
+                  to={`/viewer/${dialog.course.id}?mode=merged`}
+                  onClick={() => setDialog({ kind: 'closed' })}
+                  className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'justify-start' })}
+                >
+                  <GitBranch className="h-4 w-4" aria-hidden="true" />
+                  <span>Merged Tree</span>
+                </Link>
+              )}
+              <Link
+                to={`/puzzles?courseId=${dialog.course.id}`}
+                onClick={() => setDialog({ kind: 'closed' })}
+                className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'justify-start col-span-2' })}
+              >
+                <Puzzle className="h-4 w-4" aria-hidden="true" />
+                <span>Puzzles</span>
+              </Link>
+            </div>
+            {dialog.course.kind !== 'system' && (
               <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3 mb-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
                   Puzzle Defaults
@@ -1081,12 +1085,14 @@ export function DashboardPage() {
                   <span>Treat all chapters as exercises</span>
                   <input
                     type="checkbox"
-                    checked={Boolean(manageTarget.treatAsExercises)}
+                    checked={Boolean(dialog.course.treatAsExercises)}
                     onChange={async (e) => {
                       const next = e.target.checked;
-                      const targetId = manageTarget.id;
-                      setManageTarget((prev) =>
-                        prev ? { ...prev, treatAsExercises: next } : prev,
+                      const targetId = dialog.course.id;
+                      setDialog((prev) =>
+                        prev.kind === 'manage' && prev.course.id === targetId
+                          ? { ...prev, course: { ...prev.course, treatAsExercises: next } }
+                          : prev,
                       );
                       setStats((prev) =>
                         prev
@@ -1107,12 +1113,14 @@ export function DashboardPage() {
                   <span>First move is auto-played in puzzles</span>
                   <input
                     type="checkbox"
-                    checked={Boolean(manageTarget.puzzleFirstMoveAuto)}
+                    checked={Boolean(dialog.course.puzzleFirstMoveAuto)}
                     onChange={async (e) => {
                       const next = e.target.checked;
-                      const targetId = manageTarget.id;
-                      setManageTarget((prev) =>
-                        prev ? { ...prev, puzzleFirstMoveAuto: next } : prev,
+                      const targetId = dialog.course.id;
+                      setDialog((prev) =>
+                        prev.kind === 'manage' && prev.course.id === targetId
+                          ? { ...prev, course: { ...prev.course, puzzleFirstMoveAuto: next } }
+                          : prev,
                       );
                       setStats((prev) =>
                         prev
@@ -1133,7 +1141,7 @@ export function DashboardPage() {
                 </label>
               </div>
             )}
-            {manageTarget.kind !== 'system' && (
+            {dialog.course.kind !== 'system' && (
               <div className="space-y-2 rounded-control border border-border bg-surface-subtle p-3 mb-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
                   <Tag className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1142,30 +1150,43 @@ export function DashboardPage() {
                 <div className="flex items-center gap-1.5">
                   <input
                     type="text"
-                    value={tagsDraft}
-                    onChange={(e) => setTagsDraft(e.target.value)}
-                    placeholder={(manageTarget.tags ?? []).join(', ') || 'e.g. e4, white, sicilian'}
+                    value={dialog.tagsDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDialog((prev) =>
+                        prev.kind === 'manage' ? { ...prev, tagsDraft: val } : prev,
+                      );
+                    }}
+                    placeholder={(dialog.course.tags ?? []).join(', ') || 'e.g. e4, white, sicilian'}
                     aria-label="Course tags"
                     className="flex-1 rounded-control border border-border-strong bg-surface-control px-2.5 py-1 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                   />
                   <Button
                     variant="secondary"
                     size="xs"
-                    disabled={savingTags}
+                    disabled={dialog.savingTags}
                     onClick={async () => {
-                      const targetId = manageTarget.id;
+                      const targetId = dialog.course.id;
                       const parsedTags = Array.from(
                         new Set(
-                          tagsDraft
+                          dialog.tagsDraft
                             .split(',')
                             .map((t) => t.trim())
                             .filter(Boolean),
                         ),
                       ).slice(0, 10);
-                      setSavingTags(true);
+                      setDialog((prev) =>
+                        prev.kind === 'manage' && prev.course.id === targetId
+                          ? { ...prev, savingTags: true }
+                          : prev,
+                      );
                       try {
                         await api.updateCourse(targetId, { tags: parsedTags });
-                        setManageTarget((prev) => (prev ? { ...prev, tags: parsedTags } : prev));
+                        setDialog((prev) =>
+                          prev.kind === 'manage' && prev.course.id === targetId
+                            ? { ...prev, course: { ...prev.course, tags: parsedTags } }
+                            : prev,
+                        );
                         setStats((prev) =>
                           prev
                             ? {
@@ -1177,27 +1198,32 @@ export function DashboardPage() {
                             : prev,
                         );
                       } finally {
-                        setSavingTags(false);
+                        setDialog((prev) =>
+                          prev.kind === 'manage' && prev.course.id === targetId
+                            ? { ...prev, savingTags: false }
+                            : prev,
+                        );
                       }
                     }}
                   >
-                    {savingTags ? 'Saving...' : 'Save'}
+                    {dialog.savingTags ? 'Saving...' : 'Save'}
                   </Button>
                 </div>
               </div>
             )}
-            {manageTarget.lichessStudyId && (
+            {dialog.course.lichessStudyId && (
               <Button
                 variant="secondary"
                 size="md"
                 fullWidth
                 className="justify-start"
-                onClick={() => {
-                  const target = manageTarget;
-                  setManageTarget(null);
-                  setReimportStudyId(target.lichessStudyId ?? null);
-                  setReimportTarget(target);
-                }}
+                onClick={() =>
+                  setDialog({
+                    kind: 'reimport',
+                    course: dialog.course,
+                    lichessStudyId: dialog.course.lichessStudyId ?? undefined,
+                  })
+                }
               >
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 <span>Sync Lichess Study</span>
@@ -1208,12 +1234,14 @@ export function DashboardPage() {
               size="md"
               fullWidth
               className="justify-start"
-              onClick={() => {
-                const target = manageTarget;
-                setManageTarget(null);
-                setEditingId(target.id);
-                setEditName(target.name);
-              }}
+              onClick={() =>
+                setDialog({
+                  kind: 'rename',
+                  courseId: dialog.course.id,
+                  editName: dialog.course.name,
+                  saving: false,
+                })
+              }
             >
               <Pencil className="h-4 w-4" aria-hidden="true" />
               <span>Rename Course</span>
@@ -1223,11 +1251,7 @@ export function DashboardPage() {
               size="md"
               fullWidth
               className="justify-start"
-              onClick={() => {
-                const target = manageTarget;
-                setManageTarget(null);
-                setReimportTarget(target);
-              }}
+              onClick={() => setDialog({ kind: 'reimport', course: dialog.course })}
             >
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
               <span>Re-import PGN (Keep Progress)</span>
@@ -1236,11 +1260,11 @@ export function DashboardPage() {
               variant="secondary"
               size="md"
               fullWidth
-              disabled={exportingId === manageTarget.id}
+              disabled={exportingId === dialog.course.id}
               className="justify-start"
               onClick={() => {
-                const target = manageTarget;
-                setManageTarget(null);
+                const target = dialog.course;
+                setDialog({ kind: 'closed' });
                 void handleExportCourse(target);
               }}
             >
@@ -1252,11 +1276,9 @@ export function DashboardPage() {
               size="md"
               fullWidth
               className="justify-start"
-              onClick={() => {
-                const target = manageTarget;
-                setManageTarget(null);
-                setDeleteTarget(target);
-              }}
+              onClick={() =>
+                setDialog({ kind: 'delete', course: dialog.course, deleting: false })
+              }
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
               <span>Delete Course</span>
@@ -1265,13 +1287,13 @@ export function DashboardPage() {
         )}
       </BottomSheet>
 
-      {deleteTarget && (
+      {dialog.kind === 'delete' && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Delete course"
           onClick={() => {
-            if (!deleting) setDeleteTarget(null);
+            if (!dialog.deleting) setDialog({ kind: 'closed' });
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/75 p-4 backdrop-blur-xs"
         >
@@ -1287,25 +1309,25 @@ export function DashboardPage() {
             >
               <h3 className="om-display text-lg text-fg">Delete Course?</h3>
               <p className="text-sm text-fg-muted">
-                Delete <strong className="text-fg">{deleteTarget.name}</strong> and all its review
+                Delete <strong className="text-fg">{dialog.course.name}</strong> and all its review
                 progress? This cannot be undone.
               </p>
               <div className="flex justify-end gap-2">
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={deleting}
-                  onClick={() => setDeleteTarget(null)}
+                  disabled={dialog.deleting}
+                  onClick={() => setDialog({ kind: 'closed' })}
                 >
                   Cancel
                 </Button>
                 <Button
                   variant="danger"
                   size="sm"
-                  disabled={deleting}
+                  disabled={dialog.deleting}
                   onClick={() => void handleDeleteConfirm()}
                 >
-                  {deleting ? 'Deleting...' : 'Delete'}
+                  {dialog.deleting ? 'Deleting...' : 'Delete'}
                 </Button>
               </div>
             </Panel>

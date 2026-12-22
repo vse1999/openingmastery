@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -69,6 +69,7 @@ import { isModalOpen } from '../hooks/useModalDialog';
 import { useSettings } from '../hooks/useSettings';
 import { useSound } from '../hooks/useSound';
 import { useStockfish } from '../hooks/useStockfish';
+import { initialPuzzleSessionState, puzzleSessionReducer } from './puzzlesState';
 
 type PuzzleOrderMode = 'sequential' | 'weighted';
 
@@ -250,8 +251,15 @@ export function PuzzlesPage() {
   const [currentFind, setCurrentFind] = useState<FindTheMovePuzzle | null>(null);
   const [seenFindIds, setSeenFindIds] = useState<Set<string>>(new Set());
 
-  const [solved, setSolved] = useState(false);
-  const [failedAttempt, setFailedAttempt] = useState(false);
+  const [sessionState, dispatchSession] = useReducer(
+    puzzleSessionReducer,
+    tab,
+    initialPuzzleSessionState,
+  );
+  const solved = sessionState.kind === 'solved';
+  const failedAttempt =
+    (sessionState.kind === 'solving' || sessionState.kind === 'solved') &&
+    sessionState.failedAttempt;
   const [hintSquare, setHintSquare] = useState<string | null>(null);
   const [solutionArrow, setSolutionArrow] = useState<BoardArrow | null>(null);
   const [wrongFlashKey, setWrongFlashKey] = useState(0);
@@ -273,20 +281,36 @@ export function PuzzlesPage() {
   const [engineDepth, setEngineDepth] = useState(16);
   const [engineMultiPv, setEngineMultiPv] = useState(2);
 
-  // Puzzle Rush state
-  const [rushStatus, setRushStatus] = useState<'idle' | 'playing' | 'over'>('idle');
-  const [rushTimeLeft, setRushTimeLeft] = useState(180);
-  const [rushStrikes, setRushStrikes] = useState(0);
-  const [rushScore, setRushScore] = useState(0);
+  // Derived Puzzle Rush state from sessionState discriminated union
+  const rushStatus: 'idle' | 'playing' | 'over' =
+    sessionState.kind === 'rush_playing'
+      ? 'playing'
+      : sessionState.kind === 'rush_over'
+        ? 'over'
+        : 'idle';
+  const rushTimeLeft =
+    sessionState.kind === 'rush_playing' || sessionState.kind === 'rush_over'
+      ? sessionState.timeLeft
+      : 180;
+  const rushStrikes =
+    sessionState.kind === 'rush_playing' || sessionState.kind === 'rush_over'
+      ? sessionState.strikes
+      : 0;
+  const rushScore =
+    sessionState.kind === 'rush_playing' || sessionState.kind === 'rush_over'
+      ? sessionState.score
+      : 0;
   const [rushBest, setRushBest] = useState<number>(() => readSavedRushBest());
-  const [rushQueue, setRushQueue] = useState<FindTheMovePuzzle[]>([]);
-  const [rushIdx, setRushIdx] = useState(0);
+  const rushQueue = sessionState.kind === 'rush_playing' ? sessionState.queue : [];
+  const rushIdx = sessionState.kind === 'rush_playing' ? sessionState.idx : 0;
 
   const loadSeqRef = useRef(0);
   const lapsesRef = useRef<Record<string, number>>({});
   const rawLoadedCoursesRef = useRef<Array<RawLoadedCourse | undefined>>([]);
   const includeAllRef = useRef(includeAllChapters);
   includeAllRef.current = includeAllChapters;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
   const orderMode = tab === 'exercises' ? orderModes.exercises : orderModes.find;
   const seqRestoredKeyRef = useRef<string>('');
 
@@ -341,8 +365,7 @@ export function PuzzlesPage() {
     setFindSeqIdx(0);
     setCurrentFind(null);
     setSeenFindIds(new Set());
-    setSolved(false);
-    setFailedAttempt(false);
+    dispatchSession({ type: tabRef.current === 'rush' ? 'ENTER_RUSH' : 'RESET_SOLVING' });
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
@@ -640,7 +663,7 @@ export function PuzzlesPage() {
         play('move');
         if (exStepIdx + 1 >= activeExercise.solutionPath.length) {
           setExStepIdx((s) => s + 1);
-          setSolved(true);
+          dispatchSession({ type: 'MARK_SOLVED' });
           play('complete');
           void recordResult(activeExercise.courseId, activeExercise.cardId, !failedAttempt);
         } else {
@@ -680,7 +703,7 @@ export function PuzzlesPage() {
       const cleanedComment = cleanCommentText(expected.comments.join(' '));
       if (exStepIdx + 1 >= activeExercise.solutionPath.length) {
         setExStepIdx((s) => s + 1);
-        setSolved(true);
+        dispatchSession({ type: 'MARK_SOLVED' });
         play('complete');
         setFeedback({ kind: 'info', text: cleanedComment || 'Solved!' });
         void recordResult(activeExercise.courseId, activeExercise.cardId, !failedAttempt);
@@ -693,7 +716,7 @@ export function PuzzlesPage() {
       setSolutionArrow(null);
       if (exStepIdx + 1 >= activeExercise.solutionPath.length) {
         setExStepIdx((s) => s + 1);
-        setSolved(true);
+        dispatchSession({ type: 'MARK_SOLVED' });
         play('complete');
         setFeedback({
           kind: 'warn',
@@ -710,7 +733,7 @@ export function PuzzlesPage() {
     } else {
       play('wrong');
       setWrongFlashKey((k) => k + 1);
-      setFailedAttempt(true);
+      dispatchSession({ type: 'MARK_FAILED' });
       setFeedback({
         kind: 'error',
         text: 'Not quite — try another move or use Hint / Show Solution.',
@@ -751,7 +774,7 @@ export function PuzzlesPage() {
     if (!activeFind || solved) return;
     if (uci === activeFind.expectedUci) {
       play('complete');
-      setSolved(true);
+      dispatchSession({ type: 'MARK_SOLVED' });
       setHintSquare(null);
       setSolutionArrow({
         orig: activeFind.expectedUci.slice(0, 2),
@@ -774,7 +797,7 @@ export function PuzzlesPage() {
     } else {
       play('wrong');
       setWrongFlashKey((k) => k + 1);
-      setFailedAttempt(true);
+      dispatchSession({ type: 'MARK_FAILED' });
       setFeedback({
         kind: 'error',
         text: 'Incorrect move. Try again or click Show Solution.',
@@ -839,7 +862,7 @@ export function PuzzlesPage() {
 
   const handleShowSolution = () => {
     if (solved) return;
-    setFailedAttempt(true);
+    dispatchSession({ type: 'MARK_FAILED' });
     if (tab === 'exercises' && activeExercise) {
       const remaining = activeExercise.solutionPath.slice(exStepIdx);
       const expected = remaining[0];
@@ -852,7 +875,7 @@ export function PuzzlesPage() {
       }
       const lineSan = remaining.map((s) => s.san).join(' ');
       const comment = expected ? cleanCommentText(expected.comments.join(' ')) : '';
-      setSolved(true);
+      dispatchSession({ type: 'MARK_SOLVED' });
       setHintSquare(null);
       setFeedback({
         kind: 'info',
@@ -865,7 +888,7 @@ export function PuzzlesPage() {
         dest: activeFind.expectedUci.slice(2, 4),
         brush: 'green',
       });
-      setSolved(true);
+      dispatchSession({ type: 'MARK_SOLVED' });
       setFeedback({
         kind: 'info',
         text: `Solution: ${activeFind.expectedSan}${
@@ -877,8 +900,7 @@ export function PuzzlesPage() {
   };
 
   const resetPuzzleInteractionState = () => {
-    setSolved(false);
-    setFailedAttempt(false);
+    dispatchSession({ type: tab === 'rush' ? 'ENTER_RUSH' : 'RESET_SOLVING' });
     setBoardFlipped(false);
     setHintSquare(null);
     setSolutionArrow(null);
@@ -1063,8 +1085,7 @@ export function PuzzlesPage() {
         }
       }
 
-      setSolved(false);
-      setFailedAttempt(false);
+      dispatchSession({ type: 'RESET_SOLVING' });
       setExStepIdx(0);
       setHintSquare(null);
       setSolutionArrow(null);
@@ -1082,17 +1103,13 @@ export function PuzzlesPage() {
   useEffect(() => {
     if (tab !== 'rush' || rushStatus !== 'playing') return;
     const id = window.setInterval(() => {
-      setRushTimeLeft((prev) => {
-        if (prev <= 1) {
-          setRushStatus('over');
-          play('complete');
-          return 0;
-        }
-        return prev - 1;
-      });
+      if (rushTimeLeft <= 1) {
+        play('complete');
+      }
+      dispatchSession({ type: 'RUSH_TICK' });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [tab, rushStatus, play]);
+  }, [tab, rushStatus, rushTimeLeft, play]);
 
   useEffect(() => {
     if (rushScore > rushBest) {
@@ -1112,12 +1129,7 @@ export function PuzzlesPage() {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
     }
-    setRushQueue(shuffled);
-    setRushIdx(0);
-    setRushScore(0);
-    setRushStrikes(0);
-    setRushTimeLeft(180);
-    setRushStatus('playing');
+    dispatchSession({ type: 'START_RUSH', queue: shuffled });
     setBoardFlipped(false);
     setFeedback(null);
   }, [findPool]);
@@ -1133,29 +1145,23 @@ export function PuzzlesPage() {
 
       if (uciNorm === expectedNorm || activeRushPuzzle.alternativeUcis.includes(uciNorm)) {
         play('move');
-        setRushScore((s) => s + 1);
         setFeedback({ kind: 'info', text: `✓ ${activeRushPuzzle.expectedSan}` });
         if (rushIdx + 1 >= rushQueue.length) {
-          setRushStatus('over');
           play('complete');
-        } else {
-          setRushIdx((i) => i + 1);
         }
+        dispatchSession({ type: 'RUSH_CORRECT' });
       } else {
         play('wrong');
         setWrongFlashKey((k) => k + 1);
         const nextStrikes = rushStrikes + 1;
-        setRushStrikes(nextStrikes);
         setFeedback({
           kind: 'error',
           text: `Strike ${nextStrikes}/3 — expected ${activeRushPuzzle.expectedSan}`,
         });
         if (nextStrikes >= 3 || rushIdx + 1 >= rushQueue.length) {
-          setRushStatus('over');
           play('complete');
-        } else {
-          setRushIdx((i) => i + 1);
         }
+        dispatchSession({ type: 'RUSH_WRONG' });
       }
     },
     [activeRushPuzzle, rushStatus, rushIdx, rushQueue.length, rushStrikes, play],
@@ -1243,8 +1249,7 @@ export function PuzzlesPage() {
     setExerciseIdx(0);
     setExStepIdx(0);
     setFindSeqIdx(0);
-    setSolved(false);
-    setFailedAttempt(false);
+    dispatchSession({ type: tab === 'rush' ? 'ENTER_RUSH' : 'RESET_SOLVING' });
     setHintSquare(null);
     setSolutionArrow(null);
     setFeedback(null);
@@ -1272,8 +1277,7 @@ export function PuzzlesPage() {
       nextParams.delete('tab');
     }
     setSearchParams(nextParams, { replace: true });
-    setSolved(false);
-    setFailedAttempt(false);
+    dispatchSession({ type: nextTab === 'rush' ? 'ENTER_RUSH' : 'RESET_SOLVING' });
     setBoardFlipped(false);
     setExStepIdx(0);
     setHintSquare(null);
@@ -1817,7 +1821,7 @@ export function PuzzlesPage() {
             <Button
               variant="danger"
               size="sm"
-              onClick={() => setRushStatus('over')}
+              onClick={() => dispatchSession({ type: 'END_RUSH' })}
             >
               <span>End Rush</span>
             </Button>

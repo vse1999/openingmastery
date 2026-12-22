@@ -45,6 +45,8 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
+const TOP_NAV_ITEMS = NAV_ITEMS.filter((item) => item.to !== '/settings');
+
 const MOBILE_PRIMARY_NAV = NAV_ITEMS.slice(0, 4);
 
 const MOBILE_MORE_ITEMS = [
@@ -172,7 +174,7 @@ function ShellUtilities({
           className={buttonClasses({
             variant: 'ghost',
             size: 'icon',
-            className: `md:hidden min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 ${
+            className: `min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 ${
               isSettingsActive
                 ? 'bg-accent/15 text-accent-text hover:bg-accent/20 hover:text-accent-text'
                 : 'text-fg-muted'
@@ -704,7 +706,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 aria-label="Main navigation"
                 className="hidden md:flex items-center gap-6 border-t border-border h-9"
               >
-                {NAV_ITEMS.map((item) => {
+                {TOP_NAV_ITEMS.map((item) => {
                   const active = isActive(item.to);
                   return (
                     <Link
@@ -768,7 +770,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 className="flex items-center gap-2.5 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               >
                 <BrandMark />
-                <span className="om-display text-base sm:text-xl font-bold uppercase tracking-[0.06em] text-fg truncate">
+                <span className="md:hidden xl:inline om-display text-base sm:text-xl font-bold uppercase tracking-[0.06em] text-fg truncate">
                   Opening Mastery
                 </span>
               </Link>
@@ -777,7 +779,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 aria-label="Main navigation"
                 className="hidden md:flex items-stretch gap-0.5 lg:gap-1"
               >
-                {NAV_ITEMS.map((item) => {
+                {TOP_NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const active = isActive(item.to);
                   return (
@@ -855,7 +857,7 @@ export function Layout({ children }: { children: ReactNode }) {
               className="flex items-center gap-2.5 rounded-control font-semibold tracking-tight min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
             >
               <BrandMark />
-              <span className="om-display text-sm sm:text-base text-fg truncate">
+              <span className="md:hidden xl:inline om-display text-sm sm:text-base text-fg truncate">
                 Opening Mastery
               </span>
             </Link>
@@ -865,7 +867,7 @@ export function Layout({ children }: { children: ReactNode }) {
               aria-label="Main navigation"
               className="hidden md:flex items-center gap-0.5 rounded-full border border-border bg-surface-subtle/90 p-1 shadow-1"
             >
-              {NAV_ITEMS.map((item) => {
+              {TOP_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.to);
                 return (

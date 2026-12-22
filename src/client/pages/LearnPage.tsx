@@ -62,6 +62,12 @@ import {
   type TrainingQueueItem,
 } from '../hooks/useTrainingSession';
 
+type LearnLoadState =
+  | { kind: 'loading_courses' }
+  | { kind: 'loading_course' }
+  | { kind: 'ready'; builtVersion: number }
+  | { kind: 'error'; message: string };
+
 function formatTurnColor(
   effectiveColor: 'white' | 'black' | 'both',
   nodeTurn: 'w' | 'b',
@@ -80,13 +86,11 @@ export function LearnPage() {
   const paramNodeId = searchParams.get('nodeId');
 
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [coursesLoaded, setCoursesLoaded] = useState(false);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>(paramChapterIdx);
   const [selectedLineId, setSelectedLineId] = useState<string>('auto');
   const [practiceLearned, setPracticeLearned] = useState(false);
   const [courseBundleVersion, setCourseBundleVersion] = useState(0);
-  const [builtBundleVersion, setBuiltBundleVersion] = useState(0);
   const [courseIndex, setCourseIndex] = useState<CourseIndex | null>(null);
   const [nodeEdits, setNodeEdits] = useState<Record<string, string>>({});
   const [chapterLinesMap, setChapterLinesMap] = useState<Map<number, EnumeratedLine[]>>(new Map());
@@ -98,8 +102,7 @@ export function LearnPage() {
   const [lineActionPending, setLineActionPending] = useState(false);
   const [cardsMap, setCardsMap] = useState<Map<string, CardRecord>>(new Map());
   const [queue, setQueue] = useState<TrainingQueueItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<LearnLoadState>({ kind: 'loading_courses' });
   const [sideTab, setSideTab] = useState<'line' | 'chapters'>('line');
   const [chaptersSheetOpen, setChaptersSheetOpen] = useState(false);
   const [commentPreview, setCommentPreview] = useState<{
@@ -126,18 +129,19 @@ export function LearnPage() {
       .then((res) => {
         if (cancelled) return;
         setCourses(res.courses);
-        setCoursesLoaded(true);
         if (res.courses.length === 0) {
-          setLoading(false);
+          setLoadState({ kind: 'ready', builtVersion: 0 });
         } else {
+          setLoadState({ kind: 'loading_course' });
           setSelectedCourseId((prev) => prev || res.courses[0]!.id);
         }
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Failed to load courses');
-        setCoursesLoaded(true);
-        setLoading(false);
+        setLoadState({
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Failed to load courses',
+        });
       });
     return () => {
       cancelled = true;
@@ -147,8 +151,7 @@ export function LearnPage() {
   const loadCourseData = useCallback(async () => {
     if (!selectedCourseId) return;
     const seq = ++loadSeqRef.current;
-    setLoading(true);
-    setError(null);
+    setLoadState({ kind: 'loading_course' });
     setQueue([]);
     try {
       const [idx, learnState, editsRes] = await Promise.all([
@@ -178,8 +181,10 @@ export function LearnPage() {
       setCourseBundleVersion((v) => v + 1);
     } catch (err) {
       if (loadSeqRef.current !== seq) return;
-      setError(err instanceof Error ? err.message : 'Failed to load course');
-      setLoading(false);
+      setLoadState({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Failed to load course',
+      });
     }
   }, [selectedCourseId]);
 
@@ -288,8 +293,7 @@ export function LearnPage() {
         : candidates.slice(0, Math.max(1, settings.newLinesPerDay));
 
     setQueue(finalQueue);
-    setBuiltBundleVersion(courseBundleVersion);
-    setLoading(false);
+    setLoadState({ kind: 'ready', builtVersion: courseBundleVersion });
     // Intentionally exclude learnedLineIds/chapters/chapterProgressMap from rebuilding mid-session when finishing a line
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -379,10 +383,12 @@ export function LearnPage() {
     setSideTab('line');
   };
 
+  const error = loadState.kind === 'error' ? loadState.message : null;
+  const builtBundleVersion = loadState.kind === 'ready' ? loadState.builtVersion : 0;
   const isLoadingPage =
-    loading ||
-    !coursesLoaded ||
-    (courses.length > 0 && courseBundleVersion !== builtBundleVersion && !error);
+    loadState.kind === 'loading_courses' ||
+    loadState.kind === 'loading_course' ||
+    (courses.length > 0 && loadState.kind === 'ready' && courseBundleVersion !== loadState.builtVersion);
 
   const sessionStorageKey = selectedCourseId
     ? `om_session_learn_${selectedCourseId}_${selectedChapterIdx}`
@@ -451,7 +457,10 @@ export function LearnPage() {
       });
       setCourseBundleVersion((v) => v + 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to mark line as known');
+      setLoadState({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Failed to mark line as known',
+      });
     } finally {
       setLineActionPending(false);
     }
@@ -484,7 +493,10 @@ export function LearnPage() {
         });
         setCourseBundleVersion((v) => v + 1);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to update line suspension');
+        setLoadState({
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Failed to update line suspension',
+        });
       } finally {
         setLineActionPending(false);
       }

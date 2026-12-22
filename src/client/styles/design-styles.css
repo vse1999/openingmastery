@@ -56,6 +56,7 @@ html[data-style="studio"] {
   --om-shell-top-h: 3.75rem;
   --om-shell-side-w: 0px;
   --om-shell-bottom-h: 0px;
+  --om-main-pad-y: 3.25rem;
   --om-max-w: 1440px;
 }
 
@@ -111,6 +112,7 @@ html[data-style="editorial"] {
   --om-shell-top-h: 5.75rem;
   --om-shell-side-w: 0px;
   --om-shell-bottom-h: 0px;
+  --om-main-pad-y: 5rem;
   --om-max-w: 1200px;
 }
 
@@ -160,6 +162,7 @@ html[data-style="console"] {
   --om-shell-top-h: 2.5rem;
   --om-shell-side-w: 3.5rem;
   --om-shell-bottom-h: 1.75rem;
+  --om-main-pad-y: 3.25rem;
   --om-max-w: 1680px;
 }
 
@@ -215,6 +218,7 @@ html[data-style="arena"] {
   --om-shell-top-h: 3.5rem;
   --om-shell-side-w: 0px;
   --om-shell-bottom-h: 0px;
+  --om-main-pad-y: 3.25rem;
   --om-max-w: 1520px;
 }
 

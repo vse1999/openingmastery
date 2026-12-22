@@ -19,7 +19,7 @@ export function SegmentedControl({
     <div
       data-slot="segmented-control"
       className={[
-        'inline-flex items-center gap-0.5 p-0.5 border border-border bg-surface-subtle rounded-control',
+        'inline-flex items-center gap-0.5 p-0.5 max-w-full overflow-x-auto border border-border bg-surface-subtle rounded-control',
         'style-editorial:bg-transparent style-editorial:border-0 style-editorial:border-b style-editorial:border-border style-editorial:p-0 style-editorial:gap-4 style-editorial:rounded-none',
         'style-console:rounded-chip style-console:bg-canvas',
         'style-arena:rounded-none style-arena:border-border-strong style-arena:bg-surface-subtle',

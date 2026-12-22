@@ -75,6 +75,7 @@ import {
   segmentedItemClasses,
 } from '../components/ui';
 import { useBoardSwipe } from '../hooks/useBoardSwipe';
+import { useFocusMode } from '../components/Layout';
 import { useMergedCourse } from '../hooks/useMergedCourse';
 import { isModalOpen, useModalDialog } from '../hooks/useModalDialog';
 import { useSound } from '../hooks/useSound';
@@ -316,6 +317,7 @@ export function ViewerPage() {
   }, [isMergedMode, merged.mergedTree]);
 
   const { active: practiceActive, start: startPractice, stop: stopPractice } = practice;
+  useFocusMode(practiceActive);
 
   // Auto-start practice when ?mode=merged&practice=1 is provided
   useEffect(() => {
@@ -1107,7 +1109,7 @@ export function ViewerPage() {
     : true;
 
   return (
-    <div className="flex flex-col gap-2.5 lg:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-2.75rem)]">
+    <div className="flex flex-col gap-2.5 lg:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-var(--om-main-pad-y,3.25rem)-2px)]">
       {actionError && (
         <FeedbackBanner
           kind="error"
@@ -1245,64 +1247,19 @@ export function ViewerPage() {
                   <option value="both">Both</option>
                 </select>
               </label>
-              <label
-                className="hidden md:flex items-center gap-1 text-xs text-fg-muted"
-                title="Whether this chapter is treated as a puzzle exercise"
-              >
-                <span>Exercise:</span>
-                <select
-                  aria-label={`Exercise override for chapter ${chapter.idx + 1}`}
-                  value={
-                    currentMeta?.exerciseOverride === true
-                      ? 'true'
-                      : currentMeta?.exerciseOverride === false
-                        ? 'false'
-                        : 'inherit'
-                  }
-                  onChange={(e) => void handleChapterExerciseOverride(chapter.idx, e.target.value)}
-                  className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                >
-                  <option value="inherit">Auto ({chapter.isExercise ? 'Yes' : 'No'})</option>
-                  <option value="true">Yes</option>
-                  <option value="false">No</option>
-                </select>
-              </label>
-              <label
-                className="hidden md:flex items-center gap-1 text-xs text-fg-muted"
-                title="Whether ply 1 auto-plays as opponent setup move"
-              >
-                <span>1st move:</span>
-                <select
-                  aria-label={`First move auto override for chapter ${chapter.idx + 1}`}
-                  value={
-                    currentMeta?.firstMoveAutoOverride === true
-                      ? 'true'
-                      : currentMeta?.firstMoveAutoOverride === false
-                        ? 'false'
-                        : 'inherit'
-                  }
-                  onChange={(e) =>
-                    void handleChapterFirstMoveAutoOverride(chapter.idx, e.target.value)
-                  }
-                  className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                >
-                  <option value="inherit">Auto</option>
-                  <option value="true">Opponent plays</option>
-                  <option value="false">User plays</option>
-                </select>
-              </label>
             </div>
           )}
 
-          {/* Mobile secondary actions trigger */}
+          {/* Chapter / Merged Actions Sheet Trigger (mobile & desktop for overrides) */}
           <Button
             variant="secondary"
             size="xs"
             onClick={() => setActionsOpen(true)}
             aria-label="Chapter actions"
+            title="Chapter settings & overrides"
             aria-haspopup="dialog"
             aria-expanded={actionsOpen}
-            className="sm:hidden px-2"
+            className="px-2"
           >
             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
           </Button>
@@ -1502,7 +1459,7 @@ export function ViewerPage() {
               : 'md:col-start-1 md:row-start-1 lg:col-start-2'
           }`}
         >
-          <div className="w-full max-w-[min(100%,52svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-8.75rem),580px)] mx-auto">
+          <div className="w-full max-w-[min(100%,460px)] sm:max-w-[min(100%,480px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-var(--om-main-pad-y,3.25rem)-6rem),580px)] mx-auto">
             <BoardFrame
               evalBar={
                 <EvalBar
@@ -1538,7 +1495,7 @@ export function ViewerPage() {
           {!practice.active && (
             <>
               <div
-                className="grid grid-cols-5 divide-x divide-border w-full max-w-[min(100%,52svh,460px)] sm:max-w-[min(100%,54svh,480px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-8.75rem),580px)] mx-auto rounded-control border border-border bg-surface overflow-hidden shadow-1 style-editorial:rounded-none style-console:shadow-none style-arena:rounded-none style-arena:border-border-strong"
+                className="grid grid-cols-5 divide-x divide-border w-full max-w-[min(100%,460px)] sm:max-w-[min(100%,480px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-var(--om-main-pad-y,3.25rem)-6rem),580px)] mx-auto rounded-control border border-border bg-surface overflow-hidden shadow-1 style-editorial:rounded-none style-console:shadow-none style-arena:rounded-none style-arena:border-border-strong"
                 {...swipeHandlers}
               >
                 <button

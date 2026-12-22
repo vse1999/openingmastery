@@ -159,8 +159,8 @@ export function TrainerLayout({
       {/* Zero-Scroll 2-Column Desktop Cockpit: Hero Board | Unified Inspector */}
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] gap-3 md:gap-4 md:flex-1 md:min-h-0 items-stretch">
         {/* Chessboard Hero Column */}
-        <div className="flex flex-col items-center justify-center min-w-0 min-h-0">
-          <div className="w-full max-w-[min(100%,52svh,470px)] sm:max-w-[min(100%,56svh,500px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-6.75rem),600px)]">
+        <div className="flex flex-col items-center justify-center min-w-0 min-h-0 md:[container-type:size] md:overflow-hidden">
+          <div className="w-full max-w-[min(100%,52svh,470px)] sm:max-w-[min(100%,56svh,500px)] md:w-[min(100%,100cqh,600px)] md:max-w-none">
             <BoardFrame>{board}</BoardFrame>
           </div>
         </div>

@@ -244,7 +244,7 @@ function MobileBottomNav({
     return (
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-gradient-to-t from-canvas via-canvas/90 to-transparent px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pointer-events-none"
+        className="md:hidden fixed [@media(max-height:480px)]:relative [@media(max-height:480px)]:z-10 bottom-0 inset-x-0 z-30 bg-gradient-to-t from-canvas via-canvas/90 to-transparent px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pointer-events-none"
       >
         <div className="pointer-events-auto mx-auto max-w-md grid grid-cols-5 h-14 rounded-panel border border-border-strong bg-surface/95 backdrop-blur-md shadow-3 px-1">
           {MOBILE_PRIMARY_NAV.map((item) => {
@@ -297,7 +297,7 @@ function MobileBottomNav({
     <nav
       aria-label="Mobile navigation"
       className={[
-        'md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-border bg-surface/95 backdrop-blur-xs pb-[env(safe-area-inset-bottom)]',
+        'md:hidden fixed [@media(max-height:480px)]:relative [@media(max-height:480px)]:z-10 bottom-0 inset-x-0 z-30 border-t border-border bg-surface/95 backdrop-blur-xs pb-[env(safe-area-inset-bottom)]',
         styleId === 'arena' ? 'border-t-border-strong' : '',
       ].join(' ')}
     >

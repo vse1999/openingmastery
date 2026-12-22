@@ -61,7 +61,7 @@ export function Section({
           </div>
 
           {actions ? (
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">{actions}</div>
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">{actions}</div>
           ) : null}
         </div>
       ) : null}

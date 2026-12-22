@@ -1464,6 +1464,8 @@ export function PuzzlesPage() {
     </div>
   );
 
+  const isRushPlaying = tab === 'rush' && rushStatus === 'playing';
+
   const topBannerContent = (
     <div className="space-y-2">
       {actionError && (
@@ -1479,11 +1481,15 @@ export function PuzzlesPage() {
           {actionError}
         </FeedbackBanner>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        {modeTabs}
-        {inlineDesktopFilters}
-      </div>
-      {orderAndScopeBar}
+      {!isRushPlaying && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {modeTabs}
+            {inlineDesktopFilters}
+          </div>
+          {orderAndScopeBar}
+        </>
+      )}
     </div>
   );
 
@@ -1560,7 +1566,7 @@ export function PuzzlesPage() {
     return (
       <div className="om-enter space-y-6 style-console:space-y-3">
         <PageHeader
-          title="Puzzles"
+          title={isRushPlaying ? 'Rush' : 'Puzzles'}
           description={'Course exercises and weighted "Find the Move" drills'}
           actions={
             <div className="flex flex-wrap items-end gap-2">
@@ -1670,7 +1676,7 @@ export function PuzzlesPage() {
 
   return (
     <TrainerLayout
-      title="Puzzles"
+      title={isRushPlaying ? 'Rush' : 'Puzzles'}
       subtitle={activeChapterTitle}
       progressText={progressText}
       statusBadge={statsBadge}
@@ -1687,7 +1693,7 @@ export function PuzzlesPage() {
           {chapterSelect(false)}
         </div>
       }
-      topBanner={topBannerContent}
+      topBanner={isRushPlaying && !actionError ? undefined : topBannerContent}
       board={
         <div className="flex items-stretch gap-2 w-full justify-center">
           {solved && tab !== 'rush' && analyzeOpen && (

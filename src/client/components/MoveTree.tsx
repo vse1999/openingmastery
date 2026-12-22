@@ -621,7 +621,7 @@ export const MoveTree = memo(function MoveTree({
             <button
               type="button"
               onClick={() => setInternalInlineComments((v) => !v)}
-              className="rounded-md px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              className="rounded-chip px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               {inlineComments ? 'Notes: Inline' : 'Notes: Compact'}
             </button>
@@ -630,7 +630,7 @@ export const MoveTree = memo(function MoveTree({
             <button
               type="button"
               onClick={toggleAllVariations}
-              className="rounded-md px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              className="rounded-chip px-2 py-0.5 text-xs text-fg-muted hover:bg-surface-control hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               {allCollapsed ? 'Expand all' : 'Collapse all'}
             </button>
@@ -639,7 +639,7 @@ export const MoveTree = memo(function MoveTree({
       </div>
 
       {inlineComments && rootComment && (
-        <div className="min-w-0 max-w-full rounded-lg border border-border bg-surface-subtle px-2.5 py-1.5 text-xs leading-relaxed text-fg-secondary text-left break-words [overflow-wrap:anywhere]">
+        <div className="min-w-0 max-w-full rounded-control border border-border bg-surface-subtle px-2.5 py-1.5 text-xs leading-relaxed text-fg-secondary text-left break-words [overflow-wrap:anywhere]">
           <CommentText
             text={rootComment}
             anchorNodeId={root.id}

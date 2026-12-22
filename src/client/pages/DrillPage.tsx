@@ -600,7 +600,10 @@ export function DrillPage() {
             </div>
           </div>
 
-          <StatBand columns={3}>
+          <StatBand
+            columns={session.sessionHintsUsed > 0 ? 4 : 3}
+            className="border-0 bg-transparent shadow-none"
+          >
             <Stat label="Moves Drilled" value={session.sessionReviewed} />
             <Stat
               label="Accuracy"
@@ -612,6 +615,9 @@ export function DrillPage() {
               value={session.missedMoves.length}
               tone={session.missedMoves.length > 0 ? 'danger' : 'default'}
             />
+            {session.sessionHintsUsed > 0 && (
+              <Stat label="Hints Used" value={session.sessionHintsUsed} tone="warn" />
+            )}
           </StatBand>
 
           <div className="flex flex-wrap justify-end gap-2 pt-1">

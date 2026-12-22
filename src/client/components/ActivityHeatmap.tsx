@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { HeatmapDay } from '@shared/types';
 
 interface ActivityHeatmapProps {
@@ -28,6 +29,7 @@ function formatMonthLabel(isoDate: string): string {
 }
 
 export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
+  const [selectedDay, setSelectedDay] = useState<HeatmapDay | null>(null);
   const maxCount = Math.max(1, ...days.map((d) => d.count));
   const totalReviews = days.reduce((acc, d) => acc + d.count, 0);
   const firstDay = days[0]?.date;
@@ -66,16 +68,34 @@ export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
       <div className="grid grid-cols-15 sm:grid-cols-30 gap-1 style-console:gap-0.5">
         {days.map((day) => {
           const label = `${day.date}: ${day.count} review(s)${day.accuracy !== null ? ` (${day.accuracy}% acc)` : ''}`;
+          const isSelected = selectedDay?.date === day.date;
           return (
-            <div
+            <button
               key={day.date}
+              type="button"
               title={label}
               aria-label={label}
-              className={`h-5 sm:h-6 rounded-[4px] style-editorial:rounded-none style-console:rounded-[1px] style-arena:rounded-none border ${getColor(day.count)} transition-transform duration-150 hover:scale-105`}
+              aria-pressed={isSelected}
+              onClick={() => setSelectedDay((prev) => (prev?.date === day.date ? null : day))}
+              onFocus={() => setSelectedDay(day)}
+              className={`h-5 sm:h-6 rounded-[4px] style-editorial:rounded-none style-console:rounded-[1px] style-arena:rounded-none border cursor-pointer ${getColor(day.count)} ${
+                isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface' : ''
+              } transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`}
             />
           );
         })}
       </div>
+
+      {selectedDay && (
+        <div
+          aria-live="polite"
+          className="text-xs text-fg tabular-nums style-console:om-mono"
+        >
+          <span className="font-semibold">{formatMonthLabel(selectedDay.date)}:</span>{' '}
+          {selectedDay.count} {selectedDay.count === 1 ? 'review' : 'reviews'}
+          {selectedDay.accuracy !== null ? ` · ${selectedDay.accuracy}% acc` : ''}
+        </div>
+      )}
 
       {firstDay && lastDay && (
         <div

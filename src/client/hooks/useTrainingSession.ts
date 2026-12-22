@@ -499,6 +499,7 @@ export interface UseTrainingSessionResult<T extends TrainingQueueItem = Training
   missedMoves: MissedMoveInfo[];
   sessionReviewed: number;
   sessionCorrectFirstTry: number;
+  sessionHintsUsed: number;
   lineRepCount: number;
   lastLineStats: LineCompletionStats | null;
   hasNextLine: boolean;
@@ -553,6 +554,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
   const [missedMoves, setMissedMoves] = useState<MissedMoveInfo[]>([]);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionCorrectFirstTry, setSessionCorrectFirstTry] = useState(0);
+  const [sessionHintsUsed, setSessionHintsUsed] = useState(0);
   const [lineRepCount, setLineRepCount] = useState(0);
   const [lastLineStats, setLastLineStats] = useState<LineCompletionStats | null>(null);
   const [moveStartTime, setMoveStartTime] = useState<number>(() => Date.now());
@@ -613,6 +615,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     setMissedMoves([]);
     setSessionReviewed(0);
     setSessionCorrectFirstTry(0);
+    setSessionHintsUsed(0);
     setLineRepCount(0);
     setLastLineStats(null);
     setCommitError(null);
@@ -735,6 +738,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
         play('complete');
         setSessionReviewed((r) => r + completion.reviewedCount);
         setSessionCorrectFirstTry((c) => c + completion.firstTryCount);
+        setSessionHintsUsed((h) => h + usedHintForNode.size);
 
         const currentQueue = queueRef.current;
         const transition = resolvePostLineTransition(
@@ -1170,6 +1174,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     missedMoves,
     sessionReviewed,
     sessionCorrectFirstTry,
+    sessionHintsUsed,
     lineRepCount,
     lastLineStats,
     hasNextLine: queueIdx + 1 < queue.length,

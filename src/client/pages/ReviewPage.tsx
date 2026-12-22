@@ -575,7 +575,10 @@ export function ReviewPage() {
             </div>
           </div>
 
-          <StatBand columns={3}>
+          <StatBand
+            columns={session.sessionHintsUsed > 0 ? 4 : 3}
+            className="border-0 bg-transparent shadow-none"
+          >
             <Stat label="Moves Reviewed" value={session.sessionReviewed} />
             <Stat
               label="Accuracy"
@@ -587,6 +590,9 @@ export function ReviewPage() {
               value={session.missedMoves.length}
               tone={session.missedMoves.length > 0 ? 'danger' : 'default'}
             />
+            {session.sessionHintsUsed > 0 && (
+              <Stat label="Hints Used" value={session.sessionHintsUsed} tone="warn" />
+            )}
           </StatBand>
 
           <div className="flex flex-wrap justify-end gap-2 pt-1">
@@ -976,7 +982,7 @@ export function ReviewPage() {
                   className={`rounded-chip px-1.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                     lastCommitted.overridden === grade
                       ? 'bg-accent text-accent-fg'
-                      : 'bg-surface-control text-fg hover:bg-surface-raised'
+                      : 'bg-surface-control text-fg hover:bg-surface-control-hover'
                   }`}
                 >
                   {label}

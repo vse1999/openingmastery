@@ -77,7 +77,7 @@ export function EnginePanel({
             label="Lines (MultiPV)"
             value={multiPv}
             onChange={(e) => onMultiPvChange(Number(e.target.value))}
-            className="min-h-[32px] py-1 text-xs rounded-lg"
+            className="min-h-[32px] py-1 text-xs rounded-control"
           >
             <option value={1}>1 line</option>
             <option value={2}>2 lines</option>

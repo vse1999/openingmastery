@@ -325,7 +325,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                     aria-expanded={linesExpanded}
                     aria-label={linesExpanded ? 'Hide variations' : 'Show variations'}
                     title={linesExpanded ? 'Hide variations' : 'Browse variations'}
-                    className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-muted hover:bg-surface-control hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                    className="inline-flex items-center gap-0.5 rounded-chip px-1.5 py-0.5 text-[11px] font-medium text-fg-muted hover:bg-surface-control hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
                   >
                     <GitBranch className="h-3 w-3" aria-hidden="true" />
                     {linesExpanded ? (
@@ -579,7 +579,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                     </div>
 
                     {secHasLearned && secTotal > 0 && (
-                      <span className="shrink-0 rounded-md bg-surface-control px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-fg-secondary">
+                      <span className="shrink-0 rounded-chip bg-surface-control px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-fg-secondary">
                         {secLearned}/{secTotal}
                       </span>
                     )}
@@ -628,7 +628,7 @@ function ExpandedVariationsList({
   const labels = useMemo(() => computeVariationLabels(lines), [lines]);
 
   return (
-    <div className="border-t border-border bg-surface/60 px-2 py-1.5 space-y-1 rounded-b-xl">
+    <div className="border-t border-border bg-surface/60 px-2 py-1.5 space-y-1 rounded-b-panel">
       {labels.map((v) => {
         const isSelected = activeLineId === v.lineId;
         const isLearned = learnedLineIds?.has(v.lineId) ?? false;
@@ -637,7 +637,7 @@ function ExpandedVariationsList({
             key={v.lineId}
             type="button"
             onClick={() => onSelectLine(v.lineId)}
-            className={`w-full rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
+            className={`w-full rounded-control px-2 py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
               isSelected
                 ? 'bg-accent/15 text-accent-text'
                 : 'hover:bg-surface-control text-fg-secondary'

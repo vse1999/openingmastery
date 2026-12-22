@@ -767,6 +767,16 @@ export function ScannerPage() {
   const selectedHoleFen = selectedHole ? `${selectedHole.fenKey} 0 1` : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   const emptyRepertoireSet = useMemo(() => new Set<string>(), []);
 
+  useEffect(() => {
+    if (analysisStatus !== 'running') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [analysisStatus]);
+
   const analysisPct =
     analysisTotal > 0 ? Math.min(100, Math.round((analysisCompleted / analysisTotal) * 100)) : 0;
 
@@ -774,7 +784,7 @@ export function ScannerPage() {
     <div className="om-enter space-y-8 style-editorial:space-y-10 style-console:space-y-4">
       <PageHeader
         title="Game Scanner"
-        description="Sync Lichess & Chess.com games, track repertoire deviations, and run background Stockfish analysis."
+        description="Sync Lichess & Chess.com games, track repertoire deviations, and run local in-tab Stockfish analysis."
         actions={
           <div className="flex items-center gap-2">
             <SyncStatusPill />
@@ -931,7 +941,7 @@ export function ScannerPage() {
                       variant="primary"
                       size="sm"
                       onClick={handleSyncGames}
-                      disabled={syncingGames || scanningRepertoire || loadingInit}
+                      disabled={syncingGames || scanningRepertoire || loadingInit || analysisStatus === 'running'}
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${syncingGames ? 'animate-spin' : ''}`}
@@ -943,7 +953,7 @@ export function ScannerPage() {
                       variant="outline"
                       size="sm"
                       onClick={handleRescanRepertoire}
-                      disabled={scanningRepertoire || syncingGames || loadingInit}
+                      disabled={scanningRepertoire || syncingGames || loadingInit || analysisStatus === 'running'}
                     >
                       <RotateCcw
                         className={`h-3.5 w-3.5 ${scanningRepertoire ? 'animate-spin' : ''}`}
@@ -1334,7 +1344,12 @@ export function ScannerPage() {
                     Pause Scan
                   </Button>
                 ) : (
-                  <Button variant="primary" size="sm" onClick={handleStartOrResumeAnalysis}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={handleStartOrResumeAnalysis}
+                    disabled={syncingGames || scanningRepertoire}
+                  >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     {analysisStatus === 'paused' ? 'Resume Scan' : 'Start Engine Scan'}
                   </Button>
@@ -1363,6 +1378,11 @@ export function ScannerPage() {
             }
           >
             <Panel emphasis="default" padding="lg" className="space-y-4">
+              {analysisStatus === 'running' && (
+                <FeedbackBanner kind="warn" compact>
+                  Local Stockfish scan is running in this browser tab. Keep this tab open until it finishes or pause to continue later.
+                </FeedbackBanner>
+              )}
               {(analysisStatus !== 'idle' || analysisTotal > 0) && (
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-fg-muted tabular-nums style-console:om-mono">

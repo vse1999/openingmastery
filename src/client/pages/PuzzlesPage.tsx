@@ -1567,7 +1567,7 @@ export function PuzzlesPage() {
                   {rushStrikes >= 3 ? '3 strikes reached' : rushTimeLeft === 0 ? 'Time expired' : 'Pool cleared'}
                 </p>
               </div>
-              <StatBand columns={3}>
+              <StatBand columns={3} className="border-0 bg-transparent shadow-none">
                 <Stat label="Score" value={rushScore} tone="accent" />
                 <Stat label="Best Score" value={rushBest} tone="warn" />
                 <Stat label="Strikes" value={`${rushStrikes}/3`} />

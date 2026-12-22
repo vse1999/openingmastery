@@ -47,8 +47,10 @@ export function ForecastChart({ forecast = [], leechCount = 0 }: ForecastChartPr
         )}
       </div>
 
-      {forecast.length === 0 ? (
-        <div className="text-xs text-fg-muted py-4 text-center">No upcoming cards scheduled.</div>
+      {forecast.length === 0 || totalNextWeek === 0 ? (
+        <div className="text-xs text-fg-muted py-4 text-center">
+          No reviews due in the next 7 days.
+        </div>
       ) : (
         <div className="grid grid-cols-7 gap-2 items-end h-24 pt-4">
           {forecast.map((day, idx) => {

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
 import { describeNag, formatNags } from '@shared/nags';
 import { cleanCommentText } from '@shared/pgn';
@@ -55,6 +55,13 @@ export function MoveNoteCard({
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (editing && textareaRef.current) {
+      textareaRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [editing]);
 
   const hasPersonalEdit = editedComment !== undefined && editedComment.trim().length > 0;
   const effectiveComment =
@@ -224,6 +231,7 @@ export function MoveNoteCard({
       ) : editing ? (
         <div className={`${embedded ? 'pt-1' : 'px-3.5 py-2.5'} space-y-2`}>
           <textarea
+            ref={textareaRef}
             rows={3}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

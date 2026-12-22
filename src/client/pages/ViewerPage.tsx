@@ -1993,7 +1993,7 @@ export function ViewerPage() {
               aria-label={`Color override for chapter ${chapter.idx + 1}`}
               value={currentMeta?.colorOverride ?? 'inherit'}
               onChange={(e) => void handleChapterColorOverride(chapter.idx, e.target.value)}
-              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <option value="inherit">Auto ({capColor})</option>
               <option value="white">White</option>
@@ -2013,7 +2013,7 @@ export function ViewerPage() {
                     : 'inherit'
               }
               onChange={(e) => void handleChapterExerciseOverride(chapter.idx, e.target.value)}
-              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <option value="inherit">Auto ({chapter.isExercise ? 'Yes' : 'No'})</option>
               <option value="true">Yes</option>
@@ -2034,7 +2034,7 @@ export function ViewerPage() {
               onChange={(e) =>
                 void handleChapterFirstMoveAutoOverride(chapter.idx, e.target.value)
               }
-              className="rounded-lg border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              className="rounded-control border border-border-strong bg-surface-control px-2 py-1 text-xs text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <option value="inherit">Auto</option>
               <option value="true">Opponent plays</option>

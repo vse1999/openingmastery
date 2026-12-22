@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, Download, Save } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Download, Loader2 } from 'lucide-react';
 import type {
   AppSettings,
   BoardTheme,
@@ -12,6 +12,7 @@ import { api } from '../api/client';
 import { ChessBoard } from '../components/ChessBoard';
 import { DesignStyleCards, SiteThemeCards } from '../components/ThemePicker';
 import {
+  Badge,
   BentoGrid,
   BentoItem,
   BoardFrame,
@@ -42,7 +43,6 @@ export function SettingsPage() {
   const {
     settings,
     loaded,
-    updateSettings,
     patchSettings,
     setSiteTheme,
     setDesignStyle,
@@ -59,10 +59,23 @@ export function SettingsPage() {
   const syncedOnLoadRef = useRef(false);
   const dirtyRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const limitSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLimitPatchRef = useRef<{ dailyReviewLimit?: number; newLinesPerDay?: number }>({});
+  const patchSettingsRef = useRef(patchSettings);
+  patchSettingsRef.current = patchSettings;
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (limitSaveTimerRef.current) {
+        clearTimeout(limitSaveTimerRef.current);
+        limitSaveTimerRef.current = null;
+        const pending = pendingLimitPatchRef.current;
+        if (Object.keys(pending).length > 0) {
+          pendingLimitPatchRef.current = {};
+          void patchSettingsRef.current(pending).catch(() => {});
+        }
+      }
     };
   }, []);
 
@@ -92,72 +105,101 @@ export function SettingsPage() {
     );
   }, [settings.darkMode, settings.siteTheme, settings.designStyle]);
 
-  const showSavedToast = () => {
+  const showSavedToast = useCallback(() => {
     dirtyRef.current = false;
     setSavedToast(true);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setSavedToast(false), 2000);
-  };
+  }, []);
 
-  const handlePatch = async (patch: Partial<AppSettings>) => {
-    setError(null);
-    try {
-      await patchSettings(patch);
-      showSavedToast();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update setting');
-    }
-  };
+  const handlePatch = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      setError(null);
+      setSaving(true);
+      try {
+        await patchSettings(patch);
+        showSavedToast();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to update setting');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [patchSettings, showSavedToast],
+  );
+
+  const scheduleLimitPatch = useCallback(
+    (patch: { dailyReviewLimit?: number; newLinesPerDay?: number }) => {
+      pendingLimitPatchRef.current = { ...pendingLimitPatchRef.current, ...patch };
+      if (limitSaveTimerRef.current) clearTimeout(limitSaveTimerRef.current);
+      limitSaveTimerRef.current = setTimeout(() => {
+        limitSaveTimerRef.current = null;
+        const next = pendingLimitPatchRef.current;
+        pendingLimitPatchRef.current = {};
+        if (Object.keys(next).length > 0) {
+          setDraft((prev) => ({ ...prev, ...next }));
+          void handlePatch(next);
+        }
+      }, 450);
+    },
+    [handlePatch],
+  );
+
+  const flushLimitPatch = useCallback(
+    (patch: { dailyReviewLimit?: number; newLinesPerDay?: number }) => {
+      if (limitSaveTimerRef.current) {
+        clearTimeout(limitSaveTimerRef.current);
+        limitSaveTimerRef.current = null;
+      }
+      const next = { ...pendingLimitPatchRef.current, ...patch };
+      pendingLimitPatchRef.current = {};
+      if (Object.keys(next).length > 0) {
+        setDraft((prev) => ({ ...prev, ...next }));
+        void handlePatch(next);
+      }
+    },
+    [handlePatch],
+  );
 
   const handleDesignStyleChange = async (designStyle: DesignStyle) => {
     setError(null);
     dirtyRef.current = true;
+    setSaving(true);
     setDraft((prev) => ({ ...prev, designStyle }));
     try {
       await setDesignStyle(designStyle);
       showSavedToast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update design style');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleSiteThemeChange = async (siteTheme: SiteTheme) => {
     setError(null);
     dirtyRef.current = true;
+    setSaving(true);
     setDraft((prev) => ({ ...prev, siteTheme, darkMode: siteTheme !== 'light' }));
     try {
       await setSiteTheme(siteTheme);
       showSavedToast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update site theme');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleToggleDarkMode = async () => {
     setError(null);
     dirtyRef.current = true;
+    setSaving(true);
     try {
       await toggleDarkMode();
       showSavedToast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to toggle dark mode');
-    }
-  };
-
-  const handleSave = async () => {
-    const dailyReviewLimit = clampInt(dailyReviewLimitInput, 1, 500, draft.dailyReviewLimit);
-    const newLinesPerDay = clampInt(newLinesPerDayInput, 1, 100, draft.newLinesPerDay);
-    const nextDraft: AppSettings = { ...draft, dailyReviewLimit, newLinesPerDay };
-    setDraft(nextDraft);
-    setDailyReviewLimitInput(String(dailyReviewLimit));
-    setNewLinesPerDayInput(String(newLinesPerDay));
-    setSaving(true);
-    setError(null);
-    try {
-      await updateSettings(nextDraft);
-      showSavedToast();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save settings');
     } finally {
       setSaving(false);
     }
@@ -169,20 +211,26 @@ export function SettingsPage() {
         title="Settings"
         description="Changes save automatically. Configure training limits, board appearance, and audio."
         actions={
-          <Button
-            variant="primary"
-            size="md"
-            disabled={saving}
-            onClick={() => void handleSave()}
-            className="shrink-0 whitespace-nowrap"
+          <Badge
+            tone={savedToast ? 'accent' : 'neutral'}
+            size="sm"
+            className="shrink-0 whitespace-nowrap py-1.5 px-3 gap-1.5"
+            aria-live="polite"
           >
-            {savedToast ? (
-              <Check className="h-4 w-4" aria-hidden="true" />
+            {saving ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>Saving…</span>
+              </>
+            ) : savedToast ? (
+              <>
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Saved</span>
+              </>
             ) : (
-              <Save className="h-4 w-4" aria-hidden="true" />
+              <span>All changes saved</span>
             )}
-            <span>{savedToast ? 'Saved' : saving ? 'Saving...' : 'Save Settings'}</span>
-          </Button>
+          </Badge>
         }
       />
 
@@ -382,7 +430,12 @@ export function SettingsPage() {
                     value={dailyReviewLimitInput}
                     onChange={(e) => {
                       dirtyRef.current = true;
-                      setDailyReviewLimitInput(e.target.value);
+                      const val = e.target.value;
+                      setDailyReviewLimitInput(val);
+                      if (val.trim() !== '') {
+                        const clamped = clampInt(val, 1, 500, draft.dailyReviewLimit);
+                        scheduleLimitPatch({ dailyReviewLimit: clamped });
+                      }
                     }}
                     onBlur={() => {
                       const clamped = clampInt(
@@ -394,10 +447,10 @@ export function SettingsPage() {
                       setDailyReviewLimitInput(String(clamped));
                       if (
                         clamped !== draft.dailyReviewLimit ||
-                        clamped !== settings.dailyReviewLimit
+                        clamped !== settings.dailyReviewLimit ||
+                        pendingLimitPatchRef.current.dailyReviewLimit !== undefined
                       ) {
-                        setDraft((prev) => ({ ...prev, dailyReviewLimit: clamped }));
-                        void handlePatch({ dailyReviewLimit: clamped });
+                        flushLimitPatch({ dailyReviewLimit: clamped });
                       }
                     }}
                     className="w-full sm:w-28 rounded-control border border-border-strong bg-surface-control px-3 py-1.5 text-sm tabular-nums style-console:om-mono text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
@@ -418,7 +471,12 @@ export function SettingsPage() {
                     value={newLinesPerDayInput}
                     onChange={(e) => {
                       dirtyRef.current = true;
-                      setNewLinesPerDayInput(e.target.value);
+                      const val = e.target.value;
+                      setNewLinesPerDayInput(val);
+                      if (val.trim() !== '') {
+                        const clamped = clampInt(val, 1, 100, draft.newLinesPerDay);
+                        scheduleLimitPatch({ newLinesPerDay: clamped });
+                      }
                     }}
                     onBlur={() => {
                       const clamped = clampInt(
@@ -430,10 +488,10 @@ export function SettingsPage() {
                       setNewLinesPerDayInput(String(clamped));
                       if (
                         clamped !== draft.newLinesPerDay ||
-                        clamped !== settings.newLinesPerDay
+                        clamped !== settings.newLinesPerDay ||
+                        pendingLimitPatchRef.current.newLinesPerDay !== undefined
                       ) {
-                        setDraft((prev) => ({ ...prev, newLinesPerDay: clamped }));
-                        void handlePatch({ newLinesPerDay: clamped });
+                        flushLimitPatch({ newLinesPerDay: clamped });
                       }
                     }}
                     className="w-full sm:w-28 rounded-control border border-border-strong bg-surface-control px-3 py-1.5 text-sm tabular-nums style-console:om-mono text-fg focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"

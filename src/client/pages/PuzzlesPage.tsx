@@ -236,6 +236,7 @@ export function PuzzlesPage() {
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>(initialCourseIds);
   const [coursePickerOpen, setCoursePickerOpen] = useState(false);
   const coursePickerRef = useRef<HTMLDivElement | null>(null);
+  const coursePickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>('all');
   const [selectedCourseIndex, setSelectedCourseIndex] = useState<CourseIndex | null>(null);
   const [allExercises, setAllExercises] = useState<ExercisePuzzle[]>([]);
@@ -313,7 +314,10 @@ export function PuzzlesPage() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCoursePickerOpen(false);
+      if (e.key === 'Escape') {
+        setCoursePickerOpen(false);
+        coursePickerTriggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -1311,6 +1315,8 @@ export function PuzzlesPage() {
     <div className="space-y-1 max-h-64 overflow-y-auto">
       <button
         type="button"
+        role="option"
+        aria-selected={selectedCourseIds.length === 0}
         onClick={() => handleCoursesChange([])}
         className={`w-full flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors ${
           selectedCourseIds.length === 0
@@ -1327,6 +1333,8 @@ export function PuzzlesPage() {
           <button
             key={c.id}
             type="button"
+            role="option"
+            aria-selected={checked}
             onClick={() => toggleCourseSelection(c.id)}
             className={`w-full flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition-colors ${
               checked
@@ -1424,6 +1432,7 @@ export function PuzzlesPage() {
     <div className="hidden md:flex items-center gap-2">
       <div className="relative" ref={coursePickerRef}>
         <button
+          ref={coursePickerTriggerRef}
           type="button"
           aria-label="Filter courses for puzzles"
           aria-expanded={coursePickerOpen}
@@ -1435,7 +1444,12 @@ export function PuzzlesPage() {
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
         </button>
         {coursePickerOpen && (
-          <div className="absolute right-0 z-40 mt-1.5 w-72 rounded-panel border border-border-strong bg-surface p-2 shadow-3">
+          <div
+            role="listbox"
+            aria-label="Select courses"
+            aria-multiselectable="true"
+            className="absolute right-0 z-40 mt-1.5 w-72 rounded-panel border border-border-strong bg-surface p-2 shadow-3"
+          >
             <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-medium text-fg-muted">
               <span>Select courses</span>
               {selectedCourseIds.length > 0 && (

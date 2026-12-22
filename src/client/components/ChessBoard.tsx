@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
@@ -13,6 +13,7 @@ import 'chessground/assets/chessground.cburnett.css';
 import '../styles/board-themes.css';
 import '../styles/piece-themes.css';
 import { normalizeCastlingUci } from '@shared/analysis';
+import { parseKeyboardMove, stepBoardSquare } from '@shared/boardA11y';
 import type { ArrowColor, BoardArrow, BoardHighlight } from '@shared/types';
 import { useSettings } from '../hooks/useSettings';
 import { PromotionModal } from './PromotionModal';
@@ -28,6 +29,7 @@ export interface ChessBoardProps {
   wrongFlashKey?: number;
   snapbackKey?: number;
   maxSizeClassName?: string;
+  announcement?: string;
   onMove?: (uci: string) => void;
   onTapBoard?: () => void;
   onUserShapesChange?: (arrows: BoardArrow[], highlights: BoardHighlight[]) => void;
@@ -48,6 +50,7 @@ export const ChessBoard = memo(function ChessBoard({
   wrongFlashKey = 0,
   snapbackKey = 0,
   maxSizeClassName = 'max-w-[min(68svh,560px)]',
+  announcement,
   onMove,
   onTapBoard,
   onUserShapesChange,
@@ -66,6 +69,10 @@ export const ChessBoard = memo(function ChessBoard({
     color: 'white' | 'black';
   } | null>(null);
   const [flashActive, setFlashActive] = useState(false);
+  const [cursorSquare, setCursorSquare] = useState<string | null>(null);
+  const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [kbMoveDraft, setKbMoveDraft] = useState('');
+  const [kbAnnouncement, setKbAnnouncement] = useState('');
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -82,6 +89,7 @@ export const ChessBoard = memo(function ChessBoard({
 
   useEffect(() => {
     setPendingPromo(null);
+    setSelectedSquare(null);
   }, [fen, interactive]);
 
   useEffect(() => {
@@ -261,13 +269,102 @@ export const ChessBoard = memo(function ChessBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shapesKey]);
 
+  const handleBoardKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!interactive || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ((e.target as HTMLElement | null)?.tagName === 'INPUT') return;
+    if (
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown' ||
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight'
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      const base = cursorSquare ?? selectedSquare ?? (orientation === 'white' ? 'e2' : 'e7');
+      const nextSq = stepBoardSquare(base, e.key, orientation);
+      setCursorSquare(nextSq);
+      setKbAnnouncement(
+        selectedSquare
+          ? `Cursor on ${nextSq} (${selectedSquare} selected)`
+          : `Cursor on ${nextSq}`,
+      );
+      return;
+    }
+    if (e.key === 'Escape' && selectedSquare) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedSquare(null);
+      setKbAnnouncement('Selection cleared');
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && cursorSquare) {
+      e.preventDefault();
+      e.stopPropagation();
+      const curKey = cursorSquare as Key;
+      if (selectedSquare) {
+        const legal = dests.get(selectedSquare as Key) ?? [];
+        if (legal.includes(curKey)) {
+          if (isPromotionMove(selectedSquare, cursorSquare)) {
+            setPendingPromo({ orig: selectedSquare, dest: cursorSquare, color: turnColor });
+          } else {
+            const normalized = normalizeCastlingUci(fen, `${selectedSquare}${cursorSquare}`);
+            setSelectedSquare(null);
+            onMoveRef.current?.(normalized);
+          }
+          return;
+        }
+      }
+      const nextDests = dests.get(curKey) ?? [];
+      if (nextDests.length > 0) {
+        setSelectedSquare(cursorSquare);
+        setKbAnnouncement(
+          `${cursorSquare} selected — destinations: ${nextDests.slice(0, 6).join(', ')}${nextDests.length > 6 ? ', ...' : ''}`,
+        );
+      } else {
+        setSelectedSquare(null);
+        setKbAnnouncement(`No legal moves from ${cursorSquare}`);
+      }
+    }
+  };
+
+  const submitKeyboardMove = () => {
+    if (!interactive) return;
+    const uci = parseKeyboardMove(fen, kbMoveDraft);
+    if (!uci) {
+      setKbAnnouncement(`Illegal move: ${kbMoveDraft}`);
+      return;
+    }
+    setKbMoveDraft('');
+    setSelectedSquare(null);
+    setKbAnnouncement(`Played ${uci}`);
+    onMoveRef.current?.(uci);
+  };
+
+  const activeAnnouncement =
+    kbAnnouncement ||
+    announcement ||
+    `Last move ${lastMove ? `${lastMove[0]} to ${lastMove[1]}` : 'none'}. ${
+      turnColor === 'white' ? 'White' : 'Black'
+    } to move${isCheck ? ', in check' : ''}.`;
+
   const themeClass = `theme-${settings.boardTheme}`;
   const pieceClass = `piece-${settings.pieceTheme}`;
   const coordsClass = settings.showCoordinates ? '' : 'no-coords';
 
   return (
     <div
-      className={`relative w-full aspect-square ${maxSizeClassName} mx-auto select-none ${
+      role="region"
+      aria-label={`Chessboard, ${orientation} at bottom, ${
+        turnColor === 'white' ? 'White' : 'Black'
+      } to move${isCheck ? ', in check' : ''}`}
+      tabIndex={interactive ? 0 : undefined}
+      onKeyDown={handleBoardKeyDown}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setCursorSquare(null);
+        }
+      }}
+      className={`relative w-full aspect-square ${maxSizeClassName} mx-auto select-none rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/80 ${
         interactive ? 'touch-none' : 'touch-pan-y'
       } ${themeClass} ${pieceClass} ${coordsClass}`}
       onClick={() => {
@@ -280,6 +377,43 @@ export const ChessBoard = memo(function ChessBoard({
         ref={containerRef}
         className="cg-wrap w-full h-full rounded-control style-editorial:rounded-none style-console:rounded-chip style-arena:rounded-none overflow-hidden"
       />
+      {cursorSquare && interactive && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute z-10 h-[12.5%] w-[12.5%] ring-2 ring-inset ring-accent"
+          style={{
+            left: `${((orientation === 'white' ? cursorSquare.charCodeAt(0) - 97 : 7 - (cursorSquare.charCodeAt(0) - 97)) * 12.5).toFixed(2)}%`,
+            top: `${((orientation === 'white' ? 8 - Number(cursorSquare[1]) : Number(cursorSquare[1]) - 1) * 12.5).toFixed(2)}%`,
+          }}
+        />
+      )}
+      {interactive && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitKeyboardMove();
+          }}
+          className="sr-only focus-within:not-sr-only focus-within:absolute focus-within:bottom-2 focus-within:left-2 focus-within:z-30 focus-within:flex focus-within:items-center focus-within:gap-1 focus-within:rounded-control focus-within:border focus-within:border-accent focus-within:bg-surface focus-within:p-1 focus-within:shadow-2"
+        >
+          <input
+            type="text"
+            value={kbMoveDraft}
+            onChange={(e) => setKbMoveDraft(e.target.value)}
+            placeholder="Move (e.g. Nf3)"
+            aria-label="Enter move in SAN or UCI, e.g. Nf3 or e2e4"
+            className="w-28 rounded-chip bg-surface-control px-2 py-1 text-xs text-fg placeholder:text-fg-muted focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="rounded-chip bg-accent px-2 py-1 text-xs font-semibold text-accent-fg"
+          >
+            Play
+          </button>
+        </form>
+      )}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {activeAnnouncement}
+      </div>
       {flashActive && <div key={wrongFlashKey} className="board-wrong-flash" />}
       {pendingPromo && (
         <PromotionModal

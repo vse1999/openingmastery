@@ -32,14 +32,14 @@ export function TrainerSkeleton({ label = 'Loading trainer...' }: TrainerSkeleto
       <span className="sr-only">{label}</span>
 
       {/* Top session bar skeleton */}
-      <div className="flex items-center justify-between gap-3 border-b border-border pb-2.5 shrink-0">
-        <div className="flex items-center gap-3">
-          <Skeleton className="h-7 w-16" />
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="hidden h-5 w-20 sm:block" />
+      <div className="flex items-center justify-between gap-2 sm:gap-3 border-b border-border pb-2.5 shrink-0 min-w-0 overflow-hidden">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <Skeleton className="h-7 w-14 sm:w-16 shrink-0" />
+          <Skeleton className="h-5 w-24 sm:w-40 min-w-0" />
+          <Skeleton className="hidden h-5 w-20 sm:block shrink-0" />
         </div>
-        <div className="flex items-center gap-2">
-          <Skeleton className="h-7 w-20" />
+        <div className="flex items-center gap-2 shrink-0">
+          <Skeleton className="h-7 w-16 sm:w-20" />
           <Skeleton className="h-7 w-7" />
         </div>
       </div>

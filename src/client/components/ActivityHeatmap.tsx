@@ -76,7 +76,7 @@ export function ActivityHeatmap({ days }: ActivityHeatmapProps) {
               title={label}
               aria-label={label}
               aria-pressed={isSelected}
-              onClick={() => setSelectedDay((prev) => (prev?.date === day.date ? null : day))}
+              onClick={() => setSelectedDay(day)}
               onFocus={() => setSelectedDay(day)}
               className={`h-5 sm:h-6 rounded-[4px] style-editorial:rounded-none style-console:rounded-[1px] style-arena:rounded-none border cursor-pointer ${getColor(day.count)} ${
                 isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface' : ''

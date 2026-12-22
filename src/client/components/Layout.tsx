@@ -172,7 +172,7 @@ function ShellUtilities({
           className={buttonClasses({
             variant: 'ghost',
             size: 'icon',
-            className: `md:hidden ${
+            className: `md:hidden min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 ${
               isSettingsActive
                 ? 'bg-accent/15 text-accent-text hover:bg-accent/20 hover:text-accent-text'
                 : 'text-fg-muted'
@@ -211,7 +211,7 @@ function ShellUtilities({
         className={
           compact
             ? 'h-6 min-h-0 px-1.5 text-fg-muted'
-            : 'min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 text-fg-muted'
+            : 'min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-fg-muted'
         }
       >
         {settings.darkMode ? (

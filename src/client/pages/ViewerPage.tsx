@@ -73,6 +73,7 @@ import {
   Panel,
   SegmentedControl,
   segmentedItemClasses,
+  ViewerSkeleton,
 } from '../components/ui';
 import { useBoardSwipe } from '../hooks/useBoardSwipe';
 import { useFocusMode } from '../components/Layout';
@@ -1070,7 +1071,7 @@ export function ViewerPage() {
   }, [courseIndex, chapter]);
 
   if (loading || (chapterLoading && !chapter)) {
-    return <div className="py-16 text-center text-sm text-fg-muted">Loading study viewer...</div>;
+    return <ViewerSkeleton />;
   }
 
   if (error !== null || !courseIndex || !chapter) {
@@ -1173,7 +1174,10 @@ export function ViewerPage() {
           )}
 
           <div className="min-w-0 flex-1" title={fullBreadcrumbTitle}>
-            <h1 className="truncate text-sm sm:text-base font-bold text-fg min-w-0">
+            <h1 className="flex items-center gap-1.5 truncate text-sm sm:text-base font-bold text-fg min-w-0">
+              {chapterLoading && (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent-text" aria-label="Loading chapter" />
+              )}
               {isMergedMode ? (
                 <>
                   <span>{courseIndex.name}</span>
@@ -1504,7 +1508,7 @@ export function ViewerPage() {
                   onClick={goStart}
                   aria-label="Start of chapter"
                   title="Start of chapter (Home)"
-                  className="flex h-9 sm:h-10 style-console:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
                 >
                   <ChevronsLeft className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                 </button>
@@ -1514,7 +1518,7 @@ export function ViewerPage() {
                   onClick={goPrev}
                   aria-label="Previous move"
                   title="Previous move (←)"
-                  className="flex h-9 sm:h-10 style-console:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
                 >
                   <ChevronLeft className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                 </button>
@@ -1523,7 +1527,7 @@ export function ViewerPage() {
                   onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
                   aria-label="Flip board"
                   title="Flip board (F)"
-                  className="flex h-9 sm:h-10 style-console:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
                 >
                   <Repeat className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -1533,7 +1537,7 @@ export function ViewerPage() {
                   onClick={goNext}
                   aria-label="Next move"
                   title="Next move (→)"
-                  className="flex h-9 sm:h-10 style-console:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
                 >
                   <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                 </button>
@@ -1543,7 +1547,7 @@ export function ViewerPage() {
                   onClick={goEnd}
                   aria-label="End of mainline"
                   title="End of mainline (End)"
-                  className="flex h-9 sm:h-10 style-console:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
                 >
                   <ChevronsRight className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                 </button>

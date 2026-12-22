@@ -31,7 +31,7 @@ export function Select({
           id={selectId}
           data-slot="select"
           className={[
-            'w-full h-[38px] sm:h-[var(--om-control-h-sm)] truncate whitespace-nowrap overflow-hidden text-ellipsis appearance-none rounded-control border border-border-strong bg-surface-control pl-3 pr-9 py-1.5 text-sm style-console:text-xs text-fg transition-colors',
+            'w-full h-[38px] [@media(pointer:coarse)]:h-11 sm:h-[var(--om-control-h-sm)] truncate whitespace-nowrap overflow-hidden text-ellipsis appearance-none rounded-control border border-border-strong bg-surface-control pl-3 pr-9 py-1.5 text-sm style-console:text-xs text-fg transition-colors',
             'style-editorial:bg-transparent style-editorial:border-border-strong',
             'hover:border-fg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas',
             'disabled:opacity-40 disabled:cursor-not-allowed',

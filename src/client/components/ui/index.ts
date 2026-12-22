@@ -58,6 +58,7 @@ export {
 export {
   Skeleton,
   TrainerSkeleton,
+  ViewerSkeleton,
   type SkeletonProps,
   type TrainerSkeletonProps,
 } from './Skeleton';

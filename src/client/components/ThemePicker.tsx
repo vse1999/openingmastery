@@ -421,7 +421,7 @@ export function HeaderThemePicker({
         className={
           compactTrigger
             ? 'h-6 min-h-0 px-1.5 text-[11px] text-fg-muted hover:text-fg gap-1'
-            : 'relative min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 text-fg-muted'
+            : 'relative min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-fg-muted'
         }
       >
         <Palette className={compactTrigger ? 'h-3.5 w-3.5' : 'h-4 w-4'} aria-hidden="true" />

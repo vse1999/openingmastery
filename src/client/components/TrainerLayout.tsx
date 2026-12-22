@@ -73,7 +73,7 @@ export function TrainerLayout({
       : parseProgressPct(progressText);
 
   return (
-    <div className="space-y-2.5 md:space-y-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-0 md:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-1.75rem)] md:flex md:flex-col md:gap-2.5">
+    <div className="space-y-2.5 md:space-y-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-0 [@media(max-width:767px)_and_(min-height:580px)]:pb-0 [@media(max-width:767px)_and_(min-height:580px)]:space-y-0 [@media(max-width:767px)_and_(min-height:580px)]:h-[calc(100dvh-var(--om-shell-top-h)-0.75rem)] [@media(max-width:767px)_and_(min-height:580px)]:flex [@media(max-width:767px)_and_(min-height:580px)]:flex-col [@media(max-width:767px)_and_(min-height:580px)]:gap-2 [@media(max-width:767px)_and_(min-height:580px)]:overflow-hidden md:h-[calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-1.75rem)] md:flex md:flex-col md:gap-2.5">
       {/* Unified Session Bar with 3 zones + decorative progress hairline */}
       <div
         data-slot="session-bar"
@@ -164,10 +164,10 @@ export function TrainerLayout({
       {topBanner && <div className="shrink-0">{topBanner}</div>}
 
       {/* Zero-Scroll 2-Column Desktop Cockpit: Hero Board | Unified Inspector */}
-      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] gap-3 md:gap-4 md:flex-1 md:min-h-0 items-stretch">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_370px] lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_480px] gap-2.5 md:gap-4 [@media(max-width:767px)_and_(min-height:580px)]:flex [@media(max-width:767px)_and_(min-height:580px)]:flex-col [@media(max-width:767px)_and_(min-height:580px)]:flex-1 [@media(max-width:767px)_and_(min-height:580px)]:min-h-0 md:flex-1 md:min-h-0 items-stretch">
         {/* Chessboard Hero Column */}
-        <div className="flex flex-col items-center justify-center min-w-0 min-h-0 md:[container-type:size] md:overflow-hidden">
-          <div className="w-full max-w-[min(100%,52svh,470px)] sm:max-w-[min(100%,56svh,500px)] md:w-[min(100%,100cqh,600px)] md:max-w-none">
+        <div className="flex flex-col items-center justify-center min-w-0 min-h-0 shrink-0 md:shrink md:[container-type:size] md:overflow-hidden">
+          <div className="w-full max-w-[min(100%,470px)] sm:max-w-[min(100%,500px)] md:w-[min(100%,100cqh,600px)] md:max-w-none">
             <BoardFrame>{board}</BoardFrame>
           </div>
         </div>
@@ -176,7 +176,7 @@ export function TrainerLayout({
         <Panel
           emphasis="default"
           padding="none"
-          className="flex flex-col min-w-0 min-h-0 md:h-full overflow-hidden divide-y divide-border"
+          className="flex flex-col min-w-0 min-h-0 [@media(max-width:767px)_and_(min-height:580px)]:flex-1 [@media(max-width:767px)_and_(min-height:580px)]:overflow-y-auto [@media(max-width:767px)_and_(min-height:580px)]:pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:h-full md:overflow-hidden divide-y divide-border"
         >
           {/* Feedback & Notes Zone */}
           {feedbackStrip && (

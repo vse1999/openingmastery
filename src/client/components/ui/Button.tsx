@@ -35,10 +35,10 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  xs: 'min-h-[30px] style-console:min-h-[26px] px-2.5 py-1 text-xs rounded-control',
-  sm: 'min-h-[38px] sm:min-h-[var(--om-control-h-sm)] px-3 py-1.5 text-xs rounded-control',
-  md: 'min-h-[42px] sm:min-h-[var(--om-control-h-md)] px-4 py-2 text-sm style-console:text-xs rounded-control',
-  icon: 'h-[38px] w-[38px] sm:h-[var(--om-control-h-sm)] sm:w-[var(--om-control-h-sm)] p-0 text-sm rounded-control',
+  xs: 'min-h-[30px] [@media(pointer:coarse)]:min-h-9 style-console:min-h-[26px] px-2.5 py-1 text-xs rounded-control',
+  sm: 'min-h-[38px] [@media(pointer:coarse)]:min-h-11 sm:min-h-[var(--om-control-h-sm)] px-3 py-1.5 text-xs rounded-control',
+  md: 'min-h-[42px] [@media(pointer:coarse)]:min-h-11 sm:min-h-[var(--om-control-h-md)] px-4 py-2 text-sm style-console:text-xs rounded-control',
+  icon: 'h-[38px] w-[38px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 sm:h-[var(--om-control-h-sm)] sm:w-[var(--om-control-h-sm)] p-0 text-sm rounded-control',
 };
 
 export function buttonClasses({

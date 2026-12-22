@@ -954,6 +954,75 @@ export function LearnPage() {
   const remainingRecallMoves =
     session.phase === 'recall' ? Math.max(0, currentLine.nodes.length - session.stepIdx) : 0;
 
+  const learnOptionsControls = (
+    <div className="space-y-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+          <span>Depth</span>
+          <select
+            aria-label="Max learn depth"
+            value={learnMaxDepth}
+            onChange={(e) => setLearnMaxDepth(Number(e.target.value))}
+            className="rounded-control border border-border-strong bg-surface-control px-1.5 py-0.5 [@media(pointer:coarse)]:py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <option value={0}>Full</option>
+            <option value={5}>5 moves</option>
+            <option value={8}>8 moves</option>
+            <option value={10}>10 moves</option>
+            <option value={12}>12 moves</option>
+          </select>
+        </label>
+
+        <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+          <span>Order</span>
+          <select
+            aria-label="Learn order"
+            value={learnOrder}
+            onChange={(e) => setLearnOrder(e.target.value as 'chapter' | 'shortest')}
+            className="rounded-control border border-border-strong bg-surface-control px-1.5 py-0.5 [@media(pointer:coarse)]:py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <option value="chapter">Chapter</option>
+            <option value="shortest">Shortest first</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          variant="secondary"
+          size="xs"
+          disabled={lineActionPending}
+          onClick={() => void handleMarkKnown()}
+          title="Mark this line as already known (schedules Easy)"
+        >
+          <Check className="h-3 w-3" aria-hidden="true" />
+          <span>Already Known</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={lineActionPending}
+          onClick={() => void handleToggleSuspend(!suspendedLineIds.has(currentLine.lineId))}
+          title={
+            suspendedLineIds.has(currentLine.lineId)
+              ? 'Unsuspend this line'
+              : 'Suspend this line from Learn & Review'
+          }
+        >
+          <Ban className="h-3 w-3" aria-hidden="true" />
+          <span>{suspendedLineIds.has(currentLine.lineId) ? 'Unsuspend' : 'Suspend'}</span>
+        </Button>
+      </div>
+
+      <Link
+        to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
+        className="inline-block text-accent-text hover:underline"
+      >
+        Open in Viewer →
+      </Link>
+    </div>
+  );
+
   const sidePanel = (
     <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5 p-3.5 style-editorial:px-0 style-console:p-2.5">
       {/* Desktop-only sidePanel tabs (Current Line | Chapters) */}
@@ -1122,7 +1191,7 @@ export function LearnPage() {
           </div>
         </div>
 
-        <div className="pt-2.5 border-t border-border space-y-2 text-xs shrink-0">
+        <div className="hidden md:block pt-2.5 border-t border-border space-y-2 text-xs shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
               <span>Depth</span>
@@ -1210,6 +1279,9 @@ export function LearnPage() {
         headerContext={headerContext}
         statusBadge={statusBadge}
         syncStatus={<SyncStatusPill />}
+        filterTriggerLabel="Options"
+        filterContent={learnOptionsControls}
+        desktopFilters={<span className="hidden" />}
         hideFeedbackOnDesktop={sideTab === 'chapters'}
         expandFeedbackOnDesktop={false}
         topBanner={

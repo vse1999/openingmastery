@@ -968,6 +968,116 @@ export function DrillPage() {
   const playedNodes = currentLine.nodes.slice(0, session.stepIdx);
   const remainingCount = Math.max(0, currentLine.nodes.length - session.stepIdx);
 
+  const drillOptionsControls = (
+    <div className="space-y-3 text-xs">
+      <div className="space-y-1">
+        <span className="text-[11px] font-medium text-fg-muted">Lines</span>
+        <SegmentedControl role="group" aria-label="Filter lines to drill" fullWidth>
+          <button
+            type="button"
+            onClick={() => handleScopeChange('all')}
+            className={segmentedItemClasses(scopeFilter === 'all', 'text-[11px] px-1.5 py-1.5')}
+          >
+            All ({scopeCounts.all})
+          </button>
+          <button
+            type="button"
+            onClick={() => handleScopeChange('learned')}
+            className={segmentedItemClasses(scopeFilter === 'learned', 'text-[11px] px-1.5 py-1.5')}
+          >
+            Learned ({scopeCounts.learned})
+          </button>
+          <button
+            type="button"
+            onClick={() => handleScopeChange('unlearned')}
+            className={segmentedItemClasses(scopeFilter === 'unlearned', 'text-[11px] px-1.5 py-1.5')}
+          >
+            Unlearned ({scopeCounts.unlearned})
+          </button>
+        </SegmentedControl>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+          <span>Order</span>
+          <select
+            aria-label="Drill order"
+            value={drillOrder}
+            onChange={(e) => handleOrderChange(e.target.value as DrillOrder)}
+            className="rounded-control border border-border-strong bg-surface-control px-1.5 py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <option value="chapter">In order</option>
+            <option value="shuffled">Shuffled</option>
+            <option value="shortest">Shortest</option>
+          </select>
+        </label>
+
+        {drillOrder === 'shuffled' && (
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              setCustomMissedQueue(null);
+              setShuffleNonce((n) => n + 1);
+            }}
+          >
+            <Shuffle className="h-3 w-3" aria-hidden="true" />
+            <span>Reshuffle</span>
+          </Button>
+        )}
+
+        <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+          <span>Depth</span>
+          <select
+            aria-label="Max drill depth"
+            value={drillMaxDepth}
+            onChange={(e) => handleDepthChange(Number(e.target.value))}
+            className="rounded-control border border-border-strong bg-surface-control px-1.5 py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <option value={0}>Full</option>
+            <option value={5}>5 moves</option>
+            <option value={8}>8 moves</option>
+            <option value={10}>10 moves</option>
+            <option value={12}>12 moves</option>
+          </select>
+        </label>
+
+        <label className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+          <Clock className="h-3 w-3" aria-hidden="true" />
+          <span>Blitz</span>
+          <select
+            aria-label="Blitz timer"
+            value={blitzSeconds}
+            onChange={(e) => setBlitzSeconds(Number(e.target.value) as 0 | 5 | 10 | 15)}
+            className="rounded-control border border-border-strong bg-surface-control px-1.5 py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <option value={0}>Off</option>
+            <option value={5}>5s</option>
+            <option value={10}>10s</option>
+            <option value={15}>15s</option>
+          </select>
+        </label>
+      </div>
+
+      <label className="flex items-center gap-2 text-xs text-fg-secondary cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={autoAdvance}
+          onChange={(e) => handleToggleAutoAdvance(e.target.checked)}
+          className="h-4 w-4 rounded border-border-strong accent-accent"
+        />
+        <span>Auto-advance to next line</span>
+      </label>
+
+      <Link
+        to={`/viewer/${selectedCourseId}?chapterIdx=${currentLine.chapterIdx}&nodeId=${encodeURIComponent(currentNode.id)}`}
+        className="inline-block text-accent-text hover:underline"
+      >
+        Open in Viewer →
+      </Link>
+    </div>
+  );
+
   const sidePanel = (
     <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5 p-3.5 style-editorial:px-0 style-console:p-2.5">
       {/* Desktop-only sidePanel tabs (Current Line | Chapters) */}
@@ -1105,8 +1215,8 @@ export function DrillPage() {
           </div>
         </div>
 
-        {/* Drill Controls */}
-        <div className="pt-2.5 border-t border-border space-y-2.5 text-xs shrink-0">
+        {/* Drill Controls (desktop inline; mobile uses Options BottomSheet) */}
+        <div className="hidden md:block pt-2.5 border-t border-border space-y-2.5 text-xs shrink-0">
           {/* Scope Filter */}
           <div className="space-y-1">
             <span className="text-[11px] font-medium text-fg-muted">Lines</span>
@@ -1240,6 +1350,9 @@ export function DrillPage() {
         )}
         headerContext={headerContext}
         statusBadge={statusBadge}
+        filterTriggerLabel="Options"
+        filterContent={drillOptionsControls}
+        desktopFilters={<span className="hidden" />}
         hideFeedbackOnDesktop={sideTab === 'chapters'}
         expandFeedbackOnDesktop={false}
         board={

@@ -66,6 +66,19 @@ export const ChessBoard = memo(function ChessBoard({
     color: 'white' | 'black';
   } | null>(null);
   const [flashActive, setFlashActive] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (ev: MediaQueryListEvent) => setPrefersReducedMotion(ev.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
     setPendingPromo(null);
@@ -147,7 +160,7 @@ export const ChessBoard = memo(function ChessBoard({
       fen,
       orientation,
       coordinates: true,
-      animation: { enabled: true, duration: 120 },
+      animation: { enabled: !prefersReducedMotion, duration: prefersReducedMotion ? 0 : 120 },
       highlight: { lastMove: true, check: true },
       draggable: { enabled: true, showGhost: true, distance: 3, autoDistance: true },
       selectable: { enabled: interactive },
@@ -203,6 +216,7 @@ export const ChessBoard = memo(function ChessBoard({
       turnColor,
       check: isCheck,
       lastMove: parsedLastMove,
+      animation: { enabled: !prefersReducedMotion, duration: prefersReducedMotion ? 0 : 120 },
       draggable: { enabled: true, showGhost: true, distance: 3, autoDistance: true },
       selectable: { enabled: interactive },
       movable: {
@@ -236,6 +250,7 @@ export const ChessBoard = memo(function ChessBoard({
     isPromotionMove,
     wrongFlashKey,
     snapbackKey,
+    prefersReducedMotion,
   ]);
 
   useEffect(() => {

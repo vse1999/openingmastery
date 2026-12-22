@@ -28,9 +28,10 @@ const SHORTCUT_GROUPS = [
   {
     title: 'Learn, Review & Drill',
     items: [
+      { keys: '← / →', desc: 'Step moves in Learn Show' },
+      { keys: 'Space / Enter', desc: 'Advance / continue' },
       { keys: 'H', desc: 'Show piece hint' },
       { keys: 'R', desc: 'Replay completed line (Drill / Practice)' },
-      { keys: 'Enter', desc: 'Advance to next variation' },
       { keys: 'F', desc: 'Flip board' },
     ],
   },
@@ -38,7 +39,8 @@ const SHORTCUT_GROUPS = [
     title: 'Puzzles',
     items: [
       { keys: 'H', desc: 'Show piece hint' },
-      { keys: 'Enter / →', desc: 'Next puzzle (after solving)' },
+      { keys: 'Space / Enter / →', desc: 'Next puzzle (after solving)' },
+      { keys: '←', desc: 'Previous puzzle (sequential)' },
       { keys: 'F', desc: 'Flip board' },
     ],
   },

@@ -989,7 +989,10 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
         if (e.key === 'r' || e.key === 'R') {
           e.preventDefault();
           replayCurrentLine();
-        } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
+        } else if (
+          e.key === 'ArrowRight' ||
+          ((e.key === 'Enter' || e.key === ' ') && tag !== 'BUTTON' && tag !== 'A')
+        ) {
           e.preventDefault();
           advanceToNextLine();
         }
@@ -997,7 +1000,10 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           handleShowPrev();
-        } else if (e.key === 'ArrowRight') {
+        } else if (
+          e.key === 'ArrowRight' ||
+          ((e.key === 'Enter' || e.key === ' ') && tag !== 'BUTTON' && tag !== 'A')
+        ) {
           e.preventDefault();
           handleShowNext();
         }

@@ -788,21 +788,50 @@ export function PuzzlesPage() {
     }
   }, [solved, tab, activeExercise, exStepIdx, activeFind]);
 
+  const puzzleKeyRef = useRef<{
+    tab: PuzzleTab;
+    solved: boolean;
+    canGoPrev: boolean;
+    onNext: () => void;
+    onPrev: () => void;
+  }>({
+    tab,
+    solved,
+    canGoPrev: false,
+    onNext: () => {},
+    onPrev: () => {},
+  });
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen()) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const { tab: activeTab, solved: isSolved, canGoPrev: prevAllowed, onNext, onPrev } =
+        puzzleKeyRef.current;
       if (e.key === 'f' || e.key === 'F') {
         setBoardFlipped((v) => !v);
-      } else if ((e.key === 'h' || e.key === 'H') && !solved) {
+      } else if ((e.key === 'h' || e.key === 'H') && !isSolved && activeTab !== 'rush') {
+        e.preventDefault();
         handleHint();
+      } else if (activeTab !== 'rush') {
+        if (
+          isSolved &&
+          (e.key === 'ArrowRight' ||
+            ((e.key === 'Enter' || e.key === ' ') && tag !== 'BUTTON' && tag !== 'A'))
+        ) {
+          e.preventDefault();
+          onNext();
+        } else if (e.key === 'ArrowLeft' && prevAllowed) {
+          e.preventDefault();
+          onPrev();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleHint, solved]);
+  }, [handleHint]);
 
   const handleShowSolution = () => {
     if (solved) return;
@@ -1673,6 +1702,13 @@ export function PuzzlesPage() {
   const isSequentialMode = orderMode === 'sequential';
   const currentSeqIdx = tab === 'exercises' ? exerciseIdx : findSeqIdx;
   const canGoPrev = isSequentialMode && currentSeqIdx > 0;
+  puzzleKeyRef.current = {
+    tab,
+    solved,
+    canGoPrev,
+    onNext: handleNextPuzzle,
+    onPrev: handlePrevPuzzle,
+  };
 
   return (
     <TrainerLayout

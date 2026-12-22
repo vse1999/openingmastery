@@ -1372,7 +1372,7 @@ export function ViewerPage() {
                 title={!hasMoves ? 'No moves in this chapter' : 'Drill this line'}
                 onClick={() =>
                   navigate(
-                    `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
+                    `/drill?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
                   )
                 }
               >
@@ -2107,7 +2107,7 @@ export function ViewerPage() {
               onClick={() => {
                 setActionsOpen(false);
                 navigate(
-                  `/review?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}&drill=1`,
+                  `/drill?courseId=${courseId}&chapterIdx=${chapter.idx}&nodeId=${encodeURIComponent(nearestCourseNodeId)}`,
                 );
               }}
               className="justify-start"

@@ -1059,7 +1059,7 @@ export function ScannerPage() {
                       {report.lapses.map((lapse, idx) => {
                         const expectedSan = uciToSanFromFenKey(lapse.fenKey, lapse.expectedUci);
                         const playedSan = uciToSanFromFenKey(lapse.fenKey, lapse.playedUci);
-                        const drillHref = `/review?courseId=${encodeURIComponent(lapse.courseId)}&chapterIdx=${lapse.chapterIdx ?? 0}&drill=1`;
+                        const drillHref = `/drill?courseId=${encodeURIComponent(lapse.courseId)}&chapterIdx=${lapse.chapterIdx ?? 0}`;
                         const viewerHref = `/viewer/${encodeURIComponent(lapse.courseId)}?chapterIdx=${lapse.chapterIdx ?? 0}`;
 
                         return (
@@ -1284,7 +1284,7 @@ export function ScannerPage() {
                                       });
                                       setHoleReplyUci('');
                                       setHoleAddedHref(
-                                        `/review?courseId=${encodeURIComponent(cid)}&chapterIdx=${chIdx}&nodeId=${encodeURIComponent(res.lastNodeId)}&drill=1`,
+                                        `/drill?courseId=${encodeURIComponent(cid)}&chapterIdx=${chIdx}&nodeId=${encodeURIComponent(res.lastNodeId)}`,
                                       );
                                       setBanner({
                                         kind: 'success',

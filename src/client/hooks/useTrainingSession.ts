@@ -26,8 +26,9 @@ export function resolvePostLineTransition(
   mode: TrainingSessionMode,
   queueIdx: number,
   queueLength: number,
+  autoAdvanceDrill = false,
 ): 'line_complete' | 'next' | 'done' {
-  if (mode === 'drill') return 'line_complete';
+  if (mode === 'drill' && !autoAdvanceDrill) return 'line_complete';
   return queueIdx + 1 < queueLength ? 'next' : 'done';
 }
 
@@ -379,6 +380,11 @@ export interface UseTrainingSessionOptions<T extends TrainingQueueItem = Trainin
    * Pause hydration, persistence, auto-play, and commits while the caller is still loading.
    */
   paused?: boolean;
+  /**
+   * When true in drill mode, automatically advance to the next line on completion
+   * instead of pausing on the `line_complete` phase.
+   */
+  autoAdvanceDrill?: boolean;
 }
 
 export interface UseTrainingSessionResult<T extends TrainingQueueItem = TrainingQueueItem> {
@@ -419,6 +425,7 @@ export interface UseTrainingSessionResult<T extends TrainingQueueItem = Training
   startRecall: (infoText?: string) => void;
   returnToShow: () => void;
   replayCurrentLine: () => void;
+  goToPrevLine: () => void;
   advanceToNextLine: () => void;
   toggleBoardFlip: () => void;
   retryCommit: () => void;
@@ -438,6 +445,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     onCommitLine,
     optimisticCommit = false,
     paused = false,
+    autoAdvanceDrill = false,
   } = options;
 
   const { settings } = useSettings();
@@ -628,7 +636,12 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
         setSessionCorrectFirstTry((c) => c + completion.firstTryCount);
 
         const currentQueue = queueRef.current;
-        const transition = resolvePostLineTransition(mode, queueIdx, currentQueue.length);
+        const transition = resolvePostLineTransition(
+          mode,
+          queueIdx,
+          currentQueue.length,
+          autoAdvanceDrill,
+        );
 
         if (transition === 'line_complete') {
           const totalMistakes = Object.values(mistakesByNodeId).reduce((a, b) => a + b, 0);
@@ -752,6 +765,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     lineRepCount,
     commitError,
     optimisticCommit,
+    autoAdvanceDrill,
     play,
   ]);
 
@@ -909,6 +923,25 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     setMoveStartTime(Date.now());
   }, [currentItem]);
 
+  const goToPrevLine = useCallback(() => {
+    if (queueIdx <= 0) return;
+    const currentQueue = queueRef.current;
+    const prevQ = queueIdx - 1;
+    const nextPhase: TrainingPhase = mode === 'learn' ? 'show' : 'recall';
+    setLineRepCount(0);
+    setLastLineStats(null);
+    setQueueIdx(prevQ);
+    setPhase(nextPhase);
+    setStepIdx(nextPhase === 'recall' ? (currentQueue[prevQ]?.startIndex ?? 0) : 0);
+    setMistakesByNodeId({});
+    setElapsedByNodeId({});
+    setUsedHintForNode(new Set());
+    setHintSquare(null);
+    setExpectedArrow(null);
+    setFeedback(null);
+    setMoveStartTime(Date.now());
+  }, [queueIdx, mode]);
+
   const advanceToNextLine = useCallback(() => {
     const currentQueue = queueRef.current;
     setLineRepCount(0);
@@ -1043,6 +1076,7 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     startRecall,
     returnToShow,
     replayCurrentLine,
+    goToPrevLine,
     advanceToNextLine,
     toggleBoardFlip,
     retryCommit,

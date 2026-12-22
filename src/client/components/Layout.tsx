@@ -23,6 +23,7 @@ import {
   ScanSearch,
   Settings,
   Sun,
+  Swords,
 } from 'lucide-react';
 import type { DesignStyle } from '@shared/types';
 import { useAuth } from './AuthGate';
@@ -37,6 +38,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Library', icon: LayoutDashboard },
   { to: '/learn', label: 'Learn', icon: GraduationCap },
   { to: '/review', label: 'Review', icon: Brain },
+  { to: '/drill', label: 'Drill', icon: Swords },
   { to: '/puzzles', label: 'Puzzles', icon: Puzzle },
   { to: '/scanner', label: 'Scanner', icon: ScanSearch },
   { to: '/insights', label: 'Insights', icon: BarChart3 },
@@ -46,6 +48,12 @@ const NAV_ITEMS = [
 const MOBILE_PRIMARY_NAV = NAV_ITEMS.slice(0, 4);
 
 const MOBILE_MORE_ITEMS = [
+  {
+    to: '/puzzles',
+    label: 'Puzzles',
+    description: 'Course exercises and weighted Find the Move drills',
+    icon: Puzzle,
+  },
   {
     to: '/scanner',
     label: 'Game Scanner',
@@ -226,7 +234,11 @@ function MobileBottomNav({
   moreOpen,
   onOpenMore,
 }: MobileBottomNavProps) {
-  const moreActive = isActive('/scanner') || isActive('/insights') || isActive('/settings');
+  const moreActive =
+    isActive('/puzzles') ||
+    isActive('/scanner') ||
+    isActive('/insights') ||
+    isActive('/settings');
 
   if (styleId === 'studio') {
     return (

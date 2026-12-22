@@ -14,6 +14,9 @@ const LearnPage = lazy(() =>
 const ReviewPage = lazy(() =>
   import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
 );
+const DrillPage = lazy(() =>
+  import('./pages/DrillPage').then((m) => ({ default: m.DrillPage })),
+);
 const PuzzlesPage = lazy(() =>
   import('./pages/PuzzlesPage').then((m) => ({ default: m.PuzzlesPage })),
 );
@@ -41,6 +44,7 @@ export function App() {
                 <Route path="/viewer/:courseId" element={<ViewerPage />} />
                 <Route path="/learn" element={<LearnPage />} />
                 <Route path="/review" element={<ReviewPage />} />
+                <Route path="/drill" element={<DrillPage />} />
                 <Route path="/puzzles" element={<PuzzlesPage />} />
                 <Route path="/scanner" element={<ScannerPage />} />
                 <Route path="/insights" element={<InsightsPage />} />

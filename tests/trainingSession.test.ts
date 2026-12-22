@@ -413,10 +413,16 @@ describe('computeLineCompletion (usedHint rating & mode semantics)', () => {
 });
 
 describe('resolvePostLineTransition (drill replay vs auto-advance)', () => {
-  it('pauses on line_complete in drill mode regardless of queue position', () => {
+  it('pauses on line_complete in drill mode when autoAdvanceDrill is false (default)', () => {
     expect(resolvePostLineTransition('drill', 0, 5)).toBe('line_complete');
     expect(resolvePostLineTransition('drill', 4, 5)).toBe('line_complete');
     expect(resolvePostLineTransition('drill', 0, 1)).toBe('line_complete');
+    expect(resolvePostLineTransition('drill', 0, 5, false)).toBe('line_complete');
+  });
+
+  it('auto-advances to next or done in drill mode when autoAdvanceDrill is true', () => {
+    expect(resolvePostLineTransition('drill', 0, 3, true)).toBe('next');
+    expect(resolvePostLineTransition('drill', 2, 3, true)).toBe('done');
   });
 
   it('auto-advances to next or done in learn and review modes', () => {

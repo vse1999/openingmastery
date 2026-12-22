@@ -18,6 +18,7 @@ import {
   Puzzle,
   RefreshCw,
   Search,
+  Swords,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -740,6 +741,19 @@ export function DashboardPage() {
                           </Link>
                           {course.lineCount > 0 && (
                             <Link
+                              to={`/drill?courseId=${course.id}`}
+                              title="Drill all lines in this course"
+                              className={buttonClasses({
+                                variant: 'secondary',
+                                size: 'xs',
+                              })}
+                            >
+                              <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Drill</span>
+                            </Link>
+                          )}
+                          {course.lineCount > 0 && (
+                            <Link
                               to={`/viewer/${course.id}?mode=merged`}
                               title="View all chapters merged in one tree"
                               className={buttonClasses({
@@ -964,6 +978,15 @@ export function DashboardPage() {
                                                     })}
                                                   >
                                                     Learn
+                                                  </Link>
+                                                  <Link
+                                                    to={`/drill?courseId=${course.id}&chapterIdx=${ch.idx}`}
+                                                    className={buttonClasses({
+                                                      variant: 'secondary',
+                                                      size: 'xs',
+                                                    })}
+                                                  >
+                                                    Drill
                                                   </Link>
                                                 </div>
                                               </div>

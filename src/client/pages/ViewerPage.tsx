@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import type { CommentLineStep } from '@shared/commentLines';
 import {
   findNearestCourseNodeId,
   injectCommentVariation,
@@ -186,6 +187,10 @@ export function ViewerPage() {
   const [workingRoot, setWorkingRoot] = useState<CourseNode | null>(null);
   const [hasScratchMoves, setHasScratchMoves] = useState(false);
   const [commentOriginNodeId, setCommentOriginNodeId] = useState<string | null>(null);
+  const [commentPreview, setCommentPreview] = useState<{
+    steps: CommentLineStep[];
+    stepIndex: number;
+  } | null>(null);
   const [nodeEdits, setNodeEdits] = useState<Record<string, string>>({});
   const [activeNodeId, setActiveNodeId] = useState<string>('');
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
@@ -247,6 +252,7 @@ export function ViewerPage() {
         setWorkingRoot(res.chapter.root);
         setHasScratchMoves(false);
         setCommentOriginNodeId(null);
+        setCommentPreview(null);
         setNodeEdits(res.nodeEdits);
 
         if (targetNodeId && treeContainsNode(res.chapter.root, targetNodeId)) {
@@ -386,6 +392,7 @@ export function ViewerPage() {
     (nodeId: string, sound = true) => {
       const entry = nodeMap.get(nodeId);
       if (!entry) return;
+      setCommentPreview(null);
       if (!isScratchNodeId(nodeId)) {
         setCommentOriginNodeId(null);
       }
@@ -405,7 +412,18 @@ export function ViewerPage() {
 
   const handlePlayCommentLine = useCallback(
     (payload: CommentLineSelectPayload) => {
+      if (payload.anchorKind === 'fen') {
+        setCommentPreview({ steps: payload.steps, stepIndex: payload.stepIndex });
+        const targetStep = payload.steps[payload.stepIndex];
+        if (targetStep && !targetStep.isNullMove) {
+          if (targetStep.san.includes('+') || targetStep.san.includes('#')) play('check');
+          else if (targetStep.san.includes('x')) play('capture');
+          else play('move');
+        }
+        return;
+      }
       if (!effectiveRoot) return;
+      setCommentPreview(null);
       const result = injectCommentVariation(
         effectiveRoot,
         payload.anchorNodeId,
@@ -481,6 +499,11 @@ export function ViewerPage() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen()) return;
       if (e.key === 'Escape') {
+        if (commentPreview) {
+          e.preventDefault();
+          setCommentPreview(null);
+          return;
+        }
         if (drawerOpen) {
           setDrawerOpen(false);
           return;
@@ -493,6 +516,21 @@ export function ViewerPage() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (commentPreview) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setCommentPreview((p) => (p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p));
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setCommentPreview((p) =>
+            p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+          );
+          return;
+        }
+      }
 
       if (practice.active) {
         const phase = practice.state?.phase;
@@ -543,7 +581,7 @@ export function ViewerPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, practice, goPrev, goNext, goSibling, goStart, goEnd]);
+  }, [drawerOpen, practice, commentPreview, goPrev, goNext, goSibling, goStart, goEnd]);
 
   const handleSelectMoveNode = useCallback(
     (id: string) => {
@@ -607,6 +645,7 @@ export function ViewerPage() {
   const handleBackToCourse = useCallback(() => {
     if (!effectiveRoot) return;
     setCommentOriginNodeId(null);
+    setCommentPreview(null);
     const targetId = findNearestCourseNodeId(effectiveRoot, currentTreeActiveId);
     selectNode(targetId, false);
   }, [effectiveRoot, currentTreeActiveId, selectNode]);
@@ -614,6 +653,7 @@ export function ViewerPage() {
   const handleClearAnalysis = useCallback(() => {
     if (!effectiveRoot) return;
     setCommentOriginNodeId(null);
+    setCommentPreview(null);
     const targetId = findNearestCourseNodeId(effectiveRoot, currentTreeActiveId);
     if (isMergedMode) {
       if (!merged.mergedTree) return;
@@ -763,6 +803,7 @@ export function ViewerPage() {
 
   const handleModeSwitch = useCallback(
     (nextMode: 'chapter' | 'merged') => {
+      setCommentPreview(null);
       if (nextMode === 'merged') {
         setSearchParams({ mode: 'merged', chapterIdx: String(chapterIdx) });
       } else {
@@ -810,6 +851,7 @@ export function ViewerPage() {
 
   const handleSelectChapter = useCallback(
     (idx: number) => {
+      setCommentPreview(null);
       setSearchParams({ chapterIdx: String(idx) });
       setDrawerOpen(false);
     },
@@ -1044,6 +1086,82 @@ export function ViewerPage() {
     [commentOriginNodeId, nodeMap],
   );
 
+  const activeAncestors = useMemo(() => {
+    if (!activeEntry?.parent) return undefined;
+    const list: Array<{ nodeId: string; fen: string; san?: string }> = [];
+    let curr: CourseNode | null = activeEntry.parent;
+    while (curr) {
+      list.push({ nodeId: curr.id, fen: curr.fen, san: curr.san });
+      curr = nodeMap.get(curr.id)?.parent ?? null;
+    }
+    return list;
+  }, [activeEntry, nodeMap]);
+
+  const commentOriginAncestors = useMemo(() => {
+    if (!commentOriginEntry?.parent) return undefined;
+    const list: Array<{ nodeId: string; fen: string; san?: string }> = [];
+    let curr: CourseNode | null = commentOriginEntry.parent;
+    while (curr) {
+      list.push({ nodeId: curr.id, fen: curr.fen, san: curr.san });
+      curr = nodeMap.get(curr.id)?.parent ?? null;
+    }
+    return list;
+  }, [commentOriginEntry, nodeMap]);
+
+  const previewStep = commentPreview
+    ? (commentPreview.steps[commentPreview.stepIndex] ?? null)
+    : null;
+  const previewLastMove: [string, string] | null =
+    previewStep && previewStep.uci.length >= 4 && !previewStep.isNullMove
+      ? [previewStep.uci.slice(0, 2), previewStep.uci.slice(2, 4)]
+      : null;
+  const displayedBoardFen = previewStep ? previewStep.fen : activeFen;
+  const displayedBoardLastMove = previewStep ? previewLastMove : lastMove;
+  const previewBanner =
+    commentPreview && previewStep ? (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-info-text/35 bg-info-text/10 px-2 py-1 text-[11px] text-info-text">
+        <span className="font-medium truncate">
+          Previewing {previewStep.isWhite ? `${previewStep.fullmove}.` : `${previewStep.fullmove}...`}
+          {previewStep.san} ({commentPreview.stepIndex + 1}/{commentPreview.steps.length})
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex <= 0}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p,
+              )
+            }
+            aria-label="Previous preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &lt;
+          </button>
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex >= commentPreview.steps.length - 1}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+              )
+            }
+            aria-label="Next preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &gt;
+          </button>
+          <button
+            type="button"
+            onClick={() => setCommentPreview(null)}
+            className="rounded bg-surface/70 px-1.5 py-0.5 font-medium hover:bg-surface cursor-pointer"
+          >
+            Back to move
+          </button>
+        </div>
+      </div>
+    ) : undefined;
+
   const commentOriginEditedComment = useMemo(() => {
     if (!commentOriginEntry) return undefined;
     if (!isMergedMode) return nodeEdits[commentOriginEntry.node.id];
@@ -1173,34 +1291,33 @@ export function ViewerPage() {
             </div>
           )}
 
-          <div className="min-w-0 flex-1" title={fullBreadcrumbTitle}>
-            <h1 className="flex items-center gap-1.5 truncate text-sm sm:text-base font-bold text-fg min-w-0">
+          <div className="min-w-0 flex-1 overflow-hidden" title={fullBreadcrumbTitle}>
+            <h1 className="flex items-center gap-1.5 text-sm sm:text-base font-bold text-fg min-w-0 overflow-hidden">
               {chapterLoading && (
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent-text" aria-label="Loading chapter" />
               )}
               {isMergedMode ? (
                 <>
-                  <span>{courseIndex.name}</span>
-                  <span className="hidden md:inline text-fg-muted font-medium">
-                    {' '}
+                  <span className="truncate">{courseIndex.name}</span>
+                  <span className="hidden md:inline shrink-0 text-fg-muted font-medium">
                     · All Chapters
                   </span>
                 </>
               ) : activeSectionTitle ? (
                 <>
-                  <span className="hidden md:inline text-fg-muted font-medium">
-                    {activeSectionTitle} ›{' '}
+                  <span className="hidden md:inline shrink-0 text-fg-muted font-medium">
+                    {activeSectionTitle} ›
                   </span>
-                  <span className="lg:inline hidden">{displayChapterTitle}</span>
-                  <span className="lg:hidden">{courseIndex.name}</span>
+                  <span className="hidden lg:inline truncate">{displayChapterTitle}</span>
+                  <span className="lg:hidden truncate">{courseIndex.name}</span>
                 </>
               ) : (
                 <>
-                  <span className="hidden lg:inline text-fg-muted font-medium">
-                    {courseIndex.name} —{' '}
+                  <span className="hidden lg:inline shrink-0 text-fg-muted font-medium">
+                    {courseIndex.name} —
                   </span>
-                  <span className="hidden lg:inline">{displayChapterTitle}</span>
-                  <span className="lg:hidden">{courseIndex.name}</span>
+                  <span className="hidden lg:inline truncate">{displayChapterTitle}</span>
+                  <span className="lg:hidden truncate">{courseIndex.name}</span>
                 </>
               )}
             </h1>
@@ -1474,12 +1591,12 @@ export function ViewerPage() {
               }
             >
               <ChessBoard
-                fen={activeFen}
+                fen={displayedBoardFen}
                 orientation={orientation}
-                interactive={boardInteractive}
-                lastMove={lastMove}
-                arrows={arrows}
-                highlights={highlights}
+                interactive={previewStep ? false : boardInteractive}
+                lastMove={displayedBoardLastMove}
+                arrows={previewStep ? [] : arrows}
+                highlights={previewStep ? EMPTY_HIGHLIGHTS : highlights}
                 hintSquare={isMergedMode && practice.active ? practice.state?.hintSquare : null}
                 wrongFlashKey={isMergedMode && practice.active ? practice.wrongFlashKey : 0}
                 snapbackKey={isMergedMode && practice.active ? practice.snapbackKey : 0}
@@ -1630,9 +1747,10 @@ export function ViewerPage() {
                 <MoveNoteCard
                   node={activeNode}
                   parentNode={activeEntry?.parent ?? null}
+                  ancestors={activeAncestors}
                   startFen={isMergedMode ? merged.mergedTree?.root.fen : chapter.startFen}
                   editedComment={isMergedMode ? activeMergedEdit : nodeEdits[activeNode.id]}
-                  activeFen={activeFen}
+                  activeFen={displayedBoardFen}
                   isScratch={isScratchNodeId(activeNode.id)}
                   variant="study"
                   embedded={true}
@@ -1641,10 +1759,12 @@ export function ViewerPage() {
                     Boolean(merged.mergedTree?.metaByNodeId.get(activeNode.id)?.sources.length)
                   }
                   bodyMaxHeightClassName="md:max-h-[24svh]"
+                  previewBanner={previewBanner}
                   onSaveNote={handleSaveNote}
                   onSelectCommentLine={handlePlayCommentLine}
                   commentOriginNode={commentOriginEntry?.node ?? null}
                   commentOriginParentNode={commentOriginEntry?.parent ?? null}
+                  commentOriginAncestors={commentOriginAncestors}
                   commentOriginEditedComment={commentOriginEditedComment}
                   onReturnToOrigin={handleReturnToCommentOrigin}
                 />
@@ -1700,7 +1820,7 @@ export function ViewerPage() {
                 </button>
               </SegmentedControl>
 
-              <div className="min-w-0 overflow-x-clip md:max-h-[65svh] md:overflow-y-auto md:overflow-x-hidden md:pr-1 lg:flex-1 lg:min-h-0 lg:max-h-none">
+              <div className="min-w-0 overflow-x-clip pb-16 md:pb-0 md:max-h-[65svh] md:overflow-y-auto md:overflow-x-hidden md:pr-1 lg:flex-1 lg:min-h-0 lg:max-h-none">
                 {isMergedMode && rightTab === 'next' && merged.mergedTree && activeNode && (
                   <div className="lg:hidden">
                     <MergedMovesPanel
@@ -1788,7 +1908,7 @@ export function ViewerPage() {
                       (activeNode.ply > 0 ||
                         Boolean(drawnShapes) ||
                         transpositionMatches.length > 1) && (
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-border bg-surface-subtle/60 px-2 py-1.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 overflow-x-auto overflow-y-hidden rounded-control border border-border bg-surface-subtle/60 px-2 py-1.5 text-xs">
                         <div className="flex flex-wrap items-center gap-1">
                           {activeNode.ply > 0 && activeEntry?.parent && activeEntry.parent.children[0]?.id !== activeNode.id && (
                             <Button

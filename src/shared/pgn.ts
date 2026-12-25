@@ -88,6 +88,8 @@ const MAX_TRANSITION_CACHE = 20_000;
 
 const FORWARD_CHESS_FEN_BLOCK_RE = /@@StartFEN@@[\s\S]*?@@EndFEN@@/gi;
 const FORWARD_CHESS_MARKER_RE = /@@[A-Za-z][A-Za-z0-9_-]*@@/g;
+const PRESERVED_LINE_MARKUP_RE =
+  /(@@StartFEN@@[\s\S]*?@@EndFEN@@|@@StartBracket@@|@@EndBracket@@)|@@[A-Za-z][A-Za-z0-9_-]*@@|\[%[a-zA-Z0-9_]+(?:\s+[^\]]*)?\]/gi;
 
 /**
  * Strips PGN command tags (`[%mdl 32768]`, `[%eval ...]`, etc.), Forward Chess / Chessable
@@ -99,6 +101,20 @@ export function cleanCommentText(raw: string): string {
     .replace(FORWARD_CHESS_FEN_BLOCK_RE, ' ')
     .replace(FORWARD_CHESS_MARKER_RE, ' ')
     .replace(/\[%[a-zA-Z0-9_]+(?:\s+[^\]]*)?\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return fixMojibake(cleaned);
+}
+
+/**
+ * Strips PGN command tags (`[%...]`) and unknown `@@...@@` markers while preserving
+ * `@@StartFEN@@...@@EndFEN@@`, `@@StartBracket@@`, and `@@EndBracket@@` so
+ * `parseCommentWithLines` can anchor embedded lines and subvariations accurately.
+ */
+export function cleanCommentPreservingLineMarkup(raw: string): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(PRESERVED_LINE_MARKUP_RE, (match, preserved?: string) => (preserved ? match : ' '))
     .replace(/\s+/g, ' ')
     .trim();
   return fixMojibake(cleaned);
@@ -160,7 +176,7 @@ export function extractCommentAnnotations(rawComment: string): ExtractedComment 
   });
 
   return {
-    cleanText: stripPgnCommandTags(clean),
+    cleanText: cleanCommentPreservingLineMarkup(clean),
     arrows,
     highlights,
     tquTags,

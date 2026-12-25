@@ -381,6 +381,47 @@ export function ReviewPage() {
     setCommentPreview(null);
   }, [session.currentNode?.id, session.stepIdx, session.phase]);
 
+  useEffect(() => {
+    if (!commentPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview(null);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview((p) => (p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview((p) =>
+          p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [commentPreview]);
+
+  const currentAncestors = useMemo(() => {
+    const line = session.currentLine;
+    if (!line || session.stepIdx <= 0) return undefined;
+    const list: Array<{ nodeId: string; fen: string; san?: string }> = [];
+    for (let i = session.stepIdx - 2; i >= 0; i--) {
+      const n = line.nodes[i];
+      if (n) list.push({ nodeId: n.id, fen: n.fen, san: n.san });
+    }
+    list.push({
+      nodeId: line.rootNode.id,
+      fen: line.rootNode.fen,
+      san: line.rootNode.san,
+    });
+    return list;
+  }, [session.currentLine, session.stepIdx]);
+
   // Blitz timer countdown
   const { handleHint } = session;
   useEffect(() => {
@@ -806,6 +847,7 @@ export function ReviewPage() {
         <MoveNoteCard
           node={currentNode}
           parentNode={currentParentNode}
+          ancestors={currentAncestors}
           startFen={currentLine.startFen}
           activeFen={displayedBoardFen}
           variant="recall"

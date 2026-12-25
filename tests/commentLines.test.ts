@@ -186,7 +186,7 @@ describe('parseCommentWithLines', () => {
 
     // Square references, hyphenated coordinates, numbered prose, illegal moves stay plain text
     const prose = parseCommentWithLines(
-      '1. Control the pawn on c4 from a2 to e5, preparing e2-e4. Not 2...Qh9 3.Ke9.',
+      '1. Control the pawn on c4 from a2 to e5, preparing e2-e4. The e4-square and the f7 pawn matter. Not 2...Qh9 3.Ke9.',
       {
         anchorNodeId: cur.id,
         anchorFen: cur.fen,
@@ -196,6 +196,174 @@ describe('parseCommentWithLines', () => {
       },
     );
     expect(getLineSegments(prose).length).toBe(0);
+  });
+
+  it('handles Hellsten 13...Kd8 @@StartBracket@@ subvariation forking and resumes outer branch cleanly', () => {
+    const pgn = `
+[Event "Hellsten Ch10"]
+[SetUp "1"]
+[FEN "r2k3r/p2qb1pp/2pp1n2/1p3bB1/3Q4/1BN5/PPP2PPP/2KRR3 w - - 6 14"]
+14. Re2 *
+`;
+    // Parent before 13...Kd8 is black to move at move 13
+    const parentFen = 'r3kb1r/p2qb1pp/2pp1n2/1p3bB1/3Q4/1BN5/PPP2PPP/2KRR3 b kq - 5 13';
+    const curFen = 'r2k3r/p2qb1pp/2pp1n2/1p3bB1/3Q4/1BN5/PPP2PPP/2KRR3 w - - 6 14';
+    void pgn;
+
+    const text =
+      'An awkward place for the king. But 13...O-O-O was impossible due to 14.g4 Bxg4 @@StartBracket@@or 14...Bg6 15.Be6 @@EndBracket@@ 15.Rxe7 Qxe7 16.Qxg4+ with material gains.';
+    const segs = parseCommentWithLines(text, {
+      anchorNodeId: 'cur-13b',
+      anchorFen: curFen,
+      anchorSan: 'Kd8',
+      parentNodeId: 'par-13w',
+      parentFen,
+    });
+    const lines = getLineSegments(segs);
+    const allChipLabels = lines.flatMap((l) => l.chips.map((c) => c.label));
+    expect(allChipLabels).toContain('13...O-O-O');
+    expect(allChipLabels).toContain('14.g4');
+    expect(allChipLabels).toContain('Bxg4');
+    expect(allChipLabels).toContain('14...Bg6');
+    expect(allChipLabels).toContain('15.Be6');
+    expect(allChipLabels).toContain('15.Rxe7');
+    expect(allChipLabels).toContain('Qxe7');
+    expect(allChipLabels).toContain('16.Qxg4+');
+
+    // Forked branch has [O-O-O, g4, Bg6, Be6]
+    const bg6Line = lines.find((l) => l.chips.some((c) => c.san === 'Bg6'))!;
+    expect(bg6Line.steps.map((s) => s.san)).toEqual(['O-O-O', 'g4', 'Bg6', 'Be6']);
+
+    // Resumed outer branch has [O-O-O, g4, Bxg4, Rxe7, Qxe7, Qxg4+]
+    const rxe7Line = lines.find((l) => l.chips.some((c) => c.san === 'Rxe7'))!;
+    expect(rxe7Line.steps.map((s) => s.san)).toEqual(['O-O-O', 'g4', 'Bxg4', 'Rxe7', 'Qxe7', 'Qxg4+']);
+
+    // Raw bracket markers are converted to clean parentheses
+    const fullText = segs.map((s) => (s.type === 'text' ? s.text : s.chips.map((c) => c.label).join(' '))).join('');
+    expect(fullText).not.toContain('@@StartBracket@@');
+    expect(fullText).not.toContain('@@EndBracket@@');
+    expect(fullText).toContain('(or 14...Bg6 15.Be6)');
+  });
+
+  it('handles Hellsten 10...b5 intermediate-ply fork and missing space dxc412.Qe5+', () => {
+    const curFen = 'r2qkb1r/p5pp/2pp1n2/1p3bB1/2BQ4/2N5/PPP2PPP/R3K2R w KQkq - 0 11';
+    const parentFen = 'r2qkb1r/pp4pp/2pp1n2/5bB1/2BQ4/2N5/PPP2PPP/R3K2R b KQkq - 0 10';
+    const text =
+      'Thanks to White\'s previous move, he can now meet the logical 10...d5 by 11.O-O-O intending 11...dxc412.Qe5+ Black is also in trouble after 11...Be7 12.Rhe1 O-O 13.Qe5';
+    const segs = parseCommentWithLines(text, {
+      anchorNodeId: 'cur-10b',
+      anchorFen: curFen,
+      anchorSan: 'b5',
+      parentNodeId: 'par-10w',
+      parentFen,
+    });
+    const lines = getLineSegments(segs);
+    const allSans = lines.flatMap((l) => l.chips.map((c) => c.san));
+    expect(allSans).toEqual(['d5', 'O-O-O', 'dxc4', 'Qe5+', 'Be7', 'Rhe1', 'O-O', 'Qe5']);
+
+    const be7Line = lines.find((l) => l.chips.some((c) => c.san === 'Be7'))!;
+    expect(be7Line.steps.map((s) => s.san)).toEqual(['d5', 'O-O-O', 'Be7', 'Rhe1', 'O-O', 'Qe5']);
+  });
+
+  it('handles Ganguly 5...Nc6 @@StartFEN@@ markers, lookahead for 6.a3 with 6...Nd4, and square-noun guard', () => {
+    const parsed = parsePgnCourse(
+      '[Event "Ganguly"]\n1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. Qb3 c5 5. dxc5 Nc6 *\n',
+      { courseId: 'c-ganguly' },
+    );
+    const root = parsed.chapters[0]!.root;
+    const d4 = findNodeBySanPath(root, ['d4']);
+    const c5 = findNodeBySanPath(root, ['d4', 'Nf6', 'c4', 'e6', 'Nc3', 'Bb4', 'Qb3', 'c5']);
+    const dxc5 = findNodeBySanPath(c5, ['dxc5']);
+    const nc6 = findNodeBySanPath(dxc5, ['Nc6']);
+
+    const ancestors = [
+      { nodeId: dxc5.id, fen: dxc5.fen, san: dxc5.san },
+      { nodeId: c5.id, fen: c5.fen, san: c5.san },
+      { nodeId: d4.id, fen: d4.fen, san: d4.san },
+    ];
+
+    const text =
+      'If you compare this to @@StartFEN@@rnbqk2r/pp1p1ppp/4pn2/2p5/1bPP4/1QN5/PP2PPPP/R1B1KBNR w KQkq - 0 5@@EndFEN@@ 5.Nf3 O-O 6.dxc5 lines where we play 5... Na6, it doesn\'t work as well here since after @@StartFEN@@rnbqk2r/pp1p1ppp/4pn2/2P5/1bP5/1QN5/PP2PPPP/R1B1KBNR b KQkq - 0 5@@EndFEN@@ 5...Na6 6.a3 Bxc3+ 7.Qxc3 Nxc5 White keeps the option of playing f3, controlling the e4-square. On the other hand, in this position Black can answer: @@StartFEN@@r1bqk2r/pp1p1ppp/2n1pn2/2P5/1bP5/1QN5/PP2PPPP/R1B1KBNR w KQkq - 1 6@@EndFEN@@ 6.a3 with 6...Nd4 , taking advantage of the fork on c2.';
+
+    const segs = parseCommentWithLines(text, {
+      anchorNodeId: nc6.id,
+      anchorFen: nc6.fen,
+      anchorSan: nc6.san,
+      parentNodeId: dxc5.id,
+      parentFen: dxc5.fen,
+      ancestors,
+    });
+    const lines = getLineSegments(segs);
+    const a3WithNd4 = lines.find((l) => l.chips.some((c) => c.san === 'Nd4'));
+    expect(a3WithNd4).toBeDefined();
+    expect(a3WithNd4!.anchorKind).toBe('current');
+    expect(a3WithNd4!.steps.map((s) => s.san)).toEqual(['a3', 'Nd4']);
+
+    // e4-square stays plain text
+    const fullPlain = segs.filter((s) => s.type === 'text').map((s) => s.text).join(' ');
+    expect(fullPlain).toContain('e4-square');
+    expect(fullPlain).not.toContain('@@StartFEN@@');
+    expect(lines.some((l) => l.chips.some((c) => c.san === 'e4'))).toBe(false);
+  });
+
+  it('handles Svidler 13.Nh3 @@StartFEN@@ fork (14.Kb1 Rc8) and single move list (e4, Na4 and even Rxc3)', () => {
+    const curFen = 'r1bq1rk1/pp3pbp/1n3np1/3Pp3/7P/2N1BP1N/PP1Q2P1/2KR1B1R b - - 4 13';
+    const parentFen = 'r1bq1rk1/pp3pbp/1n3np1/3Pp3/7P/2N1BP2/PP1Q2P1/2KR1BNR w - - 3 13';
+    const text =
+      '13.g4 is too slow now. After 13...Bd7 14.h5 Rc8 or @@StartFEN@@r2q1rk1/pp1b1pbp/1n3np1/3Pp3/6PP/2N1BP2/PP1Q4/2KR1BNR w - - 1 14@@EndFEN@@ 14.Kb1 Rc8 , the extra move we get far outweighs White\'s achievements. e4, Na4 and even Rxc3 are all going to be threats.';
+
+    const segs = parseCommentWithLines(text, {
+      anchorNodeId: 'cur-13w',
+      anchorFen: curFen,
+      anchorSan: 'Nh3',
+      parentNodeId: 'par-12b',
+      parentFen,
+    });
+    const lines = getLineSegments(segs);
+    const kb1Line = lines.find((l) => l.chips.some((c) => c.san === 'Kb1'));
+    expect(kb1Line).toBeDefined();
+    expect(kb1Line!.steps.map((s) => s.san)).toEqual(['g4', 'Bd7', 'Kb1', 'Rc8', '--', 'Rxc3']);
+
+    const allSans = lines.flatMap((l) => l.chips.map((c) => c.san));
+    expect(allSans).toContain('e4');
+    expect(allSans).toContain('Na4');
+    expect(allSans).toContain('Rxc3');
+  });
+
+  it('handles leading-ellipsis moves, threat null moves, and single unambiguous piece moves', () => {
+    const parsed = parsePgnCourse(
+      '[Event "Jobava"]\n1. d4 d5 2. Nc3 Nf6 3. Bf4 e6 *\n',
+      { courseId: 'c-jobava' },
+    );
+    const root = parsed.chapters[0]!.root;
+    const bf4 = findNodeBySanPath(root, ['d4', 'd5', 'Nc3', 'Nf6', 'Bf4']);
+    const e6 = findNodeBySanPath(bf4, ['e6']);
+
+    const segs = parseCommentWithLines('Black prepares ...Bd6 and ...c5 next.', {
+      anchorNodeId: e6.id,
+      anchorFen: e6.fen,
+      anchorSan: e6.san,
+      parentNodeId: bf4.id,
+      parentFen: bf4.fen,
+    });
+    const lines = getLineSegments(segs);
+    const allSans = lines.flatMap((l) => l.chips.map((c) => c.san));
+    expect(allSans).toContain('Bd6');
+    expect(allSans).toContain('c5');
+  });
+
+  it('handles standalone external @@StartFEN@@ diagram as anchorKind fen', () => {
+    const text =
+      'Compare with @@StartFEN@@6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1@@EndFEN@@ 1.Re8# mate!';
+    const segs = parseCommentWithLines(text, {
+      anchorNodeId: 'some-node',
+      anchorFen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+    });
+    const lines = getLineSegments(segs);
+    expect(lines.length).toBe(1);
+    expect(lines[0]!.anchorKind).toBe('fen');
+    expect(lines[0]!.anchorFen).toBe('6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1');
+    expect(lines[0]!.steps.map((s) => s.san)).toEqual(['Re8#']);
   });
 });
 

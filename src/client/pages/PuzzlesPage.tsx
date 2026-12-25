@@ -20,6 +20,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { normalizeCastlingUci } from '@shared/analysis';
+import type { CommentLineStep } from '@shared/commentLines';
 import { Rating } from '@shared/fsrs';
 import { formatNags } from '@shared/nags';
 import { cleanCommentText, fixMojibake } from '@shared/pgn';
@@ -45,6 +46,7 @@ import {
   type PreparedPuzzlesCourse,
 } from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
+import { CommentText } from '../components/CommentText';
 import { EnginePanel } from '../components/EnginePanel';
 import { EvalBar } from '../components/EvalBar';
 import { SyncStatusPill } from '../components/SyncStatusPill';
@@ -126,6 +128,37 @@ function formatTimerClock(seconds: number): string {
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+const PIECE_NAME_MAP: Record<string, string> = {
+  p: 'pawn',
+  n: 'knight',
+  b: 'bishop',
+  r: 'rook',
+  q: 'queen',
+  k: 'king',
+};
+
+function describePieceOnSquare(fen: string, square: string): string {
+  if (!fen || square.length < 2) return 'piece';
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]);
+  if (file < 0 || file > 7 || !Number.isInteger(rank) || rank < 1 || rank > 8) return 'piece';
+  const rows = fen.split(' ')[0]?.split('/') ?? [];
+  const row = rows[8 - rank];
+  if (!row) return 'piece';
+  let col = 0;
+  for (const ch of row) {
+    if (ch >= '1' && ch <= '8') {
+      col += Number(ch);
+    } else {
+      if (col === file) {
+        return PIECE_NAME_MAP[ch.toLowerCase()] ?? 'piece';
+      }
+      col += 1;
+    }
+  }
+  return 'piece';
 }
 
 function readSavedOrderModes(): { exercises: PuzzleOrderMode; find: PuzzleOrderMode } {
@@ -262,6 +295,10 @@ export function PuzzlesPage() {
     sessionState.failedAttempt;
   const [hintSquare, setHintSquare] = useState<string | null>(null);
   const [solutionArrow, setSolutionArrow] = useState<BoardArrow | null>(null);
+  const [commentPreview, setCommentPreview] = useState<{
+    steps: CommentLineStep[];
+    stepIndex: number;
+  } | null>(null);
   const [wrongFlashKey, setWrongFlashKey] = useState(0);
   const [snapbackKey, setSnapbackKey] = useState(0);
   const [feedback, setFeedback] = useState<{
@@ -809,9 +846,21 @@ export function PuzzlesPage() {
     if (solved) return;
     if (tab === 'exercises' && activeExercise) {
       const expected = activeExercise.solutionPath[exStepIdx];
-      if (expected) setHintSquare(expected.uci.slice(0, 2));
-    } else if (tab === 'find' && activeFind) {
-      setHintSquare(activeFind.expectedUci.slice(0, 2));
+      if (expected && expected.uci.length >= 2) {
+        const sq = expected.uci.slice(0, 2);
+        const fen =
+          exStepIdx === 0
+            ? activeExercise.startFen
+            : (activeExercise.solutionPath[exStepIdx - 1]?.fen ?? activeExercise.startFen);
+        const piece = describePieceOnSquare(fen, sq);
+        setHintSquare(sq);
+        setFeedback({ kind: 'info', text: `Hint: look at the ${piece} on ${sq}.` });
+      }
+    } else if (tab === 'find' && activeFind && activeFind.expectedUci.length >= 2) {
+      const sq = activeFind.expectedUci.slice(0, 2);
+      const piece = describePieceOnSquare(activeFind.positionFen, sq);
+      setHintSquare(sq);
+      setFeedback({ kind: 'info', text: `Hint: look at the ${piece} on ${sq}.` });
     }
   }, [solved, tab, activeExercise, exStepIdx, activeFind]);
 
@@ -1166,6 +1215,35 @@ export function PuzzlesPage() {
     },
     [activeRushPuzzle, rushStatus, rushIdx, rushQueue.length, rushStrikes, play],
   );
+
+  useEffect(() => {
+    setCommentPreview(null);
+  }, [tab, exerciseIdx, exStepIdx, findSeqIdx, activeFind?.id]);
+
+  useEffect(() => {
+    if (!commentPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview(null);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview((p) => (p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview((p) =>
+          p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [commentPreview]);
 
   const boardFen = useMemo(() => {
     if (tab === 'rush' && activeRushPuzzle) {
@@ -1693,9 +1771,87 @@ export function PuzzlesPage() {
         : activeExercise.rootComment
       : '';
 
+  const previewStep = commentPreview
+    ? (commentPreview.steps[commentPreview.stepIndex] ?? null)
+    : null;
+  const previewLastMove: [string, string] | null =
+    previewStep && previewStep.uci.length >= 4 && !previewStep.isNullMove
+      ? [previewStep.uci.slice(0, 2), previewStep.uci.slice(2, 4)]
+      : null;
+  const displayedBoardFen = previewStep ? previewStep.fen : boardFen;
+  const displayedBoardLastMove = previewStep ? previewLastMove : boardLastMove;
+
+  const exerciseAnchorNode =
+    tab === 'exercises' && activeExercise
+      ? exStepIdx > 0
+        ? (activeExercise.solutionPath[exStepIdx - 1] ?? null)
+        : null
+      : null;
+  const exerciseParentNode =
+    tab === 'exercises' && activeExercise && exStepIdx > 1
+      ? (activeExercise.solutionPath[exStepIdx - 2] ?? null)
+      : null;
+  const commentAnchorNodeId =
+    tab === 'exercises' && activeExercise
+      ? (exerciseAnchorNode?.id ?? `${activeExercise.id}:root`)
+      : (activeFind?.nodeId ?? 'puzzle-root');
+  const commentAnchorFen =
+    tab === 'exercises' && activeExercise
+      ? (exerciseAnchorNode?.fen ?? activeExercise.startFen)
+      : (activeFind?.positionFen ?? boardFen);
+  const commentAnchorSan = exerciseAnchorNode?.san;
+  const commentParentNodeId = exerciseParentNode?.id ?? (tab === 'exercises' && activeExercise && exStepIdx === 1 ? `${activeExercise.id}:root` : null);
+  const commentParentFen = exerciseParentNode?.fen ?? (tab === 'exercises' && activeExercise && exStepIdx === 1 ? activeExercise.startFen : null);
+
+  const previewBanner =
+    commentPreview && previewStep ? (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-info-text/35 bg-info-text/10 px-2 py-1 text-[11px] text-info-text">
+        <span className="font-medium truncate">
+          Previewing {previewStep.isWhite ? `${previewStep.fullmove}.` : `${previewStep.fullmove}...`}
+          {previewStep.san} ({commentPreview.stepIndex + 1}/{commentPreview.steps.length})
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex <= 0}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p,
+              )
+            }
+            aria-label="Previous preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &lt;
+          </button>
+          <button
+            type="button"
+            disabled={commentPreview.stepIndex >= commentPreview.steps.length - 1}
+            onClick={() =>
+              setCommentPreview((p) =>
+                p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+              )
+            }
+            aria-label="Next preview move"
+            className="rounded px-1.5 py-0.5 hover:bg-info-text/20 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+          >
+            &gt;
+          </button>
+          <button
+            type="button"
+            onClick={() => setCommentPreview(null)}
+            className="rounded bg-surface/70 px-1.5 py-0.5 font-medium hover:bg-surface cursor-pointer"
+          >
+            Back to move
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   const feedbackStripContent =
-    solved || feedback ? (
+    solved || feedback || previewBanner ? (
       <div className="space-y-2">
+        {previewBanner}
         {solved && (
           <FeedbackBanner kind="success" compact>
             <span className="font-semibold">Puzzle complete!</span>
@@ -1703,7 +1859,19 @@ export function PuzzlesPage() {
         )}
         {feedback && (
           <FeedbackBanner kind={feedback.kind} compact>
-            <span className="font-medium">{feedback.text}</span>
+            <CommentText
+              text={feedback.text}
+              anchorNodeId={commentAnchorNodeId}
+              anchorFen={commentAnchorFen}
+              anchorSan={commentAnchorSan}
+              parentNodeId={commentParentNodeId}
+              parentFen={commentParentFen}
+              activeFen={displayedBoardFen}
+              onSelectLine={(p) =>
+                setCommentPreview({ steps: p.steps, stepIndex: p.stepIndex })
+              }
+              className="font-medium"
+            />
           </FeedbackBanner>
         )}
       </div>
@@ -1768,16 +1936,18 @@ export function PuzzlesPage() {
           )}
           <div className="flex-1 min-w-0 max-w-full">
             <ChessBoard
-              fen={boardFen}
+              fen={displayedBoardFen}
               orientation={orientation}
               interactive={
-                tab === 'rush'
-                  ? rushStatus === 'playing'
-                  : !solved && (tab !== 'exercises' || isUserTurnInExercise)
+                previewStep
+                  ? false
+                  : tab === 'rush'
+                    ? rushStatus === 'playing'
+                    : !solved && (tab !== 'exercises' || isUserTurnInExercise)
               }
-              lastMove={boardLastMove}
-              arrows={boardArrows}
-              hintSquare={hintSquare}
+              lastMove={displayedBoardLastMove}
+              arrows={previewStep ? [] : boardArrows}
+              hintSquare={previewStep ? null : hintSquare}
               wrongFlashKey={wrongFlashKey}
               snapbackKey={snapbackKey}
               maxSizeClassName="max-w-full"
@@ -1934,7 +2104,19 @@ export function PuzzlesPage() {
 
             {exerciseContextNote && (
               <div className="rounded-control border border-border bg-surface-subtle px-2.5 py-2 text-xs text-fg-secondary leading-relaxed">
-                {exerciseContextNote}
+                <CommentText
+                  text={exerciseContextNote}
+                  anchorNodeId={commentAnchorNodeId}
+                  anchorFen={commentAnchorFen}
+                  anchorSan={commentAnchorSan}
+                  parentNodeId={commentParentNodeId}
+                  parentFen={commentParentFen}
+                  activeFen={displayedBoardFen}
+                  onSelectLine={(p) =>
+                    setCommentPreview({ steps: p.steps, stepIndex: p.stepIndex })
+                  }
+                  compact
+                />
               </div>
             )}
 

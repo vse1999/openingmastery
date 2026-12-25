@@ -146,13 +146,18 @@ export const ChapterNavigator = memo(function ChapterNavigator({
     }
   }, [activeChapterIdx, sections]);
 
-  // Scroll active chapter into view
+  // Scroll active chapter into view within the navigator list only (never scrolling outer window)
   useEffect(() => {
     const container = listRef.current;
     if (!container || typeof activeChapterIdx !== 'number') return;
     const activeEl = container.querySelector(`[data-chapter-idx="${activeChapterIdx}"]`);
-    if (activeEl instanceof HTMLElement) {
-      activeEl.scrollIntoView({ block: 'nearest' });
+    if (!(activeEl instanceof HTMLElement)) return;
+    const cRect = container.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    if (elRect.top < cRect.top) {
+      container.scrollTop -= cRect.top - elRect.top + 8;
+    } else if (elRect.bottom > cRect.bottom) {
+      container.scrollTop += elRect.bottom - cRect.bottom + 8;
     }
   }, [activeChapterIdx]);
 
@@ -231,6 +236,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
     ch: ChapterMeta,
     insideSection: boolean,
     sectionTitle: string | null,
+    duplicateSuffix?: string,
   ) => {
     const active = activeChapterIdx === ch.idx;
     const isEditingTitle = editingChapterIdx === ch.idx;
@@ -243,9 +249,11 @@ export const ChapterNavigator = memo(function ChapterNavigator({
     const lines = prog?.lines ?? [];
     const linesExpanded = allowExpandVariations && expandedChapters.has(ch.idx) && lines.length > 0;
     const pct = totalLines > 0 ? Math.min(100, Math.round((learnedCount / totalLines) * 100)) : 0;
-    const displayTitle = fixMojibake(
+    const baseDisplayTitle = fixMojibake(
       insideSection ? getChapterDisplayTitle(ch, sectionTitle) : ch.title,
     );
+    const displayTitle = duplicateSuffix ? `${baseDisplayTitle} ${duplicateSuffix}` : baseDisplayTitle;
+    const fixedRawTitle = fixMojibake(ch.title);
 
     return (
       <div
@@ -308,7 +316,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                   e.stopPropagation();
                   onSelectChapter(ch.idx);
                 }}
-                title={ch.title}
+                title={fixedRawTitle}
                 className="flex-1 rounded text-left text-xs font-medium leading-snug text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
               >
                 {displayTitle}
@@ -343,7 +351,7 @@ export const ChapterNavigator = memo(function ChapterNavigator({
                     onClick={(e) => {
                       e.stopPropagation();
                       setEditingChapterIdx(ch.idx);
-                      setChapterTitleDraft(ch.title);
+                      setChapterTitleDraft(fixedRawTitle);
                     }}
                     title="Rename chapter"
                     aria-label={`Rename chapter ${ch.idx + 1}`}
@@ -443,10 +451,10 @@ export const ChapterNavigator = memo(function ChapterNavigator({
         .join(' ')}
     >
       <div className="flex items-center justify-between gap-2 px-0.5 shrink-0">
-        <h2 className="om-eyebrow">
-          Sections & Chapters ({courseIndex.chapters.length})
+        <h2 className="om-eyebrow whitespace-nowrap truncate min-w-0">
+          Chapters ({courseIndex.chapters.length})
         </h2>
-        {headerRight}
+        <div className="shrink-0">{headerRight}</div>
       </div>
 
       {courseIndex.chapters.length > 4 && (
@@ -588,9 +596,28 @@ export const ChapterNavigator = memo(function ChapterNavigator({
 
                 {!isCollapsed && (
                   <div className="space-y-1 border-l border-border-strong ml-2.5 pl-1">
-                    {(normalizedFilter ? group.chapters : group.chapters.slice(0, visibleChapterCap)).map((ch) =>
-                      renderChapterRow(ch, true, group.title),
-                    )}
+                    {(() => {
+                      const shown = normalizedFilter
+                        ? group.chapters
+                        : group.chapters.slice(0, visibleChapterCap);
+                      const counts = new Map<string, number>();
+                      for (const c of group.chapters) {
+                        const t = fixMojibake(getChapterDisplayTitle(c, group.title));
+                        counts.set(t, (counts.get(t) ?? 0) + 1);
+                      }
+                      const seen = new Map<string, number>();
+                      return shown.map((ch) => {
+                        const t = fixMojibake(getChapterDisplayTitle(ch, group.title));
+                        const totalDup = counts.get(t) ?? 0;
+                        let suffix: string | undefined;
+                        if (totalDup > 1) {
+                          const ord = (seen.get(t) ?? 0) + 1;
+                          seen.set(t, ord);
+                          suffix = `(#${ord})`;
+                        }
+                        return renderChapterRow(ch, true, group.title, suffix);
+                      });
+                    })()}
                     {!normalizedFilter && group.chapters.length > visibleChapterCap && (
                       <button
                         type="button"

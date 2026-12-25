@@ -114,11 +114,11 @@ export function buildDashboardQueries(
         `SELECT strftime('%Y-%m-%d', (due - ?) / 1000, 'unixepoch') AS day,
                 count(*) AS count
          FROM cards
-         WHERE due >= ? AND due < ?
+         WHERE due < ?
            AND course_id IN (SELECT id FROM courses WHERE kind = 'user')
          GROUP BY day`,
       )
-      .bind(offsetMs, todayStartMs, forecastEndMs),
+      .bind(offsetMs, forecastEndMs),
     d1.prepare(
       `SELECT count(*) AS count
        FROM cards
@@ -204,7 +204,11 @@ export function buildDashboardFromResults(
     totalDue += count;
   }
 
-  const forecastMap = new Map(forecastRows.map((r) => [r.day, Number(r.count)]));
+  const forecastMap = new Map<string, number>();
+  for (const r of forecastRows) {
+    const bucketDay = r.day <= todayStr ? todayStr : r.day;
+    forecastMap.set(bucketDay, (forecastMap.get(bucketDay) ?? 0) + Number(r.count));
+  }
   const forecast: ForecastDay[] = [];
   for (let i = 0; i < 7; i++) {
     const d = formatDateWithOffset(now + i * 24 * 60 * 60 * 1000, tzOffsetMinutes);

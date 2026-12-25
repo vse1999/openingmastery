@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  cleanCommentPreservingLineMarkup,
   cleanCommentText,
   decodePgnBytes,
   exportChapterToPgn,
@@ -240,6 +241,12 @@ describe('PGN decoding & parsing', () => {
         '@@StartBlockQuote@@[%mdl 32768] Think about squares.@@EndBlockQuote@@ @@CustomMarker@@ @@StartFEN@@8/8/8/8/8/8/8/8 w - - 0 1@@EndFEN@@',
       ),
     ).toBe('Think about squares.');
+
+    expect(
+      cleanCommentPreservingLineMarkup(
+        '@@StartBlockQuote@@[%mdl 32768] See @@StartFEN@@8/8/8/8/8/8/8/8 w - - 0 1@@EndFEN@@ @@StartBracket@@or 14...Bg6@@EndBracket@@',
+      ),
+    ).toBe('See @@StartFEN@@8/8/8/8/8/8/8/8 w - - 0 1@@EndFEN@@ @@StartBracket@@or 14...Bg6@@EndBracket@@');
 
     // Mixed encoding: line 1 has Windows-1252 0xE9 (é), line 2 has valid UTF-8 ü
     const line1 = new Uint8Array([0x5b, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x20, 0x22, 0x43, 0x61, 0x66, 0xe9, 0x22, 0x5d, 0x0a]);

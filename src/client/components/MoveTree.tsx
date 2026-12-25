@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { isScratchNodeId } from '@shared/analysis';
+import type { CommentAncestorRef } from '@shared/commentLines';
 import { formatNags } from '@shared/nags';
 import { cleanCommentText } from '@shared/pgn';
 import type { CourseNode } from '@shared/types';
@@ -67,19 +68,45 @@ function buildTreeIndexData(root: CourseNode): TreeIndexData {
   };
 }
 
+function getRawEffectiveComment(node: CourseNode, nodeEdits: Record<string, string>): string {
+  const edited = nodeEdits[node.id];
+  if (edited !== undefined) return edited.trim();
+  return node.comments.join(' ').trim();
+}
+
 function getEffectiveComment(node: CourseNode, nodeEdits: Record<string, string>): string {
   const edited = nodeEdits[node.id];
   if (edited !== undefined) return edited.trim();
   return cleanCommentText(node.comments.join(' '));
 }
 
+function getRawPreCommentText(node: CourseNode): string {
+  return node.preComments.join(' ').trim();
+}
+
 function getPreCommentText(node: CourseNode): string {
   return cleanCommentText(node.preComments.join(' '));
 }
 
+function getAncestorsForNode(
+  nodeId: string,
+  parentById: Map<string, string | null>,
+  nodeById: Map<string, CourseNode>,
+): CommentAncestorRef[] {
+  const ancestors: CommentAncestorRef[] = [];
+  let currId = parentById.get(nodeId) ?? null;
+  while (currId) {
+    const currNode = nodeById.get(currId);
+    if (!currNode) break;
+    ancestors.push({ nodeId: currNode.id, fen: currNode.fen, san: currNode.san });
+    currId = parentById.get(currId) ?? null;
+  }
+  return ancestors;
+}
+
 function findScrollableAncestor(el: HTMLElement): HTMLElement | null {
   let curr = el.parentElement;
-  while (curr) {
+  while (curr && curr !== document.body && curr !== document.documentElement) {
     const style = window.getComputedStyle(curr);
     if (
       (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
@@ -241,11 +268,17 @@ const VariationItem = memo(function VariationItem({
   onToggleCollapse,
 }: VariationItemProps) {
   const vComment = getEffectiveComment(variation, nodeEdits);
+  const vRawComment = getRawEffectiveComment(variation, nodeEdits);
   const vPreComment = getPreCommentText(variation);
+  const vRawPreComment = getRawPreCommentText(variation);
   const vIsEdited = nodeEdits[variation.id] !== undefined && vComment.length > 0;
   const vHasComment = vComment.length > 0 || vPreComment.length > 0;
   const vParentId = parentById.get(variation.id) ?? null;
   const vParentNode = vParentId ? nodeById.get(vParentId) ?? null : null;
+  const vAncestors = useMemo(
+    () => (inlineComments && vHasComment ? getAncestorsForNode(variation.id, parentById, nodeById) : undefined),
+    [inlineComments, vHasComment, variation.id, parentById, nodeById],
+  );
 
   return (
     <div className="min-w-0 max-w-full text-xs leading-relaxed text-left">
@@ -264,12 +297,13 @@ const VariationItem = memo(function VariationItem({
       {inlineComments && vPreComment && (
         <div className="my-1 min-w-0 max-w-full rounded-control border-l-2 border-border bg-surface-subtle/40 px-2.5 py-1 text-xs italic leading-relaxed text-fg-muted text-left break-words [overflow-wrap:anywhere]">
           <CommentText
-            text={vPreComment}
+            text={vRawPreComment}
             anchorNodeId={variation.id}
             anchorFen={variation.fen}
             anchorSan={variation.san}
             parentNodeId={vParentNode?.id ?? null}
             parentFen={vParentNode?.fen ?? null}
+            ancestors={vAncestors}
             activeFen={activeFen}
             onSelectLine={onSelectCommentLine}
             compact
@@ -297,12 +331,13 @@ const VariationItem = memo(function VariationItem({
           }`}
         >
           <CommentText
-            text={vComment}
+            text={vRawComment}
             anchorNodeId={variation.id}
             anchorFen={variation.fen}
             anchorSan={variation.san}
             parentNodeId={vParentNode?.id ?? null}
             parentFen={vParentNode?.fen ?? null}
+            ancestors={vAncestors}
             activeFen={activeFen}
             onSelectLine={onSelectCommentLine}
             compact
@@ -370,21 +405,26 @@ const LineMoves = memo(function LineMoves({
     const main: CourseNode = current.children[0]!;
     const variations = current.children.slice(1);
     const comment = getEffectiveComment(main, nodeEdits);
+    const rawComment = getRawEffectiveComment(main, nodeEdits);
     const preComment = getPreCommentText(main);
+    const rawPreComment = getRawPreCommentText(main);
     const isEdited = nodeEdits[main.id] !== undefined && comment.length > 0;
     const hasComment = comment.length > 0 || preComment.length > 0;
+    const mainAncestors =
+      inlineComments && hasComment ? getAncestorsForNode(main.id, parentById, nodeById) : undefined;
 
     elements.push(
       <span key={main.id} className="inline">
         {inlineComments && preComment && (
           <div className="my-1 min-w-0 max-w-full rounded-control border-l-2 border-border bg-surface-subtle/40 px-2.5 py-1 text-xs italic leading-relaxed text-fg-muted text-left break-words [overflow-wrap:anywhere]">
             <CommentText
-              text={preComment}
+              text={rawPreComment}
               anchorNodeId={main.id}
               anchorFen={main.fen}
               anchorSan={main.san}
               parentNodeId={current.id}
               parentFen={current.fen}
+              ancestors={mainAncestors}
               activeFen={activeFen}
               onSelectLine={onSelectCommentLine}
               compact
@@ -412,12 +452,13 @@ const LineMoves = memo(function LineMoves({
             }`}
           >
             <CommentText
-              text={comment}
+              text={rawComment}
               anchorNodeId={main.id}
               anchorFen={main.fen}
               anchorSan={main.san}
               parentNodeId={current.id}
               parentFen={current.fen}
+              ancestors={mainAncestors}
               activeFen={activeFen}
               onSelectLine={onSelectCommentLine}
               compact
@@ -599,6 +640,7 @@ export const MoveTree = memo(function MoveTree({
   };
 
   const rootComment = getEffectiveComment(root, nodeEdits);
+  const rawRootComment = getRawEffectiveComment(root, nodeEdits);
 
   return (
     <div ref={containerRef} className="min-w-0 max-w-full overflow-x-clip space-y-2 leading-relaxed">
@@ -638,10 +680,10 @@ export const MoveTree = memo(function MoveTree({
         </div>
       </div>
 
-      {inlineComments && rootComment && (
+      {inlineComments && rootComment && activeNodeId !== root.id && (
         <div className="min-w-0 max-w-full rounded-control border border-border bg-surface-subtle px-2.5 py-1.5 text-xs leading-relaxed text-fg-secondary text-left break-words [overflow-wrap:anywhere]">
           <CommentText
-            text={rootComment}
+            text={rawRootComment}
             anchorNodeId={root.id}
             anchorFen={root.fen}
             activeFen={activeFen}

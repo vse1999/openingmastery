@@ -120,6 +120,37 @@ export interface LineCompletionResult {
 
 const EMPTY_HIGHLIGHTS: BoardHighlight[] = [];
 
+const HINT_PIECE_NAMES: Record<string, string> = {
+  p: 'pawn',
+  n: 'knight',
+  b: 'bishop',
+  r: 'rook',
+  q: 'queen',
+  k: 'king',
+};
+
+function describePieceOnSquare(fen: string, square: string): string {
+  if (!fen || square.length < 2) return 'piece';
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]);
+  if (file < 0 || file > 7 || !Number.isInteger(rank) || rank < 1 || rank > 8) return 'piece';
+  const rows = fen.split(' ')[0]?.split('/') ?? [];
+  const row = rows[8 - rank];
+  if (!row) return 'piece';
+  let col = 0;
+  for (const ch of row) {
+    if (ch >= '1' && ch <= '8') {
+      col += Number(ch);
+    } else {
+      if (col === file) {
+        return HINT_PIECE_NAMES[ch.toLowerCase()] ?? 'piece';
+      }
+      col += 1;
+    }
+  }
+  return 'piece';
+}
+
 function getDefaultSessionStorage(): StorageLike | null {
   try {
     if (typeof window !== 'undefined') {
@@ -926,14 +957,17 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
 
   const handleHint = useCallback(() => {
     if (phase !== 'recall' || !isUserNext || !nextNode || nextNode.uci.length < 2) return;
-    setHintSquare(nextNode.uci.slice(0, 2));
+    const sq = nextNode.uci.slice(0, 2);
+    const piece = currentNode ? describePieceOnSquare(currentNode.fen, sq) : 'piece';
+    setHintSquare(sq);
+    setFeedback({ kind: 'info', text: `Hint: move the ${piece} on ${sq}.` });
     setUsedHintForNode((prev) => {
       if (prev.has(nextNode.id)) return prev;
       const next = new Set(prev);
       next.add(nextNode.id);
       return next;
     });
-  }, [phase, isUserNext, nextNode]);
+  }, [phase, isUserNext, nextNode, currentNode]);
 
   const handleMove = useCallback(
     (uci: string) => {

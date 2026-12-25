@@ -411,6 +411,47 @@ export function LearnPage() {
     setCommentPreview(null);
   }, [session.currentNode?.id, session.stepIdx, session.phase]);
 
+  useEffect(() => {
+    if (!commentPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview(null);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview((p) => (p && p.stepIndex > 0 ? { ...p, stepIndex: p.stepIndex - 1 } : p));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setCommentPreview((p) =>
+          p && p.stepIndex < p.steps.length - 1 ? { ...p, stepIndex: p.stepIndex + 1 } : p,
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [commentPreview]);
+
+  const currentAncestors = useMemo(() => {
+    const line = session.currentLine;
+    if (!line || session.stepIdx <= 0) return undefined;
+    const list: Array<{ nodeId: string; fen: string; san?: string }> = [];
+    for (let i = session.stepIdx - 2; i >= 0; i--) {
+      const n = line.nodes[i];
+      if (n) list.push({ nodeId: n.id, fen: n.fen, san: n.san });
+    }
+    list.push({
+      nodeId: line.rootNode.id,
+      fen: line.rootNode.fen,
+      san: line.rootNode.san,
+    });
+    return list;
+  }, [session.currentLine, session.stepIdx]);
+
   const handleMarkKnown = useCallback(async () => {
     if (!selectedCourseId || !session.currentLine || !session.currentItem || lineActionPending) return;
     const line = session.currentLine;
@@ -821,6 +862,7 @@ export function LearnPage() {
       <MoveNoteCard
         node={currentNode}
         parentNode={currentParentNode}
+        ancestors={currentAncestors}
         startFen={currentLine.startFen}
         editedComment={nodeEdits[currentNode.id]}
         activeFen={displayedBoardFen}
@@ -846,6 +888,7 @@ export function LearnPage() {
           <MoveNoteCard
             node={currentNode}
             parentNode={currentParentNode}
+            ancestors={currentAncestors}
             startFen={currentLine.startFen}
             editedComment={nodeEdits[currentNode.id]}
             activeFen={displayedBoardFen}
@@ -884,12 +927,12 @@ export function LearnPage() {
           size="sm"
           onClick={session.handleShowNext}
           title="Next move (→)"
-          className="flex-1 sm:flex-initial"
+          className="flex-1 sm:flex-initial whitespace-nowrap"
         >
           <span>
             {session.stepIdx < currentLine.nodes.length ? 'Next Move' : 'Start Recall'}
           </span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
           <Kbd>→</Kbd>
         </Button>
 
@@ -898,8 +941,9 @@ export function LearnPage() {
             variant="secondary"
             size="sm"
             onClick={() => session.startRecall('Recall phase: play your side!')}
+            className="whitespace-nowrap"
           >
-            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Skip to Recall</span>
             <span className="sm:hidden">Skip</span>
           </Button>

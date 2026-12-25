@@ -2,7 +2,7 @@ import { INITIAL_FEN } from 'chessops/fen';
 import { normalizeCastlingUci } from './analysis';
 import { normalizeFenKey, stableHash } from './hash';
 import {
-  cleanCommentText,
+  cleanCommentPreservingLineMarkup,
   exportChapterToPgn,
   fixMojibake,
   isChapterEffectivelyExercise,
@@ -62,7 +62,7 @@ function getEffectiveText(
   editedText: string | undefined,
 ): string {
   if (editedText !== undefined) return editedText.trim();
-  return cleanCommentText(rawList.join(' '));
+  return cleanCommentPreservingLineMarkup(rawList.join(' '));
 }
 
 function addUniqueArrow(target: BoardArrow[], arrow: BoardArrow): void {
@@ -162,7 +162,7 @@ export function buildMergedCourseTree(
     const rootMeta = metaByNodeId.get(rootId)!;
     const rootComment = getEffectiveText(ch.root.comments, nodeEdits[ch.root.id]);
     const rootPreComment =
-      nodeEdits[ch.root.id] === undefined ? cleanCommentText(ch.root.preComments.join(' ')) : '';
+      nodeEdits[ch.root.id] === undefined ? cleanCommentPreservingLineMarkup(ch.root.preComments.join(' ')) : '';
 
     if (
       !rootMeta.sources.some(
@@ -191,7 +191,7 @@ export function buildMergedCourseTree(
         const nextPath = [...uciPath, normUci];
         const comment = getEffectiveText(srcChild.comments, nodeEdits[srcChild.id]);
         const preComment =
-          nodeEdits[srcChild.id] === undefined ? cleanCommentText(srcChild.preComments.join(' ')) : '';
+          nodeEdits[srcChild.id] === undefined ? cleanCommentPreservingLineMarkup(srcChild.preComments.join(' ')) : '';
 
         const childMap = getChildMap(dstParent);
         let dstChild = childMap.get(normUci);

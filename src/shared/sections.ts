@@ -135,6 +135,30 @@ function extractVsPrefix(chapter: Pick<ChapterMeta, 'title' | 'headers'>): strin
 }
 
 /**
+ * Normalizes redundant "X vs X" titles (e.g. `"2. Crime and Punishment vs 2: Crime and Punishment"`
+ * -> `"2. Crime and Punishment"`), while preserving distinct player pairings (`Carlsen vs. Dolmatov`).
+ */
+export function cleanRedundantVsTitle(raw: string): string {
+  const title = raw.trim();
+  const vsMatch = /\s+vs\s+/i.exec(title);
+  if (!vsMatch) return title;
+  const left = title.slice(0, vsMatch.index).trim();
+  const right = title.slice(vsMatch.index + vsMatch[0].length).trim();
+  if (!left || !right) return title;
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/^\s*(?:chapter|ch\.?|part|section)\s*\d+\s*[:.\-–—)\s]*/i, '')
+      .replace(/^\s*\d+\s*[:.\-–—)\s]*/, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  if (norm(left) && norm(left) === norm(right)) {
+    return left;
+  }
+  return title;
+}
+
+/**
  * Returns a clean variation/chapter display title when rendered inside a collapsible
  * section, stripping redundant leading section prefixes such as "Quickstarter vs "
  * or "Classical Variation: ".
@@ -143,8 +167,9 @@ export function getChapterDisplayTitle(
   chapter: Pick<ChapterMeta, 'title' | 'headers'>,
   sectionTitle: string | null,
 ): string {
-  if (!sectionTitle) return chapter.title;
-  const title = chapter.title.trim();
+  const cleaned = cleanRedundantVsTitle(chapter.title);
+  if (!sectionTitle) return cleaned;
+  const title = cleaned.trim();
   const sec = sectionTitle.trim();
   if (!sec) return title;
 

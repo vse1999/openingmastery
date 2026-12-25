@@ -149,6 +149,7 @@ export function ScannerPage() {
   // Stored games & report
   const [gamesById, setGamesById] = useState<Map<string, ParsedPlatformGame>>(() => new Map());
   const [importedSummaries, setImportedSummaries] = useState<ImportedGameSummary[]>([]);
+  const [totalImportedGames, setTotalImportedGames] = useState<number>(0);
   const [report, setReport] = useState<RepertoireReport | null>(null);
   const [activeTab, setActiveTab] = useState<Phase1Tab>('lapses');
   const [selectedHoleIdx, setSelectedHoleIdx] = useState<number>(0);
@@ -231,6 +232,7 @@ export function ScannerPage() {
 
       if (reportRes) setReport(reportRes);
       setImportedSummaries(gamesRes.games);
+      setTotalImportedGames((gamesRes as { games: ImportedGameSummary[]; total?: number }).total ?? gamesRes.games.length);
       if (mistakesRes.mistakes.length > 0) {
         setLiveMistakes(mistakesRes.mistakes);
         setFlaggedIds(
@@ -267,6 +269,7 @@ export function ScannerPage() {
       }
     }
     setImportedSummaries(allSummaries);
+    setTotalImportedGames(allSummaries.length);
 
     const nextMap = new Map(gamesById);
     const missingKeys = new Set<string>();
@@ -829,7 +832,9 @@ export function ScannerPage() {
             title="Linked Accounts & Sync"
             actions={
               <Badge tone="neutral" size="sm">
-                {importedSummaries.length} imported games
+                {loadingInit
+                  ? 'Loading games…'
+                  : `${Math.max(totalImportedGames, importedSummaries.length)} imported games`}
               </Badge>
             }
           >

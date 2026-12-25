@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, MessageSquareText, Pencil, Save, Sparkles } from 'lucide-react';
+import type { CommentAncestorRef } from '@shared/commentLines';
 import { describeNag, formatNags } from '@shared/nags';
 import { cleanCommentText } from '@shared/pgn';
 import { formatMoveAtPly } from '@shared/sections';
@@ -10,6 +11,7 @@ import { Badge, Button } from './ui';
 export interface MoveNoteCardProps {
   node: CourseNode | null;
   parentNode?: CourseNode | null;
+  ancestors?: ReadonlyArray<CommentAncestorRef>;
   startFen?: string;
   editedComment?: string;
   activeFen?: string | null;
@@ -23,6 +25,7 @@ export interface MoveNoteCardProps {
   onSelectCommentLine?: (payload: CommentLineSelectPayload) => void;
   commentOriginNode?: CourseNode | null;
   commentOriginParentNode?: CourseNode | null;
+  commentOriginAncestors?: ReadonlyArray<CommentAncestorRef>;
   commentOriginEditedComment?: string;
   onReturnToOrigin?: () => void;
   previewBanner?: ReactNode;
@@ -33,6 +36,7 @@ export interface MoveNoteCardProps {
 export function MoveNoteCard({
   node,
   parentNode = null,
+  ancestors,
   startFen,
   editedComment,
   activeFen,
@@ -45,6 +49,7 @@ export function MoveNoteCard({
   onSelectCommentLine,
   commentOriginNode = null,
   commentOriginParentNode = null,
+  commentOriginAncestors,
   commentOriginEditedComment,
   onReturnToOrigin,
   previewBanner,
@@ -64,17 +69,25 @@ export function MoveNoteCard({
   }, [editing]);
 
   const hasPersonalEdit = editedComment !== undefined && editedComment.trim().length > 0;
-  const effectiveComment =
+  const rawEffectiveComment =
     editedComment !== undefined
       ? editedComment.trim()
-      : cleanCommentText(node?.comments.join(' ') ?? '');
+      : (node?.comments.join(' ') ?? '').trim();
+  const effectiveComment =
+    editedComment !== undefined ? rawEffectiveComment : cleanCommentText(rawEffectiveComment);
+  const rawPreCommentsText =
+    editedComment === undefined ? (node?.preComments.join(' ') ?? '').trim() : '';
   const preCommentsText =
-    editedComment === undefined ? cleanCommentText(node?.preComments.join(' ') ?? '') : '';
+    editedComment === undefined ? cleanCommentText(rawPreCommentsText) : '';
 
   useEffect(() => {
     setEditing(false);
     setSaveError(null);
-    setDraft(editedComment !== undefined ? editedComment : (node?.comments.join(' ') ?? ''));
+    setDraft(
+      editedComment !== undefined
+        ? editedComment
+        : cleanCommentText(node?.comments.join(' ') ?? ''),
+    );
   }, [node?.id, editedComment, node?.comments]);
 
   if (!node) return null;
@@ -116,10 +129,15 @@ export function MoveNoteCard({
   };
 
   const hasOriginNote = Boolean(isScratch && commentOriginNode);
-  const originEffectiveComment = hasOriginNote
+  const rawOriginEffectiveComment = hasOriginNote
     ? commentOriginEditedComment !== undefined
       ? commentOriginEditedComment.trim()
-      : cleanCommentText(commentOriginNode!.comments.join(' '))
+      : (commentOriginNode!.comments.join(' ') ?? '').trim()
+    : '';
+  const originEffectiveComment = hasOriginNote
+    ? commentOriginEditedComment !== undefined
+      ? rawOriginEffectiveComment
+      : cleanCommentText(rawOriginEffectiveComment)
     : '';
   const originLabel = hasOriginNote
     ? commentOriginNode!.ply === 0
@@ -210,12 +228,13 @@ export function MoveNoteCard({
               {originEffectiveComment && (
                 <div className="text-sm leading-relaxed text-fg-secondary text-left whitespace-pre-line break-words [overflow-wrap:anywhere] md:pr-1 md:max-w-[68ch]">
                   <CommentText
-                    text={originEffectiveComment}
+                    text={rawOriginEffectiveComment}
                     anchorNodeId={commentOriginNode.id}
                     anchorFen={commentOriginNode.fen}
                     anchorSan={commentOriginNode.san}
                     parentNodeId={commentOriginParentNode?.id ?? null}
                     parentFen={commentOriginParentNode?.fen ?? null}
+                    ancestors={commentOriginAncestors}
                     activeFen={activeFen ?? node.fen}
                     onSelectLine={onSelectCommentLine}
                   />
@@ -300,12 +319,13 @@ export function MoveNoteCard({
             <div className="min-w-0 rounded-control border border-border bg-surface-subtle px-2.5 py-1.5 text-xs italic leading-relaxed text-fg-muted text-left break-words [overflow-wrap:anywhere]">
               <span className="font-medium not-italic text-fg-secondary">Idea before move: </span>
               <CommentText
-                text={preCommentsText}
+                text={rawPreCommentsText}
                 anchorNodeId={node.id}
                 anchorFen={node.fen}
                 anchorSan={node.san}
                 parentNodeId={parentNode?.id ?? null}
                 parentFen={parentNode?.fen ?? null}
+                ancestors={ancestors}
                 activeFen={activeFen}
                 onSelectLine={onSelectCommentLine}
                 compact
@@ -316,12 +336,13 @@ export function MoveNoteCard({
           {effectiveComment ? (
             <div className="text-sm leading-relaxed text-fg-secondary text-left whitespace-pre-line break-words [overflow-wrap:anywhere] md:pr-1 md:max-w-[68ch]">
               <CommentText
-                text={effectiveComment}
+                text={rawEffectiveComment}
                 anchorNodeId={node.id}
                 anchorFen={node.fen}
                 anchorSan={node.san}
                 parentNodeId={parentNode?.id ?? null}
                 parentFen={parentNode?.fen ?? null}
+                ancestors={ancestors}
                 activeFen={activeFen}
                 onSelectLine={onSelectCommentLine}
               />

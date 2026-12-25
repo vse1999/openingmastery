@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cleanRedundantVsTitle,
   computeChapterAvgDepth,
   computeVariationLabels,
   extractSectionPrefix,
@@ -247,5 +248,17 @@ describe('computeVariationLabels & formatMoveAtPly', () => {
     expect(labels[1]!.branchLabel).toBe('5.Nf3 d5');
     expect(labels[1]!.commentHint).toBeNull();
     expect(computeChapterAvgDepth([lineA, lineB])).toBe(10);
+  });
+
+  it('deduplicates redundant X vs X chapter titles while preserving distinct player names', () => {
+    expect(cleanRedundantVsTitle('2. Crime and Punishment vs 2: Crime and Punishment')).toBe(
+      '2. Crime and Punishment',
+    );
+    expect(cleanRedundantVsTitle('Carlsen, Ma vs. Dolmatov, S.')).toBe(
+      'Carlsen, Ma vs. Dolmatov, S.',
+    );
+    expect(cleanRedundantVsTitle('Quickstarter vs Spielmann Variation: 4.Qb3')).toBe(
+      'Quickstarter vs Spielmann Variation: 4.Qb3',
+    );
   });
 });

@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Keyboard, X } from 'lucide-react';
 import { useModalDialog } from '../hooks/useModalDialog';
 import { Button } from './ui';
@@ -60,7 +61,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
 
   if (!open) return null;
 
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
@@ -106,4 +107,6 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   BookOpen,
@@ -1287,53 +1288,59 @@ export function DashboardPage() {
         )}
       </BottomSheet>
 
-      {dialog.kind === 'delete' && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Delete course"
-          onClick={() => {
-            if (!dialog.deleting) setDialog({ kind: 'closed' });
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/75 p-4 backdrop-blur-xs"
-        >
-          <div
-            ref={deleteDialogRef}
-            onClick={(e) => e.stopPropagation()}
-            className="om-enter w-full max-w-sm"
-          >
-            <Panel
-              emphasis="default"
-              padding="lg"
-              className="w-full border border-border-strong bg-surface shadow-3 space-y-4 style-editorial:border style-editorial:border-border-strong style-editorial:bg-surface style-editorial:p-6"
+      {dialog.kind === 'delete' &&
+        (() => {
+          const deleteModal = (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Delete course"
+              onClick={() => {
+                if (!dialog.deleting) setDialog({ kind: 'closed' });
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/75 p-4 backdrop-blur-xs"
             >
-              <h3 className="om-display text-lg text-fg">Delete Course?</h3>
-              <p className="text-sm text-fg-muted">
-                Delete <strong className="text-fg">{dialog.course.name}</strong> and all its review
-                progress? This cannot be undone.
-              </p>
-              <div className="flex justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={dialog.deleting}
-                  onClick={() => setDialog({ kind: 'closed' })}
+              <div
+                ref={deleteDialogRef}
+                onClick={(e) => e.stopPropagation()}
+                className="om-enter w-full max-w-sm"
+              >
+                <Panel
+                  emphasis="default"
+                  padding="lg"
+                  className="w-full border border-border-strong bg-surface shadow-3 space-y-4 style-editorial:border style-editorial:border-border-strong style-editorial:bg-surface style-editorial:p-6"
                 >
-                  Cancel
-                </Button>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={dialog.deleting}
-                  onClick={() => void handleDeleteConfirm()}
-                >
-                  {dialog.deleting ? 'Deleting...' : 'Delete'}
-                </Button>
+                  <h3 className="om-display text-lg text-fg">Delete Course?</h3>
+                  <p className="text-sm text-fg-muted">
+                    Delete <strong className="text-fg">{dialog.course.name}</strong> and all its
+                    review progress? This cannot be undone.
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={dialog.deleting}
+                      onClick={() => setDialog({ kind: 'closed' })}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={dialog.deleting}
+                      onClick={() => void handleDeleteConfirm()}
+                    >
+                      {dialog.deleting ? 'Deleting...' : 'Delete'}
+                    </Button>
+                  </div>
+                </Panel>
               </div>
-            </Panel>
-          </div>
-        </div>
-      )}
+            </div>
+          );
+          return typeof document !== 'undefined'
+            ? createPortal(deleteModal, document.body)
+            : deleteModal;
+        })()}
     </div>
   );
 }

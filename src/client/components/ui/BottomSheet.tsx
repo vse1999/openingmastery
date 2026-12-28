@@ -1,4 +1,5 @@
 import { useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useModalDialog } from '../../hooks/useModalDialog';
 import { Button } from './Button';
@@ -27,7 +28,7 @@ export function BottomSheet({
 
   if (!open) return null;
 
-  return (
+  const sheet = (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-4"
       role="presentation"
@@ -76,4 +77,6 @@ export function BottomSheet({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(sheet, document.body) : sheet;
 }

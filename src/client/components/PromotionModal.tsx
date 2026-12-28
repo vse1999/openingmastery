@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useModalDialog } from '../hooks/useModalDialog';
 
 interface PromotionModalProps {
@@ -18,7 +19,7 @@ export function PromotionModal({ color, onSelect, onCancel }: PromotionModalProp
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalDialog({ open: true, onClose: onCancel, containerRef: dialogRef });
 
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
@@ -52,4 +53,6 @@ export function PromotionModal({ color, onSelect, onCancel }: PromotionModalProp
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

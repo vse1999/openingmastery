@@ -550,12 +550,12 @@ html[data-style="arena"] [data-slot="board-frame"] {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 .om-enter {
-  animation: om-fade-up var(--om-dur-base) var(--om-ease) both;
+  animation: om-fade-up var(--om-dur-base) var(--om-ease) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -6,6 +6,7 @@ import {
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, FileUp, Globe, Loader2, X } from 'lucide-react';
 import { enumerateChapterLines } from '@shared/training';
 import {
@@ -315,7 +316,7 @@ export function ImportModal({
 
   const pct = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
@@ -486,4 +487,6 @@ export function ImportModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

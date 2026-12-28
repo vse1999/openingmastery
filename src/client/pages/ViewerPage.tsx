@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   BookmarkPlus,
   Check,
@@ -24,6 +25,7 @@ import {
 import type { CommentLineStep } from '@shared/commentLines';
 import {
   findNearestCourseNodeId,
+  findNextVariationNodeId,
   injectCommentVariation,
   isScratchNodeId,
   normalizeCastlingUci,
@@ -71,6 +73,7 @@ import {
   Button,
   buttonClasses,
   FeedbackBanner,
+  Kbd,
   Panel,
   SegmentedControl,
   segmentedItemClasses,
@@ -494,6 +497,26 @@ export function ViewerPage() {
     [activeEntry, selectNode],
   );
 
+  const nextVariationNodeId = useMemo(
+    () => (effectiveRoot ? findNextVariationNodeId(effectiveRoot, currentTreeActiveId) : null),
+    [effectiveRoot, currentTreeActiveId],
+  );
+
+  const canGoNextChapter =
+    !isMergedMode && Boolean(courseIndex && chapter && chapter.idx < courseIndex.chapters.length - 1);
+
+  const goNextVariationOrChapter = useCallback(() => {
+    if (nextVariationNodeId) {
+      selectNode(nextVariationNodeId, true);
+      return;
+    }
+    if (canGoNextChapter && chapter) {
+      setCommentPreview(null);
+      setSearchParams({ chapterIdx: String(chapter.idx + 1) });
+      setDrawerOpen(false);
+    }
+  }, [nextVariationNodeId, selectNode, canGoNextChapter, chapter, setSearchParams]);
+
   // Keyboard navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -553,6 +576,17 @@ export function ViewerPage() {
             e.preventDefault();
             practice.nextSparringLine();
           }
+        } else if (e.key === 'n' || e.key === 'N') {
+          if (phase === 'rewinding') {
+            e.preventDefault();
+            practice.nextBranch();
+          } else if (phase === 'branch_complete') {
+            e.preventDefault();
+            practice.nextSparringLine();
+          } else if (practice.canSkip) {
+            e.preventDefault();
+            practice.skipBranch();
+          }
         }
         return;
       }
@@ -569,6 +603,11 @@ export function ViewerPage() {
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         goSibling(1);
+      } else if (e.key === 'n' || e.key === 'N') {
+        if (nextVariationNodeId || canGoNextChapter) {
+          e.preventDefault();
+          goNextVariationOrChapter();
+        }
       } else if (e.key === 'Home') {
         e.preventDefault();
         goStart();
@@ -581,7 +620,19 @@ export function ViewerPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, practice, commentPreview, goPrev, goNext, goSibling, goStart, goEnd]);
+  }, [
+    drawerOpen,
+    practice,
+    commentPreview,
+    goPrev,
+    goNext,
+    goSibling,
+    goStart,
+    goEnd,
+    nextVariationNodeId,
+    canGoNextChapter,
+    goNextVariationOrChapter,
+  ]);
 
   const handleSelectMoveNode = useCallback(
     (id: string) => {
@@ -1615,68 +1666,103 @@ export function ViewerPage() {
           {/* Unified Transport Control Bar (hidden during practice) */}
           {!practice.active && (
             <>
-              <div
-                className="grid grid-cols-5 divide-x divide-border w-full max-w-[min(100%,460px)] sm:max-w-[min(100%,480px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-var(--om-main-pad-y,3.25rem)-6rem),580px)] mx-auto rounded-control border border-border bg-surface overflow-hidden shadow-1 style-editorial:rounded-none style-console:shadow-none style-arena:rounded-none style-arena:border-border-strong"
-                {...swipeHandlers}
-              >
-                <button
-                  type="button"
-                  disabled={atStart}
-                  onClick={goStart}
-                  aria-label="Start of chapter"
-                  title="Start of chapter (Home)"
-                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+              <div className="flex items-center gap-1.5 sm:gap-2 w-full max-w-[min(100%,460px)] sm:max-w-[min(100%,480px)] md:max-w-[min(100%,calc(100svh-var(--om-shell-top-h)-var(--om-shell-bottom-h)-var(--om-main-pad-y,3.25rem)-6rem),580px)] mx-auto">
+                <div
+                  className="grid flex-1 grid-cols-5 divide-x divide-border rounded-control border border-border bg-surface overflow-hidden shadow-1 style-editorial:rounded-none style-console:shadow-none style-arena:rounded-none style-arena:border-border-strong"
+                  {...swipeHandlers}
                 >
-                  <ChevronsLeft className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  disabled={atStart}
-                  onClick={goPrev}
-                  aria-label="Previous move"
-                  title="Previous move (←)"
-                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
-                >
-                  <ChevronLeft className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                  aria-label="Flip board"
-                  title="Flip board (F)"
-                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
-                >
-                  <Repeat className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  disabled={atEnd}
-                  onClick={goNext}
-                  aria-label="Next move"
-                  title="Next move (→)"
-                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
-                >
-                  <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  disabled={atEnd}
-                  onClick={goEnd}
-                  aria-label="End of mainline"
-                  title="End of mainline (End)"
-                  className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
-                >
-                  <ChevronsRight className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    disabled={atStart}
+                    onClick={goStart}
+                    aria-label="Start of chapter"
+                    title="Start of chapter (Home)"
+                    className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  >
+                    <ChevronsLeft className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={atStart}
+                    onClick={goPrev}
+                    aria-label="Previous move"
+                    title="Previous move (←)"
+                    className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  >
+                    <ChevronLeft className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                    aria-label="Flip board"
+                    title="Flip board (F)"
+                    className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  >
+                    <Repeat className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={atEnd}
+                    onClick={goNext}
+                    aria-label="Next move"
+                    title="Next move (→)"
+                    className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  >
+                    <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={atEnd}
+                    onClick={goEnd}
+                    aria-label="End of mainline"
+                    title="End of mainline (End)"
+                    className="flex h-11 sm:h-10 style-console:sm:h-8 items-center justify-center text-fg hover:bg-surface-control active:bg-surface-control-hover disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70"
+                  >
+                    <ChevronsRight className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+                  </button>
+                </div>
+                {(() => {
+                  const hasNextTarget = Boolean(nextVariationNodeId || canGoNextChapter);
+                  const mobileLabel = nextVariationNodeId
+                    ? 'Next'
+                    : canGoNextChapter
+                      ? 'Next Ch.'
+                      : 'Next';
+                  const desktopLabel = nextVariationNodeId
+                    ? 'Next Variation'
+                    : canGoNextChapter
+                      ? 'Next Chapter'
+                      : 'Next Variation';
+                  return (
+                    <Button
+                      variant={atEnd && hasNextTarget ? 'primary' : 'secondary'}
+                      size="sm"
+                      disabled={!hasNextTarget}
+                      onClick={goNextVariationOrChapter}
+                      aria-label={desktopLabel}
+                      title={
+                        hasNextTarget
+                          ? `${desktopLabel} (N)`
+                          : 'No more variations in this chapter'
+                      }
+                      className="h-11 sm:h-10 style-console:sm:h-8 shrink-0 px-2.5 sm:px-3 whitespace-nowrap"
+                    >
+                      <span className="sm:hidden">{mobileLabel}</span>
+                      <span className="hidden sm:inline">{desktopLabel}</span>
+                      <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <Kbd>N</Kbd>
+                    </Button>
+                  );
+                })()}
               </div>
               <p className="hidden lg:block text-center text-[11px] text-fg-muted style-console:om-mono">
-                Shortcuts: ←/→ moves · ↑/↓ variations · F flip
+                Shortcuts: ←/→ moves · ↑/↓ variations · N next · F flip
               </p>
             </>
           )}
           {practice.active && (
             <p className="hidden lg:block text-center text-[11px] text-fg-muted style-console:om-mono">
-              Shortcuts: H hint · R replay · Enter next · F flip · Esc exit
+              Shortcuts: H hint · R replay · Enter/N next · F flip · Esc exit
             </p>
           )}
         </section>
@@ -1710,6 +1796,7 @@ export function ViewerPage() {
                 state={practice.state}
                 isUserNext={practice.isUserNext}
                 remainingBranches={practice.remainingBranches}
+                canSkip={practice.canSkip}
                 canChangeSide={practice.canChangeSide}
                 updateFsrs={practice.updateFsrs}
                 fsrsLoading={practice.fsrsLoading}
@@ -1717,6 +1804,7 @@ export function ViewerPage() {
                 onHumanEloChange={practice.setHumanEloBucket}
                 onHint={practice.handleHint}
                 onNextBranch={practice.nextBranch}
+                onSkipBranch={practice.skipBranch}
                 onReplayBranch={practice.replayBranch}
                 onNextSparring={practice.nextSparringLine}
                 onRestart={practice.restart}

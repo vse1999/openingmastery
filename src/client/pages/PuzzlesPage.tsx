@@ -21,6 +21,10 @@ import {
 } from 'lucide-react';
 import { normalizeCastlingUci } from '@shared/analysis';
 import type { CommentLineStep } from '@shared/commentLines';
+import {
+  hasValidSelectedCourses,
+  parsePuzzlesSelection,
+} from '@shared/courseSelection';
 import { Rating } from '@shared/fsrs';
 import { formatNags } from '@shared/nags';
 import { cleanCommentText, fixMojibake } from '@shared/pgn';
@@ -47,6 +51,7 @@ import {
 } from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
 import { CommentText } from '../components/CommentText';
+import { CourseSelector } from '../components/CourseSelector';
 import { EnginePanel } from '../components/EnginePanel';
 import { EvalBar } from '../components/EvalBar';
 import { SyncStatusPill } from '../components/SyncStatusPill';
@@ -227,21 +232,6 @@ function writeSeqResumeEntry(key: string, idx: number, itemId: string): void {
   }
 }
 
-function parseCourseIdsFromSearchParams(params: URLSearchParams): string[] {
-  const multi = params.get('courseIds');
-  if (multi) {
-    return multi
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0 && s !== 'all');
-  }
-  const single = params.get('courseId');
-  if (single && single !== 'all') {
-    return [single];
-  }
-  return [];
-}
-
 interface RawLoadedCourse {
   courseId: string;
   courseIndex: CourseIndex;
@@ -254,9 +244,8 @@ export function PuzzlesPage() {
   const { settings } = useSettings();
   const { play } = useSound();
 
-  const initialCourseIds = useMemo(
-    () => parseCourseIdsFromSearchParams(searchParams),
-    // Only parse initial URL on mount / external URL change
+  const urlSelection = useMemo(
+    () => parsePuzzlesSelection(searchParams),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [searchParams.get('courseId'), searchParams.get('courseIds')],
   );
@@ -267,7 +256,9 @@ export function PuzzlesPage() {
   );
   const [includeAllChapters, setIncludeAllChapters] = useState<boolean>(() => readSavedIncludeAll());
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>(initialCourseIds);
+  const [coursesLoaded, setCoursesLoaded] = useState(false);
+  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>(urlSelection.courseIds);
+  const [isAllSelected, setIsAllSelected] = useState<boolean>(urlSelection.isAll);
   const [coursePickerOpen, setCoursePickerOpen] = useState(false);
   const coursePickerRef = useRef<HTMLDivElement | null>(null);
   const coursePickerTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -355,17 +346,45 @@ export function PuzzlesPage() {
     () => [...selectedCourseIds].sort().join(','),
     [selectedCourseIds],
   );
-  const initialCourseIdsKey = useMemo(
-    () => [...initialCourseIds].sort().join(','),
-    [initialCourseIds],
+  const urlCourseIdsKey = useMemo(
+    () => [...urlSelection.courseIds].sort().join(','),
+    [urlSelection.courseIds],
   );
 
   useEffect(() => {
-    if (initialCourseIdsKey !== selectedCourseIdsKey) {
-      setSelectedCourseIds(initialCourseIds);
+    if (urlCourseIdsKey !== selectedCourseIdsKey || urlSelection.isAll !== isAllSelected) {
+      setSelectedCourseIds(urlSelection.courseIds);
+      setIsAllSelected(urlSelection.isAll);
       setSelectedChapterIdx('all');
     }
-  }, [initialCourseIds, initialCourseIdsKey, selectedCourseIdsKey]);
+  }, [urlSelection.courseIds, urlSelection.isAll, urlCourseIdsKey, selectedCourseIdsKey, isAllSelected]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (
+      api.getCourses as (opts?: {
+        includeSystem?: boolean;
+      }) => Promise<{ courses: CourseSummary[] }>
+    )({ includeSystem: true })
+      .then((res) => {
+        if (cancelled) return;
+        setCourses(res.courses);
+        setCoursesLoaded(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Failed to load courses');
+        setCoursesLoaded(true);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hasValidSelection =
+    urlSelection.hasSelection &&
+    hasValidSelectedCourses(courses, urlSelection.courseIds, urlSelection.isAll);
 
   useEffect(() => {
     if (!coursePickerOpen) return;
@@ -389,6 +408,12 @@ export function PuzzlesPage() {
   }, [coursePickerOpen]);
 
   const loadData = useCallback(async () => {
+    if (!coursesLoaded || !hasValidSelection) {
+      loadSeqRef.current += 1;
+      setLoading(false);
+      setBackgroundLoading(false);
+      return;
+    }
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setBackgroundLoading(false);
@@ -410,28 +435,24 @@ export function PuzzlesPage() {
     seqRestoredKeyRef.current = '';
 
     try {
-      const activeCourseIds = selectedCourseIdsKey ? selectedCourseIdsKey.split(',') : [];
+      const activeCourseIds = isAllSelected
+        ? []
+        : selectedCourseIdsKey
+          ? selectedCourseIdsKey.split(',')
+          : [];
       const singleCourseId =
         activeCourseIds.length === 1 ? activeCourseIds[0]! : undefined;
-      const [courseRes, puzzleStats] = await Promise.all([
-        (
-          api.getCourses as (opts?: {
-            includeSystem?: boolean;
-          }) => Promise<{ courses: CourseSummary[] }>
-        )({ includeSystem: true }),
-        api.getPuzzleStats(singleCourseId),
-      ]);
+      const puzzleStats = await api.getPuzzleStats(singleCourseId);
       if (loadSeqRef.current !== seq) return;
 
       lapsesRef.current = puzzleStats.lapsesByCardKey;
-      setCourses(courseRes.courses);
       setStats(puzzleStats);
 
       const selectedSet = new Set(activeCourseIds);
       const targetCourses =
         activeCourseIds.length === 0
-          ? courseRes.courses
-          : courseRes.courses.filter((c) => selectedSet.has(c.id));
+          ? courses
+          : courses.filter((c) => selectedSet.has(c.id));
 
       if (targetCourses.length === 0) {
         setLoading(false);
@@ -520,7 +541,7 @@ export function PuzzlesPage() {
       setBackgroundLoading(false);
       setLoading(false);
     }
-  }, [selectedCourseIdsKey]);
+  }, [coursesLoaded, hasValidSelection, courses, isAllSelected, selectedCourseIdsKey]);
 
   useEffect(() => {
     void loadData();
@@ -879,6 +900,7 @@ export function PuzzlesPage() {
   });
 
   useEffect(() => {
+    if (!hasValidSelection) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen()) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -891,6 +913,9 @@ export function PuzzlesPage() {
       } else if ((e.key === 'h' || e.key === 'H') && !isSolved && activeTab !== 'rush') {
         e.preventDefault();
         handleHint();
+      } else if ((e.key === 'n' || e.key === 'N') && activeTab !== 'rush') {
+        e.preventDefault();
+        onNext();
       } else if (activeTab !== 'rush') {
         if (
           isSolved &&
@@ -907,7 +932,7 @@ export function PuzzlesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleHint]);
+  }, [handleHint, hasValidSelection]);
 
   const handleShowSolution = () => {
     if (solved) return;
@@ -1298,9 +1323,11 @@ export function PuzzlesPage() {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.delete('courseId');
     nextParams.delete('courseIds');
-    if (nextIds.length === 1) {
+    if (nextIds.length === 0) {
+      nextParams.set('courseId', 'all');
+    } else if (nextIds.length === 1) {
       nextParams.set('courseId', nextIds[0]!);
-    } else if (nextIds.length > 1) {
+    } else {
       nextParams.set('courseIds', nextIds.join(','));
     }
     setSearchParams(nextParams, { replace: true });
@@ -1308,6 +1335,7 @@ export function PuzzlesPage() {
 
   const handleCoursesChange = (nextIds: string[]) => {
     setSelectedCourseIds(nextIds);
+    setIsAllSelected(nextIds.length === 0);
     setSelectedChapterIdx('all');
     setBoardFlipped(false);
     syncCourseSelectionUrl(nextIds);
@@ -1364,7 +1392,7 @@ export function PuzzlesPage() {
     setAnalyzeOpen(false);
   };
 
-  if (loading) {
+  if (!coursesLoaded) {
     return <TrainerSkeleton label="Loading puzzles..." />;
   }
 
@@ -1384,6 +1412,58 @@ export function PuzzlesPage() {
         </Panel>
       </div>
     );
+  }
+
+  if (courses.length === 0) {
+    return (
+      <div className="mx-auto max-w-lg py-6">
+        <EmptyState
+          icon={<Puzzle className="h-6 w-6" aria-hidden="true" />}
+          title="No courses imported yet"
+          description="Import a PGN course from the library to solve exercises and Find the Move puzzles."
+          action={
+            <Link to="/" className={buttonClasses({ variant: 'primary' })}>
+              Go to Library
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (!hasValidSelection) {
+    return (
+      <CourseSelector
+        mode="puzzles"
+        courses={courses}
+        allowAll
+        allowMultiSelect
+        onSelectCourse={(id) => {
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.delete('courseIds');
+          nextParams.set('courseId', id);
+          setSearchParams(nextParams);
+        }}
+        onSelectAll={() => {
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.delete('courseIds');
+          nextParams.set('courseId', 'all');
+          setSearchParams(nextParams);
+        }}
+        onSelectMultiple={(ids) => {
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.delete('courseId');
+          nextParams.delete('courseIds');
+          if (ids.length === 1) nextParams.set('courseId', ids[0]!);
+          else if (ids.length > 1) nextParams.set('courseIds', ids.join(','));
+          setSearchParams(nextParams);
+        }}
+      />
+    );
+  }
+
+  if (loading) {
+    return <TrainerSkeleton label="Loading puzzles..." />;
   }
 
   const coursePickerLabel =
@@ -2077,11 +2157,13 @@ export function PuzzlesPage() {
             size="sm"
             onClick={handleNextPuzzle}
             aria-label="Next Puzzle"
+            title="Next Puzzle (N)"
             className="flex-1 sm:flex-initial px-2 sm:px-3"
           >
             <span className="sm:hidden">Next</span>
             <span className="hidden sm:inline">Next Puzzle</span>
             <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <Kbd>N</Kbd>
           </Button>
         </div>
         )

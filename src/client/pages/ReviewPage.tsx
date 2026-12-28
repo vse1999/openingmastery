@@ -5,6 +5,8 @@ import {
   ArrowRight,
   Brain,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Lightbulb,
   Loader2,
@@ -12,6 +14,10 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { Rating, type Grade } from 'ts-fsrs';
+import {
+  hasValidSelectedCourses,
+  parseReviewSelection,
+} from '@shared/courseSelection';
 import { scheduleCardReview } from '@shared/fsrs';
 import { fixMojibake } from '@shared/text';
 import { formatMoveAtPly, groupChaptersIntoSections } from '@shared/sections';
@@ -26,6 +32,7 @@ import {
   type QueuedReviewItem,
 } from '../workers/trainingWorkerClient';
 import { ChessBoard } from '../components/ChessBoard';
+import { CourseSelector } from '../components/CourseSelector';
 import { MoveNoteCard } from '../components/MoveNoteCard';
 import type { CommentLineStep } from '@shared/commentLines';
 import { SyncStatusPill } from '../components/SyncStatusPill';
@@ -65,14 +72,19 @@ export function ReviewPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { settings } = useSettings();
 
-  const paramCourseId = searchParams.get('courseId') ?? '';
+  const {
+    selectedCourseId: urlCourseId,
+    hasSelection: urlHasSelection,
+    isDrillMode,
+    isLeechesMode,
+  } = parseReviewSelection(searchParams);
+  const paramCourseId = urlCourseId === 'all' ? '' : urlCourseId;
   const paramChapterIdx = searchParams.get('chapterIdx');
   const paramNodeId = searchParams.get('nodeId');
-  const isDrillMode = searchParams.get('drill') === '1';
-  const isLeechesMode = searchParams.get('leeches') === '1';
 
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId || 'all');
+  const [coursesLoaded, setCoursesLoaded] = useState(false);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(urlCourseId);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>('all');
   const [selectedCourseIndex, setSelectedCourseIndex] = useState<CourseIndex | null>(null);
   const [queue, setQueue] = useState<QueuedReviewItem[]>([]);
@@ -99,11 +111,47 @@ export function ReviewPage() {
   const loadSeqRef = useRef(0);
 
   useEffect(() => {
-    setSelectedCourseId(paramCourseId || 'all');
+    setSelectedCourseId(urlCourseId);
     setSelectedChapterIdx('all');
-  }, [paramCourseId]);
+  }, [urlCourseId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getCourses()
+      .then((res) => {
+        if (cancelled) return;
+        setCourses(res.courses);
+        setCoursesLoaded(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : 'Failed to load courses');
+        setCoursesLoaded(true);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hasValidSelection =
+    urlHasSelection &&
+    (isDrillMode ||
+      isLeechesMode ||
+      hasValidSelectedCourses(
+        courses,
+        selectedCourseId === 'all' ? [] : [selectedCourseId],
+        selectedCourseId === 'all',
+      ));
 
   const loadReviewQueue = useCallback(async () => {
+    if (!coursesLoaded || !hasValidSelection) {
+      loadSeqRef.current += 1;
+      setLoading(false);
+      setBackgroundLoading(false);
+      return;
+    }
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setBackgroundLoading(false);
@@ -112,12 +160,11 @@ export function ReviewPage() {
     setRepertoireByCourse(new Map());
 
     try {
-      const [courseRes, cardRes] = await Promise.all([
-        api.getCourses(),
-        api.getReviewCards(selectedCourseId === 'all' ? undefined : selectedCourseId),
-      ]);
+      const cardRes = await api.getReviewCards(
+        selectedCourseId === 'all' ? undefined : selectedCourseId,
+      );
       if (loadSeqRef.current !== seq) return;
-      setCourses(courseRes.courses);
+      const courseRes = { courses };
 
       const nowMs = Date.now();
       const cMap = new Map(cardRes.cards.map((c) => [c.id, c]));
@@ -292,6 +339,9 @@ export function ReviewPage() {
       setLoading(false);
     }
   }, [
+    coursesLoaded,
+    hasValidSelection,
+    courses,
     selectedCourseId,
     isDrillMode,
     isLeechesMode,
@@ -374,7 +424,7 @@ export function ReviewPage() {
     sessionStorageKey: !isDrillMode ? `om_session_review_${selectedCourseId}` : undefined,
     onCommitLine: handleCommitLine,
     optimisticCommit: true,
-    paused: loading || Boolean(error),
+    paused: loading || !hasValidSelection || Boolean(error),
   });
 
   useEffect(() => {
@@ -457,9 +507,7 @@ export function ReviewPage() {
     setSelectedCourseId(nextId);
     setSelectedChapterIdx('all');
     if (nextId === 'all') setSelectedCourseIndex(null);
-    if (isDrillMode) {
-      setSearchParams(nextId === 'all' ? {} : { courseId: nextId });
-    }
+    setSearchParams({ courseId: nextId }, { replace: true });
   };
 
   const chapterGroups = useMemo(() => {
@@ -513,7 +561,7 @@ export function ReviewPage() {
     </div>
   );
 
-  if (loading) {
+  if (!coursesLoaded) {
     return <TrainerSkeleton label="Building review queue..." />;
   }
 
@@ -531,6 +579,39 @@ export function ReviewPage() {
         </div>
       </Panel>
     );
+  }
+
+  if (courses.length === 0) {
+    return (
+      <div className="mx-auto max-w-lg py-6">
+        <EmptyState
+          icon={<Brain className="h-6 w-6" aria-hidden="true" />}
+          title="No courses imported yet"
+          description="Import a PGN course from the library to start reviewing lines."
+          action={
+            <Link to="/" className={buttonClasses({ variant: 'primary' })}>
+              Go to Library
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (!hasValidSelection) {
+    return (
+      <CourseSelector
+        mode="review"
+        courses={courses}
+        allowAll
+        onSelectCourse={(id) => setSearchParams({ courseId: id })}
+        onSelectAll={() => setSearchParams({ courseId: 'all' })}
+      />
+    );
+  }
+
+  if (loading) {
+    return <TrainerSkeleton label="Building review queue..." />;
   }
 
   if (filteredQueue.length === 0) {
@@ -902,7 +983,7 @@ export function ReviewPage() {
         </Button>
       </div>
     ) : (
-      <div className="flex items-center justify-center gap-2">
+      <div className="flex items-center justify-center gap-1.5 sm:gap-2">
         <Button
           variant="warn"
           size="sm"
@@ -913,11 +994,26 @@ export function ReviewPage() {
               ? 'Highlight the piece to move (H)'
               : 'Highlight the piece to move — rates this move as Hard (H)'
           }
-          className="flex-1 sm:flex-initial"
+          className="flex-1 sm:flex-initial px-2 sm:px-3"
         >
-          <Lightbulb className="h-4 w-4" aria-hidden="true" />
+          <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{isDrillMode ? 'Hint' : 'Hint (Hard)'}</span>
           <Kbd>H</Kbd>
+        </Button>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!session.hasNextLine}
+          onClick={session.advanceToNextLine}
+          aria-label="Next line"
+          title="Next line (N)"
+          className="whitespace-nowrap px-2 sm:px-3"
+        >
+          <span className="sm:hidden">Next</span>
+          <span className="hidden sm:inline">Next Line</span>
+          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Kbd>N</Kbd>
         </Button>
 
         <Button
@@ -926,9 +1022,10 @@ export function ReviewPage() {
           onClick={session.toggleBoardFlip}
           aria-label="Flip board"
           title="Flip board (F)"
+          className="px-2 sm:px-3 shrink-0"
         >
-          <Repeat className="h-4 w-4" aria-hidden="true" />
-          <span>Flip</span>
+          <Repeat className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">Flip</span>
           <Kbd>F</Kbd>
         </Button>
       </div>
@@ -940,11 +1037,37 @@ export function ReviewPage() {
   const sidePanel = (
     <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 p-3.5 style-editorial:px-0 style-console:p-2.5">
       <div className="space-y-3 md:overflow-y-auto md:min-h-0">
-        <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+        <div className="flex items-center justify-between gap-2 text-xs text-fg-muted">
           <span className="tabular-nums style-console:om-mono">
             Line {session.queueIdx + 1} / {filteredQueue.length} · Move {session.stepIdx} /{' '}
             {currentLine.nodes.length}
           </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={session.queueIdx <= 0}
+              onClick={session.goToPrevLine}
+              aria-label="Previous line"
+              title="Previous line"
+              className="min-h-0 px-1.5 py-0.5"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Prev</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={!session.hasNextLine}
+              onClick={session.advanceToNextLine}
+              aria-label="Next line"
+              title="Next line (N)"
+              className="min-h-0 px-1.5 py-0.5"
+            >
+              <span>Next</span>
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
 
         <div className="hidden md:block">

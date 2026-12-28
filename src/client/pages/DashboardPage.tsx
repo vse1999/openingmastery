@@ -323,7 +323,7 @@ export function DashboardPage() {
           </Link>
         )}
         {stats.dueToday > 0 ? (
-          <Link to="/review" className={buttonClasses({ variant: 'warn', size: 'md' })}>
+          <Link to="/review?courseId=all" className={buttonClasses({ variant: 'warn', size: 'md' })}>
             <Brain className="h-4 w-4" aria-hidden="true" />
             <span>Review Due ({stats.dueToday})</span>
           </Link>
@@ -389,7 +389,7 @@ export function DashboardPage() {
                   label="Due Today"
                   value={stats.dueToday}
                   tone="warn"
-                  to="/review"
+                  to="/review?courseId=all"
                 />
               ) : (
                 <Stat

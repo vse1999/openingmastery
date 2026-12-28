@@ -21,6 +21,7 @@ interface TreePracticePanelProps {
   state: TreePracticeState;
   isUserNext: boolean;
   remainingBranches: number;
+  canSkip?: boolean;
   canChangeSide: boolean;
   updateFsrs: boolean;
   fsrsLoading: boolean;
@@ -28,6 +29,7 @@ interface TreePracticePanelProps {
   onHumanEloChange?: (bucket: number | null) => void;
   onHint: () => void;
   onNextBranch: () => void;
+  onSkipBranch?: () => void;
   onReplayBranch: () => void;
   onNextSparring: () => void;
   onRestart: () => void;
@@ -44,6 +46,7 @@ export function TreePracticePanel({
   state,
   isUserNext,
   remainingBranches,
+  canSkip = false,
   canChangeSide,
   updateFsrs,
   fsrsLoading,
@@ -51,6 +54,7 @@ export function TreePracticePanel({
   onHumanEloChange,
   onHint,
   onNextBranch,
+  onSkipBranch,
   onReplayBranch,
   onNextSparring,
   onRestart,
@@ -297,18 +301,39 @@ export function TreePracticePanel({
             </Button>
           </>
         ) : state.phase !== 'done' ? (
-          <Button
-            variant="warn"
-            size="xs"
-            disabled={!isUserNext || state.phase !== 'playing'}
-            onClick={onHint}
-            title="Highlight piece to move (H)"
-            className="flex-1"
-          >
-            <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Hint</span>
-            <Kbd>H</Kbd>
-          </Button>
+          <>
+            <Button
+              variant="warn"
+              size="xs"
+              disabled={!isUserNext || state.phase !== 'playing'}
+              onClick={onHint}
+              title="Highlight piece to move (H)"
+              className="flex-1"
+            >
+              <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Hint</span>
+              <Kbd>H</Kbd>
+            </Button>
+            {onSkipBranch && (
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!canSkip}
+                onClick={onSkipBranch}
+                title={
+                  state.strategy === 'sparring'
+                    ? 'Next sparring line (N)'
+                    : canSkip
+                      ? 'Skip to next variation (N)'
+                      : 'On final variation'
+                }
+              >
+                <span>Next</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                <Kbd>N</Kbd>
+              </Button>
+            )}
+          </>
         ) : null}
 
         <Button variant="secondary" size="xs" onClick={onRestart} title="Restart from starting node">

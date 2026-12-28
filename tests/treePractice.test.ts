@@ -3,10 +3,12 @@ import { buildMergedCourseTree } from '../src/shared/mergedTree';
 import { parsePgnCourse } from '../src/shared/pgn';
 import {
   applyPendingRewind,
+  canSkipTreePracticeBranch,
   createTreePracticeState,
   estimateRemainingCoverageBranches,
   replayCompletedBranch,
   requestTreePracticeHint,
+  skipToNextTreePracticeBranch,
   stepOpponentOrComplete,
   submitTreePracticeMove,
 } from '../src/shared/treePractice';
@@ -241,5 +243,52 @@ describe('treePractice branching state machine', () => {
     expect(rew.playedNode?.san).toBe('c5');
     expect(rew.state.branchRepCount).toBe(0);
     expect(rew.state.phase).toBe('playing');
+  });
+
+  it('supports skipping mid-branch in coverage and sparring without incrementing branchesCompleted', () => {
+    const pgn = `
+[Event "Line 1"]
+1. e4 e5 2. Nf3 Nc6 *
+
+[Event "Line 2"]
+1. e4 c5 2. c3 *
+`;
+    const parsed = parsePgnCourse(pgn, { courseId: 'skip1' });
+    const tree = buildMergedCourseTree('skip1', parsed.chapters);
+
+    let state = createTreePracticeState(tree, tree.root.id, 'white', 'coverage');
+    expect(canSkipTreePracticeBranch(state)).toBe(false);
+
+    state = submitTreePracticeMove(tree, state, 'e2e4').state;
+    state = stepOpponentOrComplete(tree, state).state; // 1... e5 (fork with 1... c5)
+    expect(canSkipTreePracticeBranch(state)).toBe(true);
+
+    const skipped = skipToNextTreePracticeBranch(tree, state);
+    expect(skipped.playedNode?.san).toBe('c5');
+    expect(skipped.state.branchesCompleted).toBe(0);
+    expect(skipped.state.phase).toBe('playing');
+    expect(canSkipTreePracticeBranch(skipped.state)).toBe(false);
+
+    // No remaining forks -> skip is a no-op
+    const noop = skipToNextTreePracticeBranch(tree, skipped.state);
+    expect(noop.playedNode).toBeNull();
+    expect(noop.state).toBe(skipped.state);
+
+    // Skip during replay with savedPendingRewind
+    let replayState = createTreePracticeState(tree, tree.root.id, 'white', 'coverage');
+    replayState = submitTreePracticeMove(tree, replayState, 'e2e4').state;
+    replayState = stepOpponentOrComplete(tree, replayState).state;
+    replayState = submitTreePracticeMove(tree, replayState, 'g1f3').state;
+    replayState = stepOpponentOrComplete(tree, replayState).state; // leaf -> rewinding
+    expect(canSkipTreePracticeBranch(replayState)).toBe(true);
+    replayState = replayCompletedBranch(tree, replayState);
+    expect(canSkipTreePracticeBranch(replayState)).toBe(true);
+    const skippedFromReplay = skipToNextTreePracticeBranch(tree, replayState);
+    expect(skippedFromReplay.playedNode?.san).toBe('c5');
+    expect(skippedFromReplay.state.phase).toBe('playing');
+
+    // Sparring mode always allows skipping while not done
+    const sparringState = createTreePracticeState(tree, tree.root.id, 'white', 'sparring');
+    expect(canSkipTreePracticeBranch(sparringState)).toBe(true);
   });
 });

@@ -767,3 +767,76 @@ export function requestTreePracticeHint(
     usedHintNodeIds,
   };
 }
+
+export function canSkipTreePracticeBranch(state: TreePracticeState): boolean {
+  if (state.phase === 'done') return false;
+  if (state.strategy === 'sparring') return true;
+  if (state.phase === 'rewinding') return Boolean(state.pendingRewindTarget);
+  return (
+    Boolean(state.savedPendingRewind) ||
+    state.forkStack.some((f) => f.remainingChildIds.length > 0)
+  );
+}
+
+export function skipToNextTreePracticeBranch(
+  tree: MergedCourseTree,
+  state: TreePracticeState,
+): { state: TreePracticeState; playedNode: CourseNode | null } {
+  if (state.phase === 'done') {
+    return { state, playedNode: null };
+  }
+
+  if (state.phase === 'rewinding' && state.pendingRewindTarget) {
+    return applyPendingRewind(tree, state);
+  }
+
+  if (state.savedPendingRewind) {
+    return applyPendingRewind(tree, {
+      ...state,
+      replayOpponentByNodeId: null,
+      savedPendingRewind: null,
+      pendingRewindTarget: state.savedPendingRewind,
+    });
+  }
+
+  const nextForkStack = [...state.forkStack];
+  while (nextForkStack.length > 0) {
+    const top = nextForkStack[nextForkStack.length - 1]!;
+    if (top.remainingChildIds.length === 0) {
+      nextForkStack.pop();
+      continue;
+    }
+
+    const [nextChildId, ...restChildIds] = top.remainingChildIds;
+    if (restChildIds.length === 0) {
+      nextForkStack.pop();
+    } else {
+      nextForkStack[nextForkStack.length - 1] = {
+        forkNodeId: top.forkNodeId,
+        remainingChildIds: restChildIds,
+      };
+    }
+
+    const nextChild = tree.nodeById.get(nextChildId!)?.node;
+    const forkNode = tree.nodeById.get(top.forkNodeId)?.node;
+    const moveLabel = nextChild
+      ? formatMoveAtPly(nextChild.san, nextChild.ply, tree.root.fen)
+      : 'next variation';
+    const forkMoveNum = forkNode ? Math.floor(forkNode.ply / 2) + 1 : 1;
+    const note = `Skipped to move ${forkMoveNum} (${moveLabel}).`;
+
+    return applyPendingRewind(tree, {
+      ...state,
+      forkStack: nextForkStack,
+      replayOpponentByNodeId: null,
+      savedPendingRewind: null,
+      pendingRewindTarget: {
+        forkNodeId: top.forkNodeId,
+        nextChildId: nextChildId!,
+        note,
+      },
+    });
+  }
+
+  return { state, playedNode: null };
+}

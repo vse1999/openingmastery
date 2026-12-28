@@ -1112,8 +1112,9 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     setCommitError(null);
   }, []);
 
-  // Unified keyboard shortcuts: F flips board, H triggers hint when isUserNext, Left/Right navigate in show phase
+  // Unified keyboard shortcuts: F flips board, H triggers hint when isUserNext, N advances to next line, Left/Right navigate in show phase
   useEffect(() => {
+    if (paused) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen()) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1124,6 +1125,17 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
       } else if ((e.key === 'h' || e.key === 'H') && phase === 'recall' && isUserNext) {
         e.preventDefault();
         handleHint();
+      } else if (e.key === 'n' || e.key === 'N') {
+        if (phase === 'line_complete') {
+          e.preventDefault();
+          advanceToNextLine();
+        } else if (
+          (phase === 'show' || phase === 'recall') &&
+          queueIdx + 1 < queueRef.current.length
+        ) {
+          e.preventDefault();
+          advanceToNextLine();
+        }
       } else if (phase === 'line_complete') {
         if (e.key === 'r' || e.key === 'R') {
           e.preventDefault();
@@ -1150,7 +1162,17 @@ export function useTrainingSession<T extends TrainingQueueItem = TrainingQueueIt
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, isUserNext, handleHint, handleShowPrev, handleShowNext, replayCurrentLine, advanceToNextLine]);
+  }, [
+    paused,
+    phase,
+    queueIdx,
+    isUserNext,
+    handleHint,
+    handleShowPrev,
+    handleShowNext,
+    replayCurrentLine,
+    advanceToNextLine,
+  ]);
 
   const orientation: 'white' | 'black' = useMemo(() => {
     const baseColor = currentItem?.effectiveColor === 'black' ? 'black' : 'white';

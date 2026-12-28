@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
   Eye,
   GraduationCap,
@@ -17,6 +18,10 @@ import {
 } from 'lucide-react';
 import { Rating } from 'ts-fsrs';
 import { resolveChapterColor } from '@shared/colorDetect';
+import {
+  hasValidSelectedCourses,
+  parseSingleCourseSelection,
+} from '@shared/courseSelection';
 import { scheduleCardReview } from '@shared/fsrs';
 import {
   computeChapterAvgDepth,
@@ -35,6 +40,7 @@ import { trainingOutbox } from '../api/outbox';
 import { trainingWorkerClient } from '../workers/trainingWorkerClient';
 import { ChapterNavigator, type ChapterNavigatorProgress } from '../components/ChapterNavigator';
 import { ChessBoard } from '../components/ChessBoard';
+import { CourseSelector } from '../components/CourseSelector';
 import { MoveNoteCard } from '../components/MoveNoteCard';
 import type { CommentLineStep } from '@shared/commentLines';
 import { SyncStatusPill } from '../components/SyncStatusPill';
@@ -78,14 +84,16 @@ function formatTurnColor(
 }
 
 export function LearnPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { settings } = useSettings();
 
-  const paramCourseId = searchParams.get('courseId') ?? '';
+  const { courseId: paramCourseId, hasSelection: urlHasCourse } =
+    parseSingleCourseSelection(searchParams);
   const paramChapterIdx = searchParams.get('chapterIdx') ?? 'all';
   const paramNodeId = searchParams.get('nodeId');
 
   const [courses, setCourses] = useState<CourseSummary[]>([]);
+  const [coursesLoaded, setCoursesLoaded] = useState(false);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(paramCourseId);
   const [selectedChapterIdx, setSelectedChapterIdx] = useState<string>(paramChapterIdx);
   const [selectedLineId, setSelectedLineId] = useState<string>('auto');
@@ -112,15 +120,13 @@ export function LearnPage() {
 
   const loadSeqRef = useRef(0);
 
-  // Sync URL params when navigating from Viewer or other links
+  // Sync URL params when navigating from Viewer, selector, or back to /learn
   useEffect(() => {
-    if (paramCourseId) {
-      setSelectedCourseId(paramCourseId);
-      setSelectedLineId('auto');
-      setPracticeLearned(false);
-    }
+    setSelectedCourseId(urlHasCourse ? paramCourseId : '');
+    setSelectedLineId('auto');
+    setPracticeLearned(false);
     setSelectedChapterIdx(paramChapterIdx);
-  }, [paramCourseId, paramChapterIdx]);
+  }, [paramCourseId, urlHasCourse, paramChapterIdx]);
 
   useEffect(() => {
     let cancelled = false;
@@ -129,15 +135,12 @@ export function LearnPage() {
       .then((res) => {
         if (cancelled) return;
         setCourses(res.courses);
-        if (res.courses.length === 0) {
-          setLoadState({ kind: 'ready', builtVersion: 0 });
-        } else {
-          setLoadState({ kind: 'loading_course' });
-          setSelectedCourseId((prev) => prev || res.courses[0]!.id);
-        }
+        setCoursesLoaded(true);
+        setLoadState({ kind: 'ready', builtVersion: 0 });
       })
       .catch((err) => {
         if (cancelled) return;
+        setCoursesLoaded(true);
         setLoadState({
           kind: 'error',
           message: err instanceof Error ? err.message : 'Failed to load courses',
@@ -148,8 +151,15 @@ export function LearnPage() {
     };
   }, []);
 
+  const hasValidSelection =
+    urlHasCourse && hasValidSelectedCourses(courses, [selectedCourseId], false);
+
   const loadCourseData = useCallback(async () => {
-    if (!selectedCourseId) return;
+    if (!coursesLoaded || !hasValidSelection || !selectedCourseId) {
+      loadSeqRef.current += 1;
+      setQueue([]);
+      return;
+    }
     const seq = ++loadSeqRef.current;
     setLoadState({ kind: 'loading_course' });
     setQueue([]);
@@ -186,7 +196,7 @@ export function LearnPage() {
         message: err instanceof Error ? err.message : 'Failed to load course',
       });
     }
-  }, [selectedCourseId]);
+  }, [coursesLoaded, hasValidSelection, selectedCourseId]);
 
   useEffect(() => {
     void loadCourseData();
@@ -365,6 +375,7 @@ export function LearnPage() {
     setSelectedChapterIdx('all');
     setSelectedLineId('auto');
     setPracticeLearned(false);
+    setSearchParams({ courseId }, { replace: true });
   };
 
   const handleSelectChapterFromNav = (idx: number | 'all') => {
@@ -386,9 +397,10 @@ export function LearnPage() {
   const error = loadState.kind === 'error' ? loadState.message : null;
   const builtBundleVersion = loadState.kind === 'ready' ? loadState.builtVersion : 0;
   const isLoadingPage =
+    !coursesLoaded ||
     loadState.kind === 'loading_courses' ||
     loadState.kind === 'loading_course' ||
-    (courses.length > 0 && loadState.kind === 'ready' && courseBundleVersion !== loadState.builtVersion);
+    (hasValidSelection && loadState.kind === 'ready' && courseBundleVersion !== loadState.builtVersion);
 
   const sessionStorageKey = selectedCourseId
     ? `om_session_learn_${selectedCourseId}_${selectedChapterIdx}`
@@ -404,7 +416,7 @@ export function LearnPage() {
     sessionStorageKey,
     onCommitLine: handleCommitLine,
     optimisticCommit: true,
-    paused: isLoadingPage || Boolean(error),
+    paused: isLoadingPage || !hasValidSelection || Boolean(error),
   });
 
   useEffect(() => {
@@ -582,7 +594,7 @@ export function LearnPage() {
     </div>
   );
 
-  if (isLoadingPage) {
+  if (!coursesLoaded) {
     return <TrainerSkeleton label="Loading Learn mode..." />;
   }
 
@@ -626,6 +638,20 @@ export function LearnPage() {
         />
       </div>
     );
+  }
+
+  if (!hasValidSelection) {
+    return (
+      <CourseSelector
+        mode="learn"
+        courses={courses}
+        onSelectCourse={(id) => setSearchParams({ courseId: id })}
+      />
+    );
+  }
+
+  if (isLoadingPage) {
+    return <TrainerSkeleton label="Loading Learn mode..." />;
   }
 
   if (session.phase === 'done' || !session.currentItem || !session.currentLine || !session.currentNode) {
@@ -908,7 +934,7 @@ export function LearnPage() {
 
   const actionBar =
     session.phase === 'show' ? (
-      <div className="flex items-center justify-center gap-2">
+      <div className="flex items-center justify-center gap-1.5 sm:gap-2">
         <Button
           variant="secondary"
           size="sm"
@@ -916,9 +942,10 @@ export function LearnPage() {
           onClick={session.handleShowPrev}
           aria-label="Previous move"
           title="Previous move (←)"
+          className="px-2 sm:px-3"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Prev</span>
+          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">Prev</span>
           <Kbd>←</Kbd>
         </Button>
 
@@ -927,7 +954,7 @@ export function LearnPage() {
           size="sm"
           onClick={session.handleShowNext}
           title="Next move (→)"
-          className="flex-1 sm:flex-initial whitespace-nowrap"
+          className="flex-1 sm:flex-initial whitespace-nowrap px-2.5 sm:px-3"
         >
           <span>
             {session.stepIdx < currentLine.nodes.length ? 'Next Move' : 'Start Recall'}
@@ -941,13 +968,28 @@ export function LearnPage() {
             variant="secondary"
             size="sm"
             onClick={() => session.startRecall('Recall phase: play your side!')}
-            className="whitespace-nowrap"
+            className="whitespace-nowrap px-2 sm:px-3"
           >
             <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Skip to Recall</span>
-            <span className="sm:hidden">Skip</span>
+            <span className="sm:hidden">Recall</span>
           </Button>
         )}
+
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!session.hasNextLine}
+          onClick={session.advanceToNextLine}
+          aria-label="Next line"
+          title="Next variation (N)"
+          className="whitespace-nowrap px-2 sm:px-3"
+        >
+          <span className="sm:hidden">Next</span>
+          <span className="hidden sm:inline">Next Line</span>
+          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Kbd>N</Kbd>
+        </Button>
 
         <Button
           variant="secondary"
@@ -955,20 +997,22 @@ export function LearnPage() {
           onClick={session.toggleBoardFlip}
           aria-label="Flip board"
           title="Flip board (F)"
+          className="shrink-0"
         >
           <Repeat className="h-4 w-4" aria-hidden="true" />
         </Button>
       </div>
     ) : (
-      <div className="flex items-center justify-center gap-2">
+      <div className="flex items-center justify-center gap-1.5 sm:gap-2">
         <Button
           variant="warn"
           size="sm"
           disabled={!session.isUserNext || session.saving}
           onClick={session.handleHint}
           title="Highlight the piece to move (H)"
+          className="px-2 sm:px-3"
         >
-          <Lightbulb className="h-4 w-4" aria-hidden="true" />
+          <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Hint</span>
           <Kbd>H</Kbd>
         </Button>
@@ -977,22 +1021,37 @@ export function LearnPage() {
           variant="secondary"
           size="sm"
           onClick={session.returnToShow}
-          className="flex-1 sm:flex-initial"
+          className="flex-1 sm:flex-initial whitespace-nowrap px-2 sm:px-3"
         >
-          <Eye className="h-4 w-4" aria-hidden="true" />
-          <span>Review Line (Show)</span>
+          <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">Review Line (Show)</span>
+          <span className="sm:hidden">Show</span>
         </Button>
 
         <Button
           variant="secondary"
           size="sm"
+          disabled={!session.hasNextLine}
+          onClick={session.advanceToNextLine}
+          aria-label="Next line"
+          title="Next variation (N)"
+          className="whitespace-nowrap px-2 sm:px-3"
+        >
+          <span className="sm:hidden">Next</span>
+          <span className="hidden sm:inline">Next Line</span>
+          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Kbd>N</Kbd>
+        </Button>
+
+        <Button
+          variant="secondary"
+          size="icon"
           onClick={session.toggleBoardFlip}
           aria-label="Flip board"
           title="Flip board (F)"
+          className="shrink-0"
         >
           <Repeat className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Flip</span>
-          <Kbd>F</Kbd>
         </Button>
       </div>
     );
@@ -1122,6 +1181,39 @@ export function LearnPage() {
         }
       >
         <div className="space-y-3">
+          {/* Line stepper */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-fg-muted tabular-nums style-console:om-mono">
+              Line {session.queueIdx + 1} / {queue.length}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={session.queueIdx <= 0}
+                onClick={session.goToPrevLine}
+                aria-label="Previous line"
+                title="Previous line"
+                className="min-h-0 px-1.5 py-0.5"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Prev</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={!session.hasNextLine}
+                onClick={session.advanceToNextLine}
+                aria-label="Next line"
+                title="Next line (N)"
+                className="min-h-0 px-1.5 py-0.5"
+              >
+                <span>Next</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+
           {/* Desktop-only phase & chapter summary */}
           <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
             <Badge tone={session.phase === 'show' ? 'info' : 'accent'} size="sm">

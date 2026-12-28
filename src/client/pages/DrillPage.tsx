@@ -13,10 +13,13 @@ import {
   Repeat,
   RotateCcw,
   Shuffle,
-  SkipForward,
   Swords,
 } from 'lucide-react';
 import type { CommentLineStep } from '@shared/commentLines';
+import {
+  hasValidSelectedCourses,
+  parseSingleCourseSelection,
+} from '@shared/courseSelection';
 import {
   buildDrillQueue,
   countDrillLinesByScope,
@@ -36,6 +39,7 @@ import { api } from '../api/client';
 import { trainingWorkerClient } from '../workers/trainingWorkerClient';
 import { ChapterNavigator, type ChapterNavigatorProgress } from '../components/ChapterNavigator';
 import { ChessBoard } from '../components/ChessBoard';
+import { CourseSelector } from '../components/CourseSelector';
 import { MoveNoteCard } from '../components/MoveNoteCard';
 import { TrainerLayout } from '../components/TrainerLayout';
 import {
@@ -97,9 +101,10 @@ function formatTurnColor(
 }
 
 export function DrillPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const paramCourseId = searchParams.get('courseId') ?? '';
+  const { courseId: paramCourseId, hasSelection: urlHasCourse } =
+    parseSingleCourseSelection(searchParams);
   const paramChapterIdx = searchParams.get('chapterIdx') ?? 'all';
   const paramLineId = searchParams.get('lineId') ?? 'auto';
   const paramNodeId = searchParams.get('nodeId');
@@ -139,17 +144,15 @@ export function DrillPage() {
 
   const loadSeqRef = useRef(0);
 
-  // Sync URL params when navigating from Library, Viewer, or Scanner
+  // Sync URL params when navigating from Library, Viewer, Scanner, or back to /drill
   useEffect(() => {
-    if (paramCourseId) {
-      setSelectedCourseId(paramCourseId);
-    }
+    setSelectedCourseId(urlHasCourse ? paramCourseId : '');
     setSelectedChapterIdx(paramChapterIdx);
     setSelectedLineId(paramLineId);
     setActivePinnedNodeId(paramNodeId);
     setScopeFilter(paramScope);
     setCustomMissedQueue(null);
-  }, [paramCourseId, paramChapterIdx, paramLineId, paramNodeId, paramScope]);
+  }, [paramCourseId, urlHasCourse, paramChapterIdx, paramLineId, paramNodeId, paramScope]);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,11 +162,7 @@ export function DrillPage() {
         if (cancelled) return;
         setCourses(res.courses);
         setCoursesLoaded(true);
-        if (res.courses.length === 0) {
-          setLoading(false);
-        } else {
-          setSelectedCourseId((prev) => prev || res.courses[0]!.id);
-        }
+        setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -176,8 +175,15 @@ export function DrillPage() {
     };
   }, []);
 
+  const hasValidSelection =
+    urlHasCourse && hasValidSelectedCourses(courses, [selectedCourseId], false);
+
   const loadCourseData = useCallback(async () => {
-    if (!selectedCourseId) return;
+    if (!coursesLoaded || !hasValidSelection || !selectedCourseId) {
+      loadSeqRef.current += 1;
+      setLoading(false);
+      return;
+    }
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
@@ -210,7 +216,7 @@ export function DrillPage() {
       setError(err instanceof Error ? err.message : 'Failed to load course');
       setLoading(false);
     }
-  }, [selectedCourseId]);
+  }, [coursesLoaded, hasValidSelection, selectedCourseId]);
 
   useEffect(() => {
     void loadCourseData();
@@ -310,7 +316,7 @@ export function DrillPage() {
     getRepertoireMap,
     sessionStorageKey,
     autoAdvanceDrill: autoAdvance,
-    paused: isLoadingPage || Boolean(error),
+    paused: isLoadingPage || !hasValidSelection || Boolean(error),
   });
 
   useEffect(() => {
@@ -397,6 +403,7 @@ export function DrillPage() {
     setSelectedLineId('auto');
     setActivePinnedNodeId(null);
     setCustomMissedQueue(null);
+    setSearchParams({ courseId }, { replace: true });
   };
 
   const handleSelectChapterFromNav = (idx: number | 'all') => {
@@ -503,7 +510,7 @@ export function DrillPage() {
     </div>
   );
 
-  if (isLoadingPage) {
+  if (!coursesLoaded) {
     return <TrainerSkeleton label="Loading Drill mode..." />;
   }
 
@@ -547,6 +554,20 @@ export function DrillPage() {
         />
       </div>
     );
+  }
+
+  if (!hasValidSelection) {
+    return (
+      <CourseSelector
+        mode="drill"
+        courses={courses}
+        onSelectCourse={(id) => setSearchParams({ courseId: id })}
+      />
+    );
+  }
+
+  if (isLoadingPage) {
+    return <TrainerSkeleton label="Loading Drill mode..." />;
   }
 
   if (activeQueue.length === 0) {
@@ -991,10 +1012,14 @@ export function DrillPage() {
           size="sm"
           disabled={!session.hasNextLine}
           onClick={session.advanceToNextLine}
-          title="Skip to next line"
+          aria-label="Next line"
+          title="Next line (N)"
+          className="whitespace-nowrap px-2 sm:px-3"
         >
-          <SkipForward className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Skip</span>
+          <span className="sm:hidden">Next</span>
+          <span className="hidden sm:inline">Next Line</span>
+          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Kbd>N</Kbd>
         </Button>
 
         <Button

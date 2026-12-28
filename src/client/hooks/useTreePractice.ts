@@ -6,10 +6,12 @@ import type { MergedCourseTree } from '@shared/mergedTree';
 import { isUserTurn } from '@shared/training';
 import {
   applyPendingRewind,
+  canSkipTreePracticeBranch,
   createTreePracticeState,
   estimateRemainingCoverageBranches,
   replayCompletedBranch,
   requestTreePracticeHint,
+  skipToNextTreePracticeBranch,
   stepOpponentOrComplete,
   submitTreePracticeMove,
   type PracticeSide,
@@ -36,6 +38,7 @@ export interface UseTreePracticeResult {
   parentNode: CourseNode | null;
   isUserNext: boolean;
   remainingBranches: number;
+  canSkip: boolean;
   canChangeSide: boolean;
   updateFsrs: boolean;
   fsrsLoading: boolean;
@@ -51,6 +54,7 @@ export interface UseTreePracticeResult {
   stop: () => void;
   restart: () => void;
   nextBranch: () => void;
+  skipBranch: () => void;
   replayBranch: () => void;
   nextSparringLine: () => void;
   practiceAlternative: (parentNodeId: string) => void;
@@ -173,6 +177,42 @@ export function useTreePractice({
   const nextBranch = useCallback(() => {
     if (!tree || !state || state.phase !== 'rewinding') return;
     const res = applyPendingRewind(tree, state);
+    if (res.playedNode) {
+      playNodeMoveSound(res.playedNode.san, play);
+    }
+    if (res.state.phase === 'done') {
+      play('complete');
+    }
+    setState(res.state);
+    moveStartTimeRef.current = Date.now();
+  }, [tree, state, play]);
+
+  const canSkip = useMemo(
+    () => (state ? canSkipTreePracticeBranch(state) : false),
+    [state],
+  );
+
+  const skipBranch = useCallback(() => {
+    if (!tree || !state) return;
+    if (state.strategy === 'sparring') {
+      const base = createTreePracticeState(tree, state.startNodeId, state.side, 'sparring');
+      setState({
+        ...base,
+        visitedOpponentEdges: state.visitedOpponentEdges,
+        branchesCompleted: state.branchesCompleted,
+        branchRepCount: 0,
+        replayOpponentByNodeId: null,
+        savedPendingRewind: null,
+        reviewedMoves: state.reviewedMoves,
+        firstTryMoves: state.firstTryMoves,
+        missedMoves: state.missedMoves,
+        skippedUserChoices: state.skippedUserChoices,
+      });
+      moveStartTimeRef.current = Date.now();
+      return;
+    }
+    const res = skipToNextTreePracticeBranch(tree, state);
+    if (res.state === state) return;
     if (res.playedNode) {
       playNodeMoveSound(res.playedNode.san, play);
     }
@@ -399,6 +439,7 @@ export function useTreePractice({
     parentNode,
     isUserNext,
     remainingBranches,
+    canSkip,
     canChangeSide,
     updateFsrs,
     fsrsLoading,
@@ -410,6 +451,7 @@ export function useTreePractice({
     stop,
     restart,
     nextBranch,
+    skipBranch,
     replayBranch,
     nextSparringLine,
     practiceAlternative,

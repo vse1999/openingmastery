@@ -21,6 +21,7 @@ const SHORTCUT_GROUPS = [
     items: [
       { keys: '← / →', desc: 'Previous / next move' },
       { keys: '↑ / ↓', desc: 'Switch between variations' },
+      { keys: 'N', desc: 'Next variation / chapter' },
       { keys: 'Home / End', desc: 'Jump to start / end of line' },
       { keys: 'F', desc: 'Flip board' },
     ],
@@ -30,6 +31,7 @@ const SHORTCUT_GROUPS = [
     items: [
       { keys: '← / →', desc: 'Step moves in Learn Show' },
       { keys: 'Space / Enter', desc: 'Advance / continue' },
+      { keys: 'N', desc: 'Next line / variation' },
       { keys: 'H', desc: 'Show piece hint' },
       { keys: 'R', desc: 'Replay completed line (Drill / Practice)' },
       { keys: 'F', desc: 'Flip board' },
@@ -39,6 +41,7 @@ const SHORTCUT_GROUPS = [
     title: 'Puzzles',
     items: [
       { keys: 'H', desc: 'Show piece hint' },
+      { keys: 'N', desc: 'Next puzzle' },
       { keys: 'Space / Enter / →', desc: 'Next puzzle (after solving)' },
       { keys: '←', desc: 'Previous puzzle (sequential)' },
       { keys: 'F', desc: 'Flip board' },

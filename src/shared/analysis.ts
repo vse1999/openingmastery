@@ -151,6 +151,39 @@ export function findNearestCourseNodeId(root: CourseNode, targetNodeId: string):
   return root.id;
 }
 
+/**
+ * Finds the divergence node of the next non-scratch variation in DFS order
+ * after the line passing through `activeNodeId`, or `null` if none exists.
+ */
+export function findNextVariationNodeId(root: CourseNode, activeNodeId: string): string | null {
+  const courseNodeId = isScratchNodeId(activeNodeId)
+    ? findNearestCourseNodeId(root, activeNodeId)
+    : activeNodeId;
+  const path = findNodePath(root, courseNodeId, []);
+  if (!path) return null;
+
+  const fullPath = [...path];
+  let curr = fullPath[fullPath.length - 1]!;
+  while (curr) {
+    const nextCourseChild = curr.children.find((c) => !isScratchNodeId(c.id));
+    if (!nextCourseChild) break;
+    fullPath.push(nextCourseChild);
+    curr = nextCourseChild;
+  }
+
+  for (let i = fullPath.length - 2; i >= 0; i--) {
+    const parent = fullPath[i]!;
+    const child = fullPath[i + 1]!;
+    const courseChildren = parent.children.filter((c) => !isScratchNodeId(c.id));
+    const idx = courseChildren.findIndex((c) => c.id === child.id);
+    if (idx !== -1 && idx + 1 < courseChildren.length) {
+      return courseChildren[idx + 1]!.id;
+    }
+  }
+
+  return null;
+}
+
 export interface CommentVariationStepInput {
   san: string;
   uci: string;
